@@ -35,8 +35,32 @@ export const WHOOPS_HALF_WIDTH = 3.2;
 /** Paddock de salida (coherente con Terrain): explanada asfaltada. */
 export const PADDOCK_RADIUS = 9;
 
-/** Superficie bajo el punto (x, z). Barata: ~500 distancias al cuadrado. */
-export function surfaceAt(x: number, z: number): SurfaceKind {
+/**
+ * Single surface answer (E3-S2): one evaluation returns the surface kind AND
+ * its grip factor together, so callers never run two independent scans for
+ * the same position. `mu` is always `SURFACE_MU[kind]` from the unchanged
+ * table above.
+ */
+export interface SurfaceInfo {
+  kind: SurfaceKind;
+  mu: number;
+}
+
+/** Caller-owned scratch for the thin wrappers below (zero hot-path allocation). */
+const surfaceInfoScratch: SurfaceInfo = { kind: 'grass', mu: SURFACE_MU.grass };
+
+/**
+ * Legacy linear scan, kept as a test-only export for differential parity
+ * testing and before/after counting (E3-S2). No production caller outside
+ * this file's unified path may use it: production code goes through
+ * `surfaceInfoAt` (or the `surfaceAt` / `surfaceMuAt` wrappers).
+ *
+ * NOTE: the road slot still runs this legacy loop here — the spatial-index
+ * wiring lands in a later task. The fallback order below (road samples in
+ * array order, then paddock disc, then whoops band, else grass) is
+ * byte-identical to the pre-E3-S2 `surfaceAt`.
+ */
+export function surfaceAtLegacy(x: number, z: number): SurfaceKind {
   // Las calzadas mandan sobre todo lo demás (la pista de tierra cubre los
   // badenes donde se solapan, como en la realidad).
   const samples = trackSurfaceSamples();
@@ -55,11 +79,29 @@ export function surfaceAt(x: number, z: number): SurfaceKind {
   return 'grass';
 }
 
+/**
+ * Single evaluation returning kind + grip factor together. The road slot
+ * currently delegates to the legacy loop above (index wiring lands later);
+ * the paddock → whoops → grass fallback chain inside it is unchanged, and
+ * `mu` comes straight from the unchanged `SURFACE_MU` table.
+ */
+export function surfaceInfoAt(x: number, z: number, out: SurfaceInfo): SurfaceInfo {
+  const kind = surfaceAtLegacy(x, z);
+  out.kind = kind;
+  out.mu = SURFACE_MU[kind];
+  return out;
+}
+
+/** Superficie bajo el punto (x, z). Barata: ~500 distancias al cuadrado. */
+export function surfaceAt(x: number, z: number): SurfaceKind {
+  return surfaceInfoAt(x, z, surfaceInfoScratch).kind;
+}
+
 function trackSurfaceToKind(surface: TrackSurface): SurfaceKind {
   return surface === 'asfalto' ? 'asphalt' : 'dirt';
 }
 
 /** μ relativo (0..1+) de la superficie bajo (x, z). */
 export function surfaceMuAt(x: number, z: number): number {
-  return SURFACE_MU[surfaceAt(x, z)];
+  return surfaceInfoAt(x, z, surfaceInfoScratch).mu;
 }
