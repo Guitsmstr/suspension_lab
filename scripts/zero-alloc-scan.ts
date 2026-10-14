@@ -75,6 +75,9 @@ const REGIONS: Region[] = [
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.surfaceSlot', pattern: /^  private surfaceSlot\(/m },
 ];
 
+/** Region count for gate summaries (scripts/physics-smoke.ts): import this instead of hardcoding. */
+export const ZERO_ALLOC_REGION_COUNT = REGIONS.length;
+
 /** Block comments, line comments and string literals → spaces (newlines kept).
  *
  * Template literals get special handling (see `maskTemplate`): blanking

@@ -40,7 +40,7 @@ import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
 import { SmallSurfaceIndex, sharedSurfaceIndex } from '../src/world/surfaceIndex';
 import { SURFACE_MU, surfaceAtLegacy, surfaceInfoAt, type SurfaceInfo } from '../src/world/surface';
-import { runZeroAllocScan } from './zero-alloc-scan';
+import { runZeroAllocScan, ZERO_ALLOC_REGION_COUNT } from './zero-alloc-scan';
 import { runZeroAllocWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
 
@@ -1446,7 +1446,7 @@ console.log('\n▶ Barrido estático de asignaciones en la vía caliente (Layer 
   }
   if (!scanRoot) scanRoot = process.cwd();
   const scanProblems = runZeroAllocScan(scanRoot, (name, ok, detail) => check(name, ok, detail));
-  check('barrido estático sin hallazgos', scanProblems === 0, scanProblems === 0 ? '10 regiones limpias' : `${scanProblems} hallazgo(s)`);
+  check('barrido estático sin hallazgos', scanProblems === 0, scanProblems === 0 ? `${ZERO_ALLOC_REGION_COUNT} regiones limpias` : `${scanProblems} hallazgo(s)`);
 }
 
 // ---------------- E3-S1 · Layer B: N/M workload tripwire + parity fixture ----------------
