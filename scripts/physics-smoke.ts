@@ -38,7 +38,7 @@ import { Drivetrain } from '../src/vehicle/drivetrain';
 import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR } from '../src/vehicle/vehicle';
 import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
-import { SmallSurfaceIndex } from '../src/world/surfaceIndex';
+import { SmallSurfaceIndex, sharedSurfaceIndex } from '../src/world/surfaceIndex';
 import { runZeroAllocScan } from './zero-alloc-scan';
 import { runZeroAllocWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
@@ -1594,6 +1594,74 @@ console.log('\n▶ Surface spatial index: first match by array order (T1)');
   }
   check('coarse sweep matches legacy loop', mismatches === 0,
     `${probes} probes, ${mismatches} mismatches${firstMismatch ? ` — ${firstMismatch}` : ''}`);
+}
+
+// ---------------- E3-S2 T6: strict per-substep budget (240 = 5 slots x 48) ----------------
+// Representative driving workload across every surface zone. The shared
+// production index counts each disc-overlap test, so per-substep deltas prove
+// the wired path (memo + index) stays within budget; the legacy full-scan
+// bound (9 queries x N samples) is reported as the before-number. Sequential
+// after T1+T4+T5: it needs the wired path to count.
+console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
+{
+  const params = new ParamStore();
+  const terrain = new Terrain(params);
+  const v = new Vehicle(params, terrain);
+  const samples = trackSurfaceSamples();
+  const index = sharedSurfaceIndex(samples);
+  const budget = 240; // 5 slot evaluations x 48 candidates/query (design 1)
+  const before = 9 * samples.length; // legacy: 9 sampler calls x full N scan
+  let maxStep = 0;
+  let maxQueries = 0;
+  let minQueries = 0;
+  let totalEvals = 0;
+  let measured = 0;
+  let breaches = 0;
+  const drive = (x: number, z: number, yaw: number, seconds: number, input: Input | ((t: number) => Input)): void => {
+    v.setSpawn(x, z, yaw);
+    const n = Math.round(seconds / DT);
+    for (let i = 0; i < n; i++) {
+      const e0 = index.evals;
+      const q0 = index.queries;
+      const inp = typeof input === 'function' ? input(i * DT) : input;
+      v.step(DT, inp);
+      const used = index.evals - e0;
+      const slots = index.queries - q0;
+      measured++;
+      totalEvals += used;
+      if (measured === 1) minQueries = slots;
+      if (used > maxStep) maxStep = used;
+      if (slots > maxQueries) maxQueries = slots;
+      if (slots < minQueries) minQueries = slots;
+      if (used > budget) breaches++;
+    }
+  };
+  const monaco = trackSpawn(TRACKS.monaco);
+  const baja = trackSpawn(TRACKS.baja);
+  const interlagos = trackSpawn(TRACKS.interlagos);
+  const stadium = trackSpawn(TRACKS.stadium);
+  drive(monaco.x, monaco.z, monaco.yaw, 3, { ...NO_INPUT, throttle: 0.6 });
+  drive(baja.x, baja.z, baja.yaw, 3, { ...NO_INPUT, throttle: 0.6 });
+  drive(interlagos.x, interlagos.z, interlagos.yaw, 3, (t) => ({ ...NO_INPUT, throttle: 0.5, steer: Math.sin(t * 0.8) * 0.3 }));
+  drive(stadium.x, stadium.z, stadium.yaw, 2, { ...NO_INPUT, throttle: 0.5 });
+  drive(GRASS_X, GRASS_Z, 0, 3, { ...NO_INPUT, throttle: 0.7 });
+  drive(0, 0, 0, 2, { ...NO_INPUT, throttle: 0.5 });
+  drive(-34, -16, Math.PI / 2, 2, { ...NO_INPUT, throttle: 0.35 });
+  const mean = measured > 0 ? totalEvals / measured : 0;
+  check('no substep exceeds the 240 budget', breaches === 0,
+    `max=${maxStep}/substep mean=${mean.toFixed(1)}/substep over ${measured} substeps; legacy before=${before} (9x${samples.length})`);
+  check('exactly 5 slot queries per substep (memo shape holds)', minQueries === 5 && maxQueries === 5,
+    `min=${minQueries} max=${maxQueries} slot queries/substep; 0 means the index is bypassed, 9+ a wiring revert`);
+  check('legacy baseline exceeds budget (test has teeth)', before > budget,
+    `before=${before} vs budget=${budget}`);
+  // R5: a moved car observes the new surface next substep (no stale memo).
+  v.setSpawn(monaco.x, monaco.z, monaco.yaw);
+  run(v, 1, NO_INPUT);
+  const wasAsphalt = v.telemetry.surface;
+  v.setSpawn(GRASS_X, GRASS_Z, 0);
+  v.step(DT, NO_INPUT);
+  check('moved car observes the new surface next substep', wasAsphalt === 'asphalt' && v.telemetry.surface === 'grass',
+    `asphalt then ${v.telemetry.surface} (was ${wasAsphalt})`);
 }
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);

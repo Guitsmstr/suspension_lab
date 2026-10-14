@@ -34,19 +34,35 @@ function surfaceCellKey(ix: number, iz: number): number {
   return ix * 100000 + iz;
 }
 
-/**
- * Single shared disc-overlap test: one "sample-distance evaluation".
- * Strict `<` matches the legacy linear scan exactly (byte-identical edge).
- */
-function discCovers(sx: number, sz: number, r: number, x: number, z: number): boolean {
-  const dx = x - sx;
-  const dz = z - sz;
-  return dx * dx + dz * dz < r * r;
-}
-
 export class SmallSurfaceIndex {
   private readonly cells = new Map<number, number[]>();
   private readonly samples: TrackSample[];
+  /**
+   * Observability-only counter (E3-S2): incremented once per disc-overlap
+   * test in the single shared helper below. Plain number store, zero
+   * allocation, deterministic; never feeds physics. The enforcing smoke
+   * test reads per-substep deltas off the shared production instance.
+   */
+  evals = 0;
+  /**
+   * Sibling observability counter (E3-S2): incremented once per
+   * queryFirstCover call. Same store discipline as evals above. Lets the
+   * enforcing smoke test assert the memo shape directly (at most 5 slot
+   * queries per vehicle substep: 4 wheels + center), which the evaluation
+   * budget alone cannot isolate — a wiring revert to 9 calls stays under
+   * 240 evaluations while breaking R4.
+   */
+  queries = 0;
+  /**
+   * Duplicate guard (E3-S2): a wide disc is inserted into every cell it
+   * touches, so one sample can sit in several cells of the same 3x3 block.
+   * Retesting it per cell would waste evaluations without changing the
+   * min-index winner (set and multiset minima coincide). Class-owned stamp
+   * buffer (cold-path allocation, sized once over N): entry i holds the
+   * mark of the last query that tested sample i. Zero per-query allocation.
+   */
+  private readonly seen: Uint32Array;
+  private visitMark = 0;
 
   /**
    * Builds the grid over `samples` (cold path, once: callers pass the lazy
@@ -57,6 +73,7 @@ export class SmallSurfaceIndex {
    */
   constructor(samples: TrackSample[]) {
     this.samples = samples;
+    this.seen = new Uint32Array(samples.length);
     for (let i = 0; i < samples.length; i++) {
       const s = samples[i];
       const x0 = Math.floor((s.x - s.r) / SURFACE_INDEX_CELL);
@@ -75,6 +92,19 @@ export class SmallSurfaceIndex {
   }
 
   /**
+   * Single shared disc-overlap test: one sample-distance evaluation.
+   * Strict less-than matches the legacy linear scan exactly
+   * (byte-identical edge). The counter increment below is a plain scalar
+   * store: no allocation, no physics input.
+   */
+  private discCovers(sx: number, sz: number, r: number, x: number, z: number): boolean {
+    this.evals++;
+    const dx = x - sx;
+    const dz = z - sz;
+    return dx * dx + dz * dz < r * r;
+  }
+
+  /**
    * Array index of the covering sample with the smallest array position,
    * or -1 when no sample covers (x, z). Reducing to the minimum (instead of
    * returning the first covering candidate found) makes the winner
@@ -82,8 +112,15 @@ export class SmallSurfaceIndex {
    * first-match parity, including ties.
    */
   queryFirstCover(x: number, z: number): number {
+    this.queries++;
     const cx = Math.floor(x / SURFACE_INDEX_CELL);
     const cz = Math.floor(z / SURFACE_INDEX_CELL);
+    let mark = this.visitMark + 1;
+    if (mark === 4294967295) {
+      this.seen.fill(0);
+      mark = 1;
+    }
+    this.visitMark = mark;
     let best = -1;
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -91,8 +128,10 @@ export class SmallSurfaceIndex {
         if (!list) continue;
         for (let k = 0; k < list.length; k++) {
           const i = list[k];
+          if (this.seen[i] === mark) continue;
+          this.seen[i] = mark;
           const s = this.samples[i];
-          if (discCovers(s.x, s.z, s.r, x, z)) {
+          if (this.discCovers(s.x, s.z, s.r, x, z)) {
             if (best < 0 || i < best) best = i;
           }
         }
