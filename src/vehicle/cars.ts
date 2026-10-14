@@ -17,6 +17,36 @@ import * as THREE from 'three';
 
 export type CarId = 'sport' | 'offroad' | 'kwid';
 
+export interface CornerHardpoints {
+  lateral: number; // |x| of the damper top mount [m]
+  height: number; // y of the damper top mount, body frame [m]
+  axleOffset: number; // z relative to the axle line [m] (− = fore, + = aft)
+}
+export interface CarSuspensionData {
+  front: CornerHardpoints;
+  rear: CornerHardpoints;
+  /** Multiplier on the 0.1225 m base tire half-width. */
+  tireWidthFactor: number;
+}
+export type BodyBuilder = 'sport' | 'offroad';
+export type WheelStyle = 'spokes-lip' | 'steel-lugs';
+export type ShellAttach = 'raw' | 'sport' | 'kwid';
+export interface ShellStep {
+  loader: string;
+  attach: ShellAttach;
+}
+export interface CarVisualData {
+  bodyBuilder: BodyBuilder;
+  wheelStyle: WheelStyle;
+  paint: number; // hex
+  rimColor: number; // hex
+  springLen: number; // [m]
+  suspHardY: number; // visual damper-top height, body frame [m]
+  bodyShiftZ: number; // shell placement correction [m]
+  shellChain: ShellStep[]; // external-asset attempts in order; [] = procedural-only
+}
+export type EngineLoop = 'engine_offroad_loop' | 'engine_kwid_loop';
+
 export interface CarSpec {
   id: CarId;
   /** Nombre corto para el menú y la insignia. */
@@ -48,6 +78,9 @@ export interface CarSpec {
   hoodY: number;
   /** Preset de parámetros que se aplica al elegir el coche. */
   preset: Record<string, number>;
+  suspension: CarSuspensionData;
+  visual: CarVisualData;
+  engineLoop: EngineLoop | null; // null = silent EV
 }
 
 export const SPORT_CONTACTS: Array<[number, number, number]> = [
@@ -138,6 +171,25 @@ export const CARS: Record<CarId, CarSpec> = {
       brakeStrength: 1.15,
       steerLock: 32,
     },
+    suspension: {
+      front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
+      rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
+      tireWidthFactor: 1.0,
+    },
+    visual: {
+      bodyBuilder: 'sport',
+      wheelStyle: 'spokes-lip',
+      paint: 0x2456d0,
+      rimColor: 0xb9c2cc,
+      springLen: 0.36,
+      suspHardY: 0.17,
+      bodyShiftZ: 0,
+      shellChain: [
+        { loader: 'loadTeslaBody', attach: 'raw' },
+        { loader: 'loadSportBody', attach: 'sport' },
+      ],
+    },
+    engineLoop: null,
   },
   offroad: {
     id: 'offroad',
@@ -179,6 +231,22 @@ export const CARS: Record<CarId, CarSpec> = {
       brakeStrength: 1.1,
       steerLock: 38,
     },
+    suspension: {
+      front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
+      rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
+      tireWidthFactor: 1.22,
+    },
+    visual: {
+      bodyBuilder: 'offroad',
+      wheelStyle: 'steel-lugs',
+      paint: 0xc96a1e,
+      rimColor: 0x3a3f45,
+      springLen: 0.44,
+      suspHardY: 0.3,
+      bodyShiftZ: 0,
+      shellChain: [],
+    },
+    engineLoop: 'engine_offroad_loop',
   },
   kwid: {
     id: 'kwid',
@@ -223,6 +291,29 @@ export const CARS: Record<CarId, CarSpec> = {
       brakeStrength: 0.9,
       steerLock: 36,
     },
+    suspension: {
+      front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
+      rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
+      tireWidthFactor: 1.0,
+    },
+    visual: {
+      bodyBuilder: 'sport',
+      wheelStyle: 'spokes-lip',
+      paint: 0x2456d0,
+      rimColor: 0xb9c2cc,
+      springLen: 0.36,
+      suspHardY: 0.17,
+      bodyShiftZ: -0.053,
+      // The design §2.2 `kwidBody‖kwidProcedural→sport` pair is two
+      // consecutive same-attach steps so the exact fallback order holds.
+      shellChain: [
+        { loader: 'loadKwidShell', attach: 'kwid' },
+        { loader: 'loadKwidRaw', attach: 'raw' },
+        { loader: 'loadKwidBody', attach: 'sport' },
+        { loader: 'loadKwidProceduralBody', attach: 'sport' },
+      ],
+    },
+    engineLoop: 'engine_kwid_loop',
   },
 };
 
