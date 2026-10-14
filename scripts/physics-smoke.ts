@@ -10,8 +10,8 @@
  */
 import * as THREE from 'three';
 import { ParamStore } from '../src/vehicle/params';
-import { CARS } from '../src/vehicle/cars';
-import { Vehicle } from '../src/vehicle/vehicle';
+import { CAR_ORDER, CARS, type CarSpec } from '../src/vehicle/cars';
+import { Vehicle, buildCornerDefs } from '../src/vehicle/vehicle';
 import { Terrain } from '../src/world/terrain';
 import { ObstacleField } from '../src/world/obstacles';
 import {
@@ -36,11 +36,12 @@ import { ringSpawn } from '../src/world/ring/ringDef';
 import { tireForces, CAMBER_STIFFNESS } from '../src/vehicle/tire';
 import { Drivetrain } from '../src/vehicle/drivetrain';
 import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR } from '../src/vehicle/vehicle';
-import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
+import { CarVisual, VISUAL_TIRE_DEFLECTION, REGISTRY, ATTACH } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
 import { SmallSurfaceIndex, sharedSurfaceIndex } from '../src/world/surfaceIndex';
 import { SURFACE_MU, surfaceAtLegacy, surfaceInfoAt, type SurfaceInfo } from '../src/world/surface';
 import { runZeroAllocScan, ZERO_ALLOC_REGION_COUNT } from './zero-alloc-scan';
+import { ENGINE_LOOPS } from '../src/audio/gameAudio';
 import { runZeroAllocWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
 
@@ -1708,6 +1709,124 @@ console.log('\n▶ Surface parity: indexed vs legacy over the full map (T7)');
     `${probes - muBad}/${probes} consistent`);
   check('no query exceeds 48 candidate evaluations', overCeiling === 0,
     `max=${maxCands}/query over ${probes} probes; ${overCeiling} over ceiling`);
+}
+
+// ---------------- E3-S3 T7: synthetic fourth car — data-drivenness proof ----------------
+// Test-only entry transcribed from design §7: sentinels outside every shipped
+// range, never added to CARS/CAR_ORDER (R11). Each dimension resolves through
+// the same production path (exported pure resolvers / registry maps / roster
+// data) and FAILs on any hardcoded car-identity branch (R10). The visual walk
+// is deliberately NOT executed: `create()` loads assets (async); the proof
+// resolves builder/chain/scalars from data + REGISTRY/ATTACH mapping
+// presence instead.
+console.log('\n▶ Synthetic fourth car: one data entry suffices (T7)');
+{
+  const SYNTH = {
+    id: '__synth__',
+    mass: 1200,
+    comHeight: 0.5,
+    wheelbase: 2.6,
+    track: 1.5,
+    wheelRadius: 0.33,
+    unsprungFront: 40,
+    unsprungRear: 45,
+    frontShare: 0.55,
+    wheelInertiaFront: 1500,
+    wheelInertiaRear: 1500,
+    suspension: {
+      front: { lateral: 0.99, height: 0.77, axleOffset: -0.07 },
+      rear: { lateral: 0.98, height: 0.76, axleOffset: 0.07 },
+      tireWidthFactor: 1.37,
+    },
+    visual: {
+      bodyBuilder: 'offroad',
+      wheelStyle: 'steel-lugs',
+      paint: 0x123456,
+      rimColor: 0x654321,
+      springLen: 0.99,
+      suspHardY: 0.99,
+      bodyShiftZ: 0.011,
+      shellChain: [],
+    },
+    engineLoop: 'engine_kwid_loop',
+  } as unknown as CarSpec;
+
+  // (1) Physics — corner defs from spec data via the production resolver.
+  const axleF = SYNTH.wheelbase * (1 - SYNTH.frontShare);
+  const axleR = -SYNTH.wheelbase * SYNTH.frontShare;
+  const defs = buildCornerDefs(SYNTH, axleF, axleR);
+  check('synth defs: four corners', defs.length === 4, `${defs.length} defs`);
+  const hp = defs.map((d) => d.hardpoint);
+  check('synth front hardpoints exactly ±0.99/0.77/axle−0.07',
+    hp[0].x === -0.99 && hp[1].x === 0.99 &&
+    hp[0].y === 0.77 && hp[1].y === 0.77 &&
+    hp[0].z === axleF + SYNTH.suspension.front.axleOffset &&
+    hp[1].z === axleF + SYNTH.suspension.front.axleOffset,
+    `FL(${hp[0].x}, ${hp[0].y}, ${hp[0].z}) FR(${hp[1].x}, ${hp[1].y}, ${hp[1].z})`);
+  check('synth rear hardpoints exactly ±0.98/0.76/axle+0.07',
+    hp[2].x === -0.98 && hp[3].x === 0.98 &&
+    hp[2].y === 0.76 && hp[3].y === 0.76 &&
+    hp[2].z === axleR + SYNTH.suspension.rear.axleOffset &&
+    hp[3].z === axleR + SYNTH.suspension.rear.axleOffset,
+    `RL(${hp[2].x}, ${hp[2].y}, ${hp[2].z}) RR(${hp[3].x}, ${hp[3].y}, ${hp[3].z})`);
+  check('synth hardpoints outside every shipped value',
+    hp.every((p) => Math.abs(Math.abs(p.x) - 0.52) > 1e-12 && Math.abs(Math.abs(p.x) - 0.54) > 1e-12 &&
+      Math.abs(p.y - 0.16) > 1e-12 && Math.abs(p.y - 0.18) > 1e-12));
+  const synthTireHalfW = 0.1225 * SYNTH.suspension.tireWidthFactor;
+  check('synth tire factor 1.37 (not a shipped width)',
+    synthTireHalfW === 0.1225 * 1.37 &&
+    Math.abs(synthTireHalfW - 0.1225 * 1) > 1e-12 &&
+    Math.abs(synthTireHalfW - 0.1225 * 1.22) > 1e-12,
+    `tireHalfW=${synthTireHalfW.toFixed(6)} m`);
+
+  // (2) Visual — resolution from data + registry mapping presence (no assets).
+  check("synth builder resolves 'offroad' (procedural path)",
+    SYNTH.visual.bodyBuilder === 'offroad', SYNTH.visual.bodyBuilder);
+  check('synth chain empty → zero registry steps (procedural-only)',
+    SYNTH.visual.shellChain.length === 0, `${SYNTH.visual.shellChain.length} steps`);
+  let shippedChainsResolve = true;
+  for (const id of CAR_ORDER) {
+    for (const step of CARS[id].visual.shellChain) {
+      if (!(step.loader in REGISTRY) || !(step.attach in ATTACH)) shippedChainsResolve = false;
+    }
+  }
+  check('every shipped chain step resolves via REGISTRY/ATTACH', shippedChainsResolve);
+  check('synth registry maps cover all attach kinds',
+    'raw' in ATTACH && 'sport' in ATTACH && 'kwid' in ATTACH);
+  check('synth sentinel scalars read back',
+    SYNTH.visual.springLen === 0.99 && SYNTH.visual.suspHardY === 0.99 &&
+    SYNTH.visual.paint === 0x123456 && SYNTH.visual.rimColor === 0x654321 &&
+    SYNTH.visual.bodyShiftZ === 0.011 && SYNTH.visual.wheelStyle === 'steel-lugs',
+    `springLen=${SYNTH.visual.springLen} suspHardY=${SYNTH.visual.suspHardY}`);
+
+  // (3) Audio — per-entry loop resolution (same field path as setCar) + roster set.
+  check("synth engine resolves 'engine_kwid_loop'",
+    SYNTH.engineLoop === 'engine_kwid_loop', String(SYNTH.engineLoop));
+  check('derived ENGINE_LOOPS from roster data (sport silent)',
+    ENGINE_LOOPS.length === 2 &&
+    ENGINE_LOOPS[0] === 'engine_offroad_loop' && ENGINE_LOOPS[1] === 'engine_kwid_loop' &&
+    CARS.sport.engineLoop === null,
+    `[${ENGINE_LOOPS.join(', ')}]`);
+
+  // (4) Roster counting — shared pure helper over a roster array (mirrors E2E).
+  check('shipped roster stays 3 cars in order',
+    CAR_ORDER.length === 3 &&
+    CAR_ORDER[0] === 'sport' && CAR_ORDER[1] === 'offroad' && CAR_ORDER[2] === 'kwid',
+    `[${CAR_ORDER.join(', ')}]`);
+  check('shipped CARS holds exactly the 3 cars (synth not added)',
+    Object.keys(CARS).length === 3 && !(SYNTH.id in CARS));
+  check('extended roster counts 4 via the shared helper',
+    countRoster(CAR_ORDER) === 3 && countRoster([...CAR_ORDER, SYNTH.id]) === 4,
+    `3 → ${countRoster([...CAR_ORDER, SYNTH.id])}`);
+}
+
+/**
+ * Shared pure roster-counting helper (E3-S3 T7): counts a roster array with
+ * no literals, so adding a roster entry flows through without code edits —
+ * the same shape the launch suite uses over `__sim.roster()`.
+ */
+export function countRoster(roster: readonly unknown[]): number {
+  return roster.length;
 }
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);

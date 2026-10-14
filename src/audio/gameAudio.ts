@@ -43,7 +43,7 @@ type OneShotName =
   | 'countdown_go';
 
 /** Bucles de combustión derivados del roster: `engineLoop` no nulos únicos en orden `CAR_ORDER`. Solo suena el del coche activo (el EV va en silencio). */
-const ENGINE_LOOPS: LoopName[] = [];
+export const ENGINE_LOOPS: LoopName[] = [];
 for (const id of CAR_ORDER) {
   const loop: LoopName | null = CARS[id].engineLoop;
   if (loop !== null && !ENGINE_LOOPS.includes(loop)) ENGINE_LOOPS.push(loop);
