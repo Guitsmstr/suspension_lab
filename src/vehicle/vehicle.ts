@@ -41,6 +41,15 @@ export interface TerrainSampler {
   surfaceMuAt?(x: number, z: number): number;
   /** Nombre de la superficie bajo (x, z), para la telemetría. */
   surfaceKindAt?(x: number, z: number): string;
+  /**
+   * Unified surface answer (E3-S2): kind + grip factor from a single
+   * evaluation into the caller-owned out param. Optional: when absent,
+   * Vehicle.surfaceSlot falls back to composing surfaceMuAt + surfaceKindAt
+   * (exact current behavior — ring samplers stay unmodified). Small-world
+   * Terrain implements the unified path; memo ownership stays in Vehicle
+   * (no slot forwarding through the sampler).
+   */
+  surfaceInfoAt?(x: number, z: number, out: SurfaceInfo): SurfaceInfo;
 }
 
 /** Obstáculo vertical (roca, tronco): colisionador cilíndrico. */
@@ -178,18 +187,6 @@ interface SurfaceMemoEntry {
   step: number;
   kind: SurfaceKind;
   mu: number;
-}
-
-/**
- * Structural read of the unified surface query (E3-S2): small-world Terrain
- * offers surfaceInfoAt (declared on TerrainSampler in T5), ring samplers do
- * not — the helper below falls back to their kind+mu pair, preserving their
- * exact behavior. Module scope so no object-type literal lives in the hot
- * body (Layer A scan). SurfaceMemoEntry is a SurfaceInfo plus the step
- * stamp, so entries pass as out params with no temporaries.
- */
-interface UnifiedSurfaceSampler {
-  surfaceInfoAt?: (x: number, z: number, out: SurfaceInfo) => SurfaceInfo;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -583,8 +580,7 @@ export class Vehicle {
   private surfaceSlot(slot: number, x: number, z: number): SurfaceMemoEntry {
     const entry = this.surfaceMemo[slot];
     if (entry.step === this.surfaceStepId) return entry;
-    const sampler = this.terrain as TerrainSampler & UnifiedSurfaceSampler;
-    if (sampler.surfaceInfoAt) sampler.surfaceInfoAt(x, z, entry);
+    if (this.terrain.surfaceInfoAt) this.terrain.surfaceInfoAt(x, z, entry);
     else {
       const kind = this.terrain.surfaceKindAt ? this.terrain.surfaceKindAt(x, z) : 'asphalt';
       entry.kind = kind as SurfaceKind;
