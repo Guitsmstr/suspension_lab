@@ -719,12 +719,24 @@ export class Vehicle {
     const brakeRL = brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0);
     const brakeRR = brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0);
 
+    // Hoisted axle params (zero-alloc: no per-corner key strings).
+    const fSpringRate = P.fSpring * 1000; // N/mm -> N/m
+    const rSpringRate = P.rSpring * 1000; // N/mm -> N/m
+    const fPreload = P.fPreload / 1000; // mm -> m
+    const rPreload = P.rPreload / 1000; // mm -> m
+    const fBump = P.fBump;
+    const rBump = P.rBump;
+    const fRebound = P.fRebound;
+    const rRebound = P.rRebound;
+    const fArbRate = P.fArb * 1000;
+    const rArbRate = P.rArb * 1000;
+
     // ---------------- Esquinas ----------------
     for (let i = 0; i < 4; i++) {
       const c = this.corners[i];
       const st = this.cornerStates[i];
       const kin = c.kin;
-      const axle = c.front ? 'f' : 'r';
+      const front = c.front;
 
       // --- geometría ---
       this.pWheel.set(c.x, c.yStatic + st.s, c.z).applyQuaternion(q).add(this.position);
@@ -748,13 +760,13 @@ export class Vehicle {
       c.vAttachPrev.copy(this.vAttach);
 
       // --- fuerzas de la suspensión ---
-      const springRate = P[`${axle}Spring`] * 1000; // N/mm -> N/m
-      const preload = P[`${axle}Preload`] / 1000; // mm -> m
+      const springRate = front ? fSpringRate : rSpringRate;
+      const preload = front ? fPreload : rPreload;
       const kWheel = wheelRateAt(springRate, kin, st.s);
       const fSpring = kWheel * (st.s + preload) + c.staticLoad;
-      const fDamper = damperForce(st.sdot, P[`${axle}Bump`], P[`${axle}Rebound`], kin, st.s);
+      const fDamper = damperForce(st.sdot, front ? fBump : rBump, front ? fRebound : rRebound, kin, st.s);
       const fStop = stopForce(st.s);
-      const arbRate = P[`${axle}Arb`] * 1000;
+      const arbRate = front ? fArbRate : rArbRate;
       const fArb = arbRate * (st.s - this.cornerStates[i ^ 1].s); // FL<->FR, RL<->RR
       const fSus = fSpring + fDamper + fStop + fArb;
 
