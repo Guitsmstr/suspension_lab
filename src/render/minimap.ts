@@ -11,6 +11,16 @@ const MAP_W = 320; // resolución interna (ver `<canvas id="minimap">`)
 const MAP_H = 320;
 const FRAME = 14; // margen interior [px]
 
+/** Proyección mundo→mapa en X (pura, sin asignaciones). */
+function mapX(wx: number, ox: number, s: number): number {
+  return ox + wx * s;
+}
+
+/** Proyección mundo→mapa en Z (pura, sin asignaciones). */
+function mapZ(wz: number, oz: number, s: number): number {
+  return oz + wz * s;
+}
+
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
   private pts: Array<{ x: number; z: number }> = [];
@@ -62,13 +72,11 @@ export class Minimap {
     const s = Math.min((MAP_W - 2 * FRAME) / bw, (MAP_H - 2 * FRAME) / bh);
     const ox = FRAME + (MAP_W - 2 * FRAME - bw * s) / 2 - this.minX * s;
     const oz = FRAME + (MAP_H - 2 * FRAME - bh * s) / 2 - this.minZ * s;
-    const X = (wx: number): number => ox + wx * s;
-    const Z = (wz: number): number => oz + wz * s;
 
     // Cinta del circuito (cerrada).
     ctx.beginPath();
-    ctx.moveTo(X(this.pts[0].x), Z(this.pts[0].z));
-    for (let i = 1; i < this.pts.length; i++) ctx.lineTo(X(this.pts[i].x), Z(this.pts[i].z));
+    ctx.moveTo(mapX(this.pts[0].x, ox, s), mapZ(this.pts[0].z, oz, s));
+    for (let i = 1; i < this.pts.length; i++) ctx.lineTo(mapX(this.pts[i].x, ox, s), mapZ(this.pts[i].z, oz, s));
     ctx.closePath();
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -78,13 +86,13 @@ export class Minimap {
 
     // Salida (verde).
     ctx.beginPath();
-    ctx.arc(X(this.pts[0].x), Z(this.pts[0].z), 4, 0, Math.PI * 2);
+    ctx.arc(mapX(this.pts[0].x, ox, s), mapZ(this.pts[0].z, oz, s), 4, 0, Math.PI * 2);
     ctx.fillStyle = '#4dd88a';
     ctx.fill();
 
     // Coche: triángulo orientado según el avance.
     ctx.save();
-    ctx.translate(X(x), Z(z));
+    ctx.translate(mapX(x, ox, s), mapZ(z, oz, s));
     ctx.rotate(Math.atan2(hx, -hz));
     ctx.beginPath();
     ctx.moveTo(0, -8);
