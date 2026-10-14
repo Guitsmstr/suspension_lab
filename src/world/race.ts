@@ -23,11 +23,45 @@ const WRONG_WAY_WINDOW = 3;
  */
 const HISTORY_CAP = 256;
 
-function fmtTime(s: number | null): string {
+/** Formats seconds as `m:ss.s` (allocates: call only on displayed change). */
+export function fmtTime(s: number | null): string {
   if (s === null || !Number.isFinite(s)) return '—';
   const m = Math.floor(s / 60);
   const rest = s - m * 60;
   return `${m}:${rest < 10 ? '0' : ''}${rest.toFixed(1)}`;
+}
+
+/**
+ * Décima numérica antes de formatear: `fmtTime` solo corre cuando la
+ * décima en pantalla cambia. `toFixed(1)` redondea la expansión decimal
+ * exacta, pero el producto binario `rest * 10` ya viene redondeado: en
+ * los bordes x.x5 (p. ej. 9/60 s bajo 0.15) un `Math.round`/`floor`
+ * directo voltearía la clave un frame antes de que cambie el texto y la
+ * décima quedaría obsoleta varios frames (o saltaría dígitos). Por eso
+ * la décima se calcula exacta: `rest * 8 + rest * 2` con el error de
+ * TwoSum (`s + e == rest * 10` exacto) y desempate hacia arriba, igual
+ * que `toFixed`. El minuto va empaquetado para no perder el cambio
+ * 0:60.0 → 1:00.0 (misma décima, distinto texto). Sin asignaciones.
+ * El `0` de relleno de `fmtTime` (`rest < 10`) también conmuta el texto
+ * (9.99 → "0:09.9" frente a 10.00 → "0:10.0"): va empaquetado o la
+ * clave colisionaría en rest = 10.0 exacto.
+ *
+ * Bit-identity with `fmtTime` (key changes iff the displayed text
+ * changes) is proven by the GAP-4 swept-grid test in
+ * `scripts/physics-smoke.ts`, covering minute rollover, the `rest < 10`
+ * pad flip, and .x5 tie boundaries (see `tenthKey`).
+ */
+export function tenthKey(current: number): number {
+  const minute = Math.floor(current / 60);
+  const rest = current - minute * 60;
+  const a = rest * 8;
+  const b = rest * 2;
+  const s = a + b;
+  const z = s - a;
+  const e = (a - (s - z)) + (b - z);
+  const lo = Math.floor(s);
+  const d = s - (lo + 0.5) + e;
+  return minute * 2048 + (rest < 10 ? 0 : 1024) + (d < 0 ? lo : lo + 1);
 }
 
 export class RaceDirector {
@@ -193,29 +227,10 @@ export class RaceDirector {
 
   private paint(force = false): void {
     const current = this.simTime - this.lapStart;
-    // Décima numérica antes de formatear: `fmtTime` solo corre cuando la
-    // décima en pantalla cambia. `toFixed(1)` redondea la expansión decimal
-    // exacta, pero el producto binario `rest * 10` ya viene redondeado: en
-    // los bordes x.x5 (p. ej. 9/60 s bajo 0.15) un `Math.round`/`floor`
-    // directo voltearía la clave un frame antes de que cambie el texto y la
-    // décima quedaría obsoleta varios frames (o saltaría dígitos). Por eso
-    // la décima se calcula exacta: `rest * 8 + rest * 2` con el error de
-    // TwoSum (`s + e == rest * 10` exacto) y desempate hacia arriba, igual
-    // que `toFixed`. El minuto va empaquetado para no perder el cambio
-    // 0:60.0 → 1:00.0 (misma décima, distinto texto). Sin asignaciones.
-    const minute = Math.floor(current / 60);
-    const rest = current - minute * 60;
-    const a = rest * 8;
-    const b = rest * 2;
-    const s = a + b;
-    const z = s - a;
-    const e = (a - (s - z)) + (b - z);
-    const lo = Math.floor(s);
-    const d = s - (lo + 0.5) + e;
-    // El `0` de relleno de `fmtTime` (`rest < 10`) también conmuta el texto
-    // (9.99 → "0:09.9" frente a 10.00 → "0:10.0"): va empaquetado o la
-    // clave colisionaría en rest = 10.0 exacto.
-    const tenth = minute * 2048 + (rest < 10 ? 0 : 1024) + (d < 0 ? lo : lo + 1);
+    // Décima numérica antes de formatear (`tenthKey`, misma aritmética que
+    // antes, solo reubicada): `fmtTime` solo corre cuando la décima en
+    // pantalla cambia. Sin asignaciones en estado estable.
+    const tenth = tenthKey(current);
     if (force || tenth !== this.shownTenth) {
       this.shownTenth = tenth;
       const txt = fmtTime(current);

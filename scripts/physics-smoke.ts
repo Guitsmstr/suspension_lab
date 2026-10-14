@@ -39,7 +39,7 @@ import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
 import { runZeroAllocScan } from './zero-alloc-scan';
 import { runZeroAllocWorkload } from './zero-alloc-workload';
-import { RaceDirector } from '../src/world/race';
+import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
 
 // El script se ejecuta con node, fuera del navegador
 declare const process: { exit(code: number): never; cwd(): string };
@@ -1478,6 +1478,68 @@ console.log('\n▶ Historial de carrera: anillo con sobrescritura (R10)');
   for (let i = 0; i < 200; i++) director.update(DT_HIST, s.x, s.z, 30);
   check('nunca crece más allá de CAP', hist.histSize === 256, `size=${hist.histSize}`);
   check('la cabeza sigue avanzando', hist.histHead === (44 + 200) % 256, `head=${hist.histHead}`);
+}
+
+// ---------------- E3-S1 · GAP-4: paint guard bit-identity ----------------
+// La guarda numérica (`tenthKey`) debe cambiar si y solo si cambia el texto
+// de `fmtTime`: un cambio de más pinta de más (asigna por frame), uno de
+// menos deja la décima obsoleta. Barrido: rejilla uniforme 0–125 s (cubre
+// rollover 60/120 y flip de relleno 10/70/110) más vecindad a ±2 ulp de cada
+// empate decimal .x5 hasta 120 s (donde el redondeo binario diverge del
+// decimal); se camina ordenado y cada paso exige Δclave ⟺ Δtexto.
+console.log('\n▶ Guardia de pintado: identidad de bits clave↔texto (R10/R14)');
+{
+  const buf = new ArrayBuffer(8);
+  const f64 = new Float64Array(buf);
+  const u64 = new BigUint64Array(buf);
+  const up = (t: number): number => {
+    f64[0] = t;
+    u64[0] += 1n;
+    return f64[0];
+  };
+  const down = (t: number): number => {
+    f64[0] = t;
+    u64[0] -= 1n;
+    return f64[0];
+  };
+  const pts: number[] = [];
+  for (let i = 0; i <= 125000; i++) pts.push(i * 0.001);
+  for (let j = 0; j < 2400; j++) {
+    const b = (2 * j + 1) / 20; // empate decimal .x5 más cercano en binario
+    pts.push(down(down(b)), down(b), b, up(b), up(up(b)));
+  }
+  pts.sort((a, b2) => a - b2);
+  let prevKey = tenthKey(pts[0]);
+  let prevText = fmtTime(pts[0]);
+  let transitions = 0;
+  let mismatches = 0;
+  let firstMismatch = '';
+  let sawRollover = false;
+  let sawPad = false;
+  let sawTie = false;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b2 = pts[i];
+    const k = tenthKey(b2);
+    const t = fmtTime(b2);
+    const dk = k !== prevKey;
+    const dt2 = t !== prevText;
+    if (dk !== dt2) {
+      mismatches++;
+      if (firstMismatch === '') firstMismatch = `t=${b2} clave=${k}/${prevKey} texto=${t}/${prevText}`;
+    }
+    if (dk) transitions++;
+    if (a < 60 && b2 >= 60) sawRollover = true;
+    if (a < 10 && b2 >= 10) sawPad = true;
+    if (b2 - a < 1e-9) sawTie = true;
+    prevKey = k;
+    prevText = t;
+  }
+  check('clave cambia ⟺ texto cambia (identidad de bits)', mismatches === 0,
+    `${transitions} transiciones, ${mismatches} desacuerdos${firstMismatch ? ` — ${firstMismatch}` : ''}`);
+  check('cubre rollover de minuto (60 s)', sawRollover, 'par 59.999/60.0');
+  check('cubre flip de relleno rest<10 (10 s)', sawPad, 'par 9.999/10.0');
+  check('cubre bordes de empate .x5 (±2 ulp)', sawTie, '2400 empates × 5 vecinos');
 }
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
