@@ -101,3 +101,17 @@ export class SmallSurfaceIndex {
     return best;
   }
 }
+
+/**
+ * Shared production index (E3-S2): built once on the cold path over the
+ * caller-provided sample array. Production callers pass the lazy
+ * trackSurfaceSamples singleton, so the index and the legacy reference loop
+ * read the same array instance. Later calls ignore the argument (same
+ * singleton instance) and return the built index with no allocation.
+ */
+let sharedInstance: SmallSurfaceIndex | null = null;
+
+export function sharedSurfaceIndex(samples: TrackSample[]): SmallSurfaceIndex {
+  if (sharedInstance === null) sharedInstance = new SmallSurfaceIndex(samples);
+  return sharedInstance;
+}

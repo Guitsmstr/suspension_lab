@@ -13,6 +13,7 @@
  * circuitos, paddock de salida, tramo de badenes y, por defecto, hierba.
  */
 import { trackSurfaceSamples, type TrackSurface } from './track';
+import { sharedSurfaceIndex } from './surfaceIndex';
 
 export type SurfaceKind = 'asphalt' | 'dirt' | 'grass';
 
@@ -53,12 +54,10 @@ const surfaceInfoScratch: SurfaceInfo = { kind: 'grass', mu: SURFACE_MU.grass };
  * Legacy linear scan, kept as a test-only export for differential parity
  * testing and before/after counting (E3-S2). No production caller outside
  * this file's unified path may use it: production code goes through
- * `surfaceInfoAt` (or the `surfaceAt` / `surfaceMuAt` wrappers).
+ * surfaceInfoAt (or the surfaceAt / surfaceMuAt wrappers).
  *
- * NOTE: the road slot still runs this legacy loop here — the spatial-index
- * wiring lands in a later task. The fallback order below (road samples in
- * array order, then paddock disc, then whoops band, else grass) is
- * byte-identical to the pre-E3-S2 `surfaceAt`.
+ * The fallback order below (road samples in array order, then paddock disc,
+ * then whoops band, else grass) is byte-identical to the pre-E3-S2 surfaceAt.
  */
 export function surfaceAtLegacy(x: number, z: number): SurfaceKind {
   // Las calzadas mandan sobre todo lo demás (la pista de tierra cubre los
@@ -80,13 +79,22 @@ export function surfaceAtLegacy(x: number, z: number): SurfaceKind {
 }
 
 /**
- * Single evaluation returning kind + grip factor together. The road slot
- * currently delegates to the legacy loop above (index wiring lands later);
- * the paddock → whoops → grass fallback chain inside it is unchanged, and
- * `mu` comes straight from the unchanged `SURFACE_MU` table.
+ * Single evaluation returning kind + grip factor together. The road slot runs
+ * the shared spatial index over the same sample array instance the legacy
+ * loop scans, reducing to the smallest covering array index so the winner
+ * matches the legacy first match exactly. The paddock to whoops to grass
+ * fallback chain below it is unchanged, and mu comes straight from the
+ * unchanged SURFACE_MU table. The index build stays on the cold path (lazy
+ * singleton); the query below allocates nothing.
  */
 export function surfaceInfoAt(x: number, z: number, out: SurfaceInfo): SurfaceInfo {
-  const kind = surfaceAtLegacy(x, z);
+  const samples = trackSurfaceSamples();
+  const hit = sharedSurfaceIndex(samples).queryFirstCover(x, z);
+  let kind: SurfaceKind;
+  if (hit >= 0) kind = trackSurfaceToKind(samples[hit].surface);
+  else if (x * x + z * z < PADDOCK_RADIUS * PADDOCK_RADIUS) kind = 'asphalt';
+  else if (Math.abs(z - WHOOPS_CENTER_Z) < WHOOPS_HALF_WIDTH + 1.3 && Math.abs(x) < 48) kind = 'dirt';
+  else kind = 'grass';
   out.kind = kind;
   out.mu = SURFACE_MU[kind];
   return out;
