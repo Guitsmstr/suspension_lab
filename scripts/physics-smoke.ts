@@ -24,6 +24,7 @@ import {
   trackCenterline,
   trackLength,
   trackSpawn,
+  trackSurfaceSamples,
   type TrackId,
 } from '../src/world/track';
 import { rideMetrics, FRONT_KINEMATICS, REAR_KINEMATICS } from '../src/vehicle/suspension';
@@ -37,6 +38,7 @@ import { Drivetrain } from '../src/vehicle/drivetrain';
 import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR } from '../src/vehicle/vehicle';
 import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
+import { SmallSurfaceIndex } from '../src/world/surfaceIndex';
 import { runZeroAllocScan } from './zero-alloc-scan';
 import { runZeroAllocWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
@@ -1540,6 +1542,58 @@ console.log('\n▶ Guardia de pintado: identidad de bits clave↔texto (R10/R14)
   check('cubre rollover de minuto (60 s)', sawRollover, 'par 59.999/60.0');
   check('cubre flip de relleno rest<10 (10 s)', sawPad, 'par 9.999/10.0');
   check('cubre bordes de empate .x5 (±2 ulp)', sawTie, '2400 empates × 5 vecinos');
+}
+
+// ---------------- E3-S2 T1: SmallSurfaceIndex min-array-index parity ----------------
+// Structure-only: the index answers over trackSurfaceSamples() with no
+// production callers yet. Tie probes prove the 3x3 scan reduces to the
+// smallest covering array index regardless of cell visit order, and a coarse
+// map sweep proves parity with the legacy linear loop (the full 1 m
+// differential sweep lands in T7).
+console.log('\n▶ Surface spatial index: first match by array order (T1)');
+{
+  const samples = trackSurfaceSamples();
+  const index = new SmallSurfaceIndex(samples);
+  // Synthetic tie: sample 0 covers the probe but lives only in
+  // later-visited cells, while sample 1 covers it from the first-visited
+  // cell (-1,-1) — a first-found scan would answer 1, the min-index
+  // reduction must answer 0. Probe (7.9, 0), CELL = 8 m, r = 6.9 m.
+  const tie = new SmallSurfaceIndex([
+    { x: 12, z: 0, r: 6.9, surface: 'asfalto' },
+    { x: 2, z: 0, r: 6.9, surface: 'tierra' },
+  ]);
+  check('tie resolves to smallest array index', tie.queryFirstCover(7.9, 0) === 0,
+    `got=${tie.queryFirstCover(7.9, 0)} want=0`);
+  check('sole cover returns its own index', tie.queryFirstCover(-2, 0) === 1,
+    `got=${tie.queryFirstCover(-2, 0)} want=1`);
+  check('empty block returns -1', tie.queryFirstCover(60, 0) === -1,
+    `got=${tie.queryFirstCover(60, 0)} want=-1`);
+  // Coarse parity sweep (4 m grid over ±150 m) against the legacy loop.
+  let probes = 0;
+  let mismatches = 0;
+  let firstMismatch = '';
+  for (let gz = -150; gz <= 150; gz += 4) {
+    for (let gx = -150; gx <= 150; gx += 4) {
+      probes++;
+      let want = -1;
+      for (let i = 0; i < samples.length; i++) {
+        const s = samples[i];
+        const dx = gx - s.x;
+        const dz = gz - s.z;
+        if (dx * dx + dz * dz < s.r * s.r) {
+          want = i;
+          break;
+        }
+      }
+      const got = index.queryFirstCover(gx, gz);
+      if (got !== want) {
+        mismatches++;
+        if (firstMismatch === '') firstMismatch = `@(${gx},${gz}) got=${got} want=${want}`;
+      }
+    }
+  }
+  check('coarse sweep matches legacy loop', mismatches === 0,
+    `${probes} probes, ${mismatches} mismatches${firstMismatch ? ` — ${firstMismatch}` : ''}`);
 }
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
