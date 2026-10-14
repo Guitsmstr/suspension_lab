@@ -54,6 +54,8 @@ export class RaceDirector {
   private warnUntil = 0;
   private warnText = '';
   private shownTime = '';
+  /** Décima mostrada (minuto empaquetado + décima redondeada del resto). */
+  private shownTenth = -1;
 
   private readonly elTime: HTMLElement | null;
   private readonly elLast: HTMLElement | null;
@@ -188,10 +190,36 @@ export class RaceDirector {
 
   private paint(force = false): void {
     const current = this.simTime - this.lapStart;
-    const txt = fmtTime(current);
-    if (force || txt !== this.shownTime) {
-      this.shownTime = txt;
-      if (this.elTime) this.elTime.textContent = txt;
+    // Décima numérica antes de formatear: `fmtTime` solo corre cuando la
+    // décima en pantalla cambia. `toFixed(1)` redondea la expansión decimal
+    // exacta, pero el producto binario `rest * 10` ya viene redondeado: en
+    // los bordes x.x5 (p. ej. 9/60 s bajo 0.15) un `Math.round`/`floor`
+    // directo voltearía la clave un frame antes de que cambie el texto y la
+    // décima quedaría obsoleta varios frames (o saltaría dígitos). Por eso
+    // la décima se calcula exacta: `rest * 8 + rest * 2` con el error de
+    // TwoSum (`s + e == rest * 10` exacto) y desempate hacia arriba, igual
+    // que `toFixed`. El minuto va empaquetado para no perder el cambio
+    // 0:60.0 → 1:00.0 (misma décima, distinto texto). Sin asignaciones.
+    const minute = Math.floor(current / 60);
+    const rest = current - minute * 60;
+    const a = rest * 8;
+    const b = rest * 2;
+    const s = a + b;
+    const z = s - a;
+    const e = (a - (s - z)) + (b - z);
+    const lo = Math.floor(s);
+    const d = s - (lo + 0.5) + e;
+    // El `0` de relleno de `fmtTime` (`rest < 10`) también conmuta el texto
+    // (9.99 → "0:09.9" frente a 10.00 → "0:10.0"): va empaquetado o la
+    // clave colisionaría en rest = 10.0 exacto.
+    const tenth = minute * 2048 + (rest < 10 ? 0 : 1024) + (d < 0 ? lo : lo + 1);
+    if (force || tenth !== this.shownTenth) {
+      this.shownTenth = tenth;
+      const txt = fmtTime(current);
+      if (txt !== this.shownTime) {
+        this.shownTime = txt;
+        if (this.elTime) this.elTime.textContent = txt;
+      }
     }
     if (force) {
       if (this.elLast) this.elLast.textContent = fmtTime(this.last);
