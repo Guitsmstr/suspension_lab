@@ -18,7 +18,7 @@
 import * as THREE from 'three';
 import type { ParamStore } from './params';
 import { CARS, chassisVectors, type CarId } from './cars';
-import { Drivetrain, splitAxleTorque } from './drivetrain';
+import { Drivetrain, splitAxleTorqueInto, type DrivetrainConfig, type WheelTorques } from './drivetrain';
 import { tireForces, type TireConfig, type TireForces } from './tire';
 import {
   BUMP_LIMIT,
@@ -360,6 +360,10 @@ export class Vehicle {
   private readonly driveTorques: number[] = [0, 0, 0, 0];
   /** Par de freno motor por rueda [N·m, ≤0], repartido como el par motriz. */
   private readonly engineBrakeTorques: number[] = [0, 0, 0, 0];
+  /** Resultado del tren motriz: única instancia propiedad del Vehicle (vía updateInto, sin asignar). */
+  private readonly drivetrainState: WheelTorques = { rpm: 0, gearIndex: 0, driveTorque: 0, engineBrakeTorque: 0 };
+  /** Configuración del tren motriz reutilizada (evita un literal por substep). */
+  private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false };
   /** Búfer sin asignaciones para las consultas al campo de obstáculos. */
   private readonly nearObstacles: Obstacle[] = new Array(24);
 
@@ -669,53 +673,51 @@ export class Vehicle {
       reverseThrottle = input.brake * Math.max(0, 1 - backSpeed / MAX_REVERSE_SPEED);
     }
 
-    const dtv = this.drivetrain.update(dt, this.reversing ? reverseThrottle : input.throttle, drivenOmega, {
-      frontTorqueShare: frontShare,
-      powerScale: P.enginePower,
-      reverse: this.reversing,
-    });
+    this.drivetrainCfg.frontTorqueShare = frontShare;
+    this.drivetrainCfg.powerScale = P.enginePower;
+    this.drivetrainCfg.reverse = this.reversing;
+    this.drivetrain.updateInto(dt, this.reversing ? reverseThrottle : input.throttle, drivenOmega, this.drivetrainCfg, this.drivetrainState);
+    const dtv = this.drivetrainState;
 
-    const [tfl, tfr] = splitAxleTorque(
+    splitAxleTorqueInto(
       dtv.driveTorque * frontShare,
       this.cornerStates[0].wheelOmega,
       this.cornerStates[1].wheelOmega,
+      this.driveTorques,
+      0,
     );
-    const [trl, trr] = splitAxleTorque(
+    splitAxleTorqueInto(
       dtv.driveTorque * (1 - frontShare),
       this.cornerStates[2].wheelOmega,
       this.cornerStates[3].wheelOmega,
+      this.driveTorques,
+      2,
     );
-    this.driveTorques[0] = tfl;
-    this.driveTorques[1] = tfr;
-    this.driveTorques[2] = trl;
-    this.driveTorques[3] = trr;
 
     // Freno motor por rueda: sigue el mismo camino que el par motriz (solo
     // llega a las ruedas motrices, repartido por el diferencial). Antes se
     // calculaba en el Drivetrain pero nunca se aplicaba: soltar el gas solo
     // dejaba aero + rodadura y el coche retenía menos que uno real.
-    const [ebfl, ebfr] = splitAxleTorque(
+    splitAxleTorqueInto(
       dtv.engineBrakeTorque * frontShare,
       this.cornerStates[0].wheelOmega,
       this.cornerStates[1].wheelOmega,
+      this.engineBrakeTorques,
+      0,
     );
-    const [ebrl, ebrr] = splitAxleTorque(
+    splitAxleTorqueInto(
       dtv.engineBrakeTorque * (1 - frontShare),
       this.cornerStates[2].wheelOmega,
       this.cornerStates[3].wheelOmega,
+      this.engineBrakeTorques,
+      2,
     );
-    this.engineBrakeTorques[0] = ebfl;
-    this.engineBrakeTorques[1] = ebfr;
-    this.engineBrakeTorques[2] = ebrl;
-    this.engineBrakeTorques[3] = ebrr;
 
     const brakeBase = (this.reversing ? 0 : input.brake) * MAX_BRAKE_TORQUE * P.brakeStrength;
-    const brakeTorques = [
-      brakeBase * 0.31,
-      brakeBase * 0.31,
-      brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0),
-      brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0),
-    ];
+    const brakeFL = brakeBase * 0.31;
+    const brakeFR = brakeBase * 0.31;
+    const brakeRL = brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0);
+    const brakeRR = brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0);
 
     // ---------------- Esquinas ----------------
     for (let i = 0; i < 4; i++) {
@@ -879,7 +881,7 @@ export class Vehicle {
         const dOmega = (-engBrake * dt) / c.wheelInertia;
         st.wheelOmega -= Math.sign(st.wheelOmega) * Math.min(dOmega, Math.abs(st.wheelOmega));
       }
-      const brakeTorque = brakeTorques[i];
+      const brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
       if (brakeTorque > 0) {
         const dOmega = (brakeTorque * dt) / c.wheelInertia;
         if (Math.abs(st.wheelOmega) <= dOmega) st.wheelOmega = 0;
@@ -895,7 +897,7 @@ export class Vehicle {
       if (
         speed2d < STATIC_LOCK_SPEED &&
         Math.abs(this.driveTorques[i]) < 1e-3 &&
-        brakeTorques[i] < 1e-3
+        brakeTorque < 1e-3
       ) {
         st.wheelOmega = vLong / this.wheelRadius;
       }
