@@ -37,42 +37,42 @@
 
 ---
 
-- [ ] **T1 — CarSpec extension + exact per-car values** (`src/vehicle/cars.ts`, no consumers yet)
+- [x] **T1 — CarSpec extension + exact per-car values** (`src/vehicle/cars.ts`, no consumers yet)
   - Objective: add the §2 data contract and per-car values (R1, R2, R4–R7 groundwork). No behavior change.
   - Touch: `src/vehicle/cars.ts` only — add `CornerHardpoints`, `CarSuspensionData`, `BodyBuilder`/`WheelStyle`/`ShellStep`/`CarVisualData`, `EngineLoop`, and the three `CarSpec` fields (`suspension`, `visual`, `engineLoop`) per design §2; fill the three `CARS` entries by transcribing the design §§2.1–2.3 tables verbatim (suspension incl. `tireWidthFactor`; visual incl. `shellChain` with offroad `[]`; audio incl. sport `null`). `CAR_ORDER`, presets, and every other field byte-unchanged.
   - Don't touch: any consumer (`vehicle.ts`, `carMesh.ts`, `sportBody.ts`, `gameAudio.ts`, `main.ts`, scripts).
   - Verify: `pnpm typecheck` green (new fields unreferenced — unused-field warnings are a failure, so keep the shape exactly as design §2 declares); `grep -c "suspension\|engineLoop\|shellChain" src/vehicle/cars.ts` shows the additions; `git diff --stat` shows only `cars.ts`.
   - Commit: `feat(e3-s3): extend CarSpec with data-driven car fields`
 
-- [ ] **T2 `[P]` — physics `buildCornerDefs` + `setCar` wiring** (`src/vehicle/vehicle.ts`)
+- [x] **T2 `[P]` — physics `buildCornerDefs` + `setCar` wiring** (`src/vehicle/vehicle.ts`)
   - Objective: every corner hardpoint from spec data; zero car-identity branches in corner construction (R1, R2, R12–R13).
   - Touch: `src/vehicle/vehicle.ts` only — add module-scope pure `buildCornerDefs(spec, frontAxleZ, rearAxleZ)` implementing the design §2.1 construction rule (hardpoint = ±lateral / height / axleZ + axleOffset; `x = ±spec.track/2`; `tireHalfW = 0.1225 * tireWidthFactor`; `kin` by axle, unchanged); `setCar` (cold path) calls it. Export the helper for T7. `step` and every other def field derivation untouched.
   - Don't touch: `CARS` values, kinematics constants, `PHYSICS_DT`, presets.
   - Verify: `grep -nE "carId ===|0\.52|0\.54" src/vehicle/vehicle.ts` returns nothing in corner construction (axle-based `kin` selection is allowed — confirm it keys on axle, not identity); `pnpm test` green; Layer A scan passes unmodified.
   - Commit: `refactor(e3-s3): build suspension corners from CarSpec data`
 
-- [ ] **T3 `[P]` — visual scalar reads + builders/dressing keyed on data** (`src/render/carMesh.ts`, constructor + dressing only)
+- [x] **T3 `[P]` — visual scalar reads + builders/dressing keyed on data** (`src/render/carMesh.ts`, constructor + dressing only)
   - Objective: constructor ternaries and dressing branches become `spec.visual` reads (R4, R6; part of R12).
   - Touch: `src/render/carMesh.ts` only, outside `create()` — constructor ternaries (lines 123/124/128/149/165–166/942) become field reads (`tireHalfW`, `springLen`, `paint`, `rimColor`, `bodyBuilder`, `suspHardY`); builder selection via `bodyBuilder`; dressing branches (lugs 875–883, steel holes 894–904, lip exclusion 921–927) key on `spec.visual.wheelStyle` (`steel-lugs` → lugs + holes, no lip; `spokes-lip` → spokes + lip); `bodyShiftZ` sourced from spec (T4 moves the constant's home — T3 reads through; coordinate so only one task edits `sportBody.ts`: T4 owns it, T3 does not touch it).
   - Don't touch: `create()` chains (T4), `sportBody.ts` (T4), loader functions.
   - Verify: `grep -nE "carId ===|offroad \?" src/render/carMesh.ts` returns nothing outside `create()`; `pnpm check:launch` green with zero console/page errors.
   - Commit: `refactor(e3-s3): key car visuals on CarSpec data`
 
-- [ ] **T5 `[P]` — audio engine-loop resolution + derived `ENGINE_LOOPS`** (`src/audio/gameAudio.ts`)
+- [x] **T5 `[P]` — audio engine-loop resolution + derived `ENGINE_LOOPS`** (`src/audio/gameAudio.ts`)
   - Objective: engine voice per car from spec data; loop set derived from the roster (R7; part of R12–R13).
   - Touch: `src/audio/gameAudio.ts` only — delete `ENGINE_BY_CAR` (lines 46–50); `setCar(id)` resolves `CARS[id].engineLoop` once into a cached `activeEngine` field (cold path) and silences the rest; `ENGINE_LOOPS` (line 53) becomes a module-scope derivation (unique non-null loops in `CAR_ORDER` order → `['engine_offroad_loop', 'engine_kwid_loop']` today). Per-frame `update` shape unchanged (cached-field comparison only).
   - Don't touch: `ALL_LOOPS`/`ALL_ONESHOTS`, one-shot logic, `setLoop` allocation shape, switching invariant (exactly one loop sounds; sport silent).
   - Verify: `grep -n "ENGINE_BY_CAR" src/audio/gameAudio.ts` empty; car-switch to each of the three cars leaves exactly one engine loop sounding (sport: none); `pnpm check:launch` green, zero console/page errors.
   - Commit: `refactor(e3-s3): resolve engine loops from CarSpec data`
 
-- [ ] **T4 — attach registry `shellChain` walk replacing `create()` chains** (`src/render/carMesh.ts` `create()` + `src/render/sportBody.ts` call-site)
+- [x] **T4 — attach registry `shellChain` walk replacing `create()` chains** (`src/render/carMesh.ts` `create()` + `src/render/sportBody.ts` call-site)
   - Objective: external-shell selection data-driven with procedural fallback preserved (R5; rest of R4/R6).
   - Touch: `REGISTRY` (loader-name → existing loader functions, no loader moves) + `ATTACH` (`raw` → `attachRawBody`, `sport` → `attachSportBody` + contour, `kwid` → `attachKwidShell`) and the `create()` walk per design §4 (offroad `[]` → zero iterations → procedural stands; chain exhausted → procedural fallback, FR-03/FR-07); kwid two-stage fallback (`loadKwidBody() ?? loadKwidProceduralBody()`) becomes one chain step with the ordered loader pair, order preserved exactly; `KWID_BODY_SHIFT_Z` moves to `spec.visual.bodyShiftZ` with the `loadKwidShell` call site sourced from spec data (signature unchanged — radius value, now spec-sourced).
   - Depends on: T1 (contract), T3 (same-file constructor work lands first — no parallel edit of `carMesh.ts`).
   - Verify: `create()` contains no `carId ===` branch; `grep -n "KWID_BODY_SHIFT_Z" src/render/sportBody.ts` empty; missing-asset path still yields a drivable procedural car (fallback covered by launch suite); `pnpm check:launch` green, zero console/page errors.
   - Commit: `refactor(e3-s3): resolve shells via data-driven attach registry`
 
-- [ ] **T6 — `__sim` roster + launch-check car-literal removal** (`src/main.ts` additive + `scripts/launch-check.mjs`)
+- [x] **T6 — `__sim` roster + launch-check car-literal removal** (`src/main.ts` additive + `scripts/launch-check.mjs`)
   - Objective: car-related E2E expectations derived from roster + live sim state; track/badge literals frozen (R8, R9, R11).
   - Touch: `src/main.ts` — additive `roster: () => CAR_ORDER` (or `cars`) on `SimDebug` (51–66, assigned ~374–389), mirroring the `carId()`/`trackId()` pattern; garage/menu flows (`applyCar`/`cycleCar`, `menu.ts` cards) otherwise unchanged. `scripts/launch-check.mjs` — menu car-count (430–432) vs evaluated `roster().length`; V-cycle (340–408) as a loop over the evaluated roster (press V, wait `carId() === expected`, assert live-state invariants: badge non-empty, `vehicle.comHeight` finite + changes across the cycle, external-attached OR procedural fallback present); menu car selection target from `roster[1]` instead of the `offroad` literal.
   - Depends on: T1 (roster contract), T4+T5 (pipeline behavior the derived assertions exercise).
@@ -80,7 +80,7 @@
   - Verify: `grep -nE "offroad|kwid|sport|=== 3" scripts/launch-check.mjs` returns no car-keyed expectation (track literal `baja` allowed); `pnpm check:launch` green, zero console/page errors.
   - Commit: `test(e3-s3): derive car E2E expectations from roster`
 
-- [ ] **T7 — synthetic-fourth-car smoke proof** (`scripts/physics-smoke.ts`, additive only)
+- [x] **T7 — synthetic-fourth-car smoke proof** (`scripts/physics-smoke.ts`, additive only)
   - Objective: headless proof that one data entry suffices; FAILs on any hardcoded branch (R10, R11).
   - Touch: `scripts/physics-smoke.ts` only — test-only `SYNTH` entry transcribed from design §7 (sentinels outside every shipped range; cast to `CarSpec`; never added to `CARS`/`CAR_ORDER`); four dimensions, each failing on fallback: (1) physics — `buildCornerDefs(SYNTH, …)` returns exactly ±0.99/0.77/∓0.07 + factor 1.37; (2) visual — registry resolution yields `offroad` builder + empty chain with sentinel scalar reads; (3) audio — engine resolution returns `engine_kwid_loop`; (4) roster counting — shared pure counting helper over a roster array returns 4 for `[...CAR_ORDER, SYNTH.id]`. Resolvers factored as exported pure functions importable from node (no method-only logic).
   - Depends on: T2–T5 (resolvers exist and are exported).
@@ -135,4 +135,11 @@
   - Launch (`pnpm check:launch` exit=0): `[PASS] V cambia al coche offroad — offroad` / `[PASS] carrocería presente (offroad) — externa=false piezas=36` (procedural-only as designed); `[PASS] V cambia al coche kwid — kwid` / `[PASS] carrocería presente (kwid) — externa=true piezas=1` (shell attached); `[PASS] V cambia al coche sport — sport` / `[PASS] carrocería presente (sport) — externa=true piezas=1`; `[PASS] la altura de rodaje varía entre coches — 0.500 | 0.680 | 0.570 | 0.500`; `[PASS] sin errores de consola ni de página — limpio`; `✅ LANZAMIENTO VALIDADO`. Screenshots: `.launch/05b-offroad.png` fresh this run (308856 B); `.launch/05b2-kwid.png` is a STALE artifact (16:50, not written by current `launch-check.mjs` which emits only `05b-<car>.png` per line 379) — current per-car kwid evidence is fresh `.launch/05b-kwid.png` (eyeballed: white SUV shell attached; offroad orange procedural pickup — distinct looks preserved).
   - Kwid-contour carry-over finding: T4's kwid deep-fallback now attaches WITH contour (old code contour-less). NOT observable in the standard launch suite: the path triggers only when ALL kwid shell assets are missing, and this run shows kwid `externa=true` (assets present, first chain step hit). Shipped-asset visual screenshots unaffected. Design §4 sanctioned the change — recorded for the validator, not a gap.
   - Cleanup: `pnpm dev` server stopped afterwards, `curl http://127.0.0.1:5173/` → connection refused (port free), no vite processes remain; temp parity-dump scripts + `.parity/` build removed before this commit (`git status` shows only this file).
-- T9: four-suite verbatim lines (`validate.sh`, `test`, `check:launch`, `check:touch`) — _(paste)_
+- T9: converge prep, docs-only — four suites re-run by the implementer on the story branch (2026-10-14; observed directly, nothing copied from T8):
+  - `./scripts/validate.sh` (exit=0): `ok:   9 ADRs well-formed` (pre-T9 count; D10 appended after this run, same format — pre-commit re-runs the gate) · `ok:   all internal links resolve` · `ok:   no unresolved markers in tasks` · `ok:   pnpm typecheck` · `ok:   no lint configured` · `ok:   pnpm test` · `ok:   pnpm build` · `== Result ==` → `all checks passed`.
+  - `pnpm test` (exit=0): `[PASS] synth tire factor 1.37 (not a shipped width) — tireHalfW=0.167825 m` · `[PASS] derived ENGINE_LOOPS from roster data (sport silent) — [engine_offroad_loop, engine_kwid_loop]` · `[PASS] shipped roster stays 3 cars in order — [sport, offroad, kwid]` · `[PASS] extended roster counts 4 via the shared helper — 3 → 4` · `✅ TODAS LAS PRUEBAS PASAN`.
+  - `pnpm check:launch` (EXIT=0): `[PASS] V cambia al coche offroad — offroad` / `[PASS] V cambia al coche kwid — kwid` / `[PASS] V cambia al coche sport — sport` · `[PASS] la altura de rodaje varía entre coches — 0.500 | 0.680 | 0.570 | 0.500` · `[PASS] sin errores de consola ni de página — limpio` · `✅ LANZAMIENTO VALIDADO` · `Capturas guardadas en .launch/`.
+  - `pnpm check:touch` (EXIT=0): `[PASS] móvil: GAS acelera — throttle=1` · `[PASS] móvil: el coche avanza con GAS — 52 km/h · 18.6 m` · `✅ TÁCTIL VALIDADO`.
+  - Known sanctioned nuance (carried from T8, not a gap): kwid deep-fallback now attaches WITH contour (old code contour-less); triggers only when ALL kwid shell assets are missing — this run kwid `externa=true` (assets present). Design §4 sanctioned; shipped-asset screenshots unaffected.
+  - Self-check: no clarification markers (only the words "clarification"/"Clarification" in rule prose; gate hygiene step green); R1–R14 every row maps to ≥1 task in §Coverage; `git diff --stat` shows docs-only paths (`docs/decisions.md`, `docs/backlog.md`, `docs/specs/e3-s3-car-pipeline/tasks.md`).
+  - Cleanup: `pnpm dev` server stopped after the browser suites, port 5173 verified free (see report).
