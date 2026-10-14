@@ -22,3 +22,15 @@ Port the SDD flow from `giv/page`: `docs/spec.md` source of truth, per-story `do
 ## D5 — Gate files bootstrap exemption · 2026-10-14 · accepted
 
 `scripts/validate.sh` and `.githooks/*` are outside the `main` allowlist so the gate cannot be weakened casually — but that blocks the initial harness install itself. Exemption: those paths may be ADDED on `main` only when absent from HEAD (one-time bootstrap); any later change requires a story branch. Implemented in the branch-policy step; no `--no-verify` bypass was used to land the harness.
+
+## D6 — Hot-path allocation discipline: out-params + class-owned scratch · 2026-10-14 · accepted
+
+All step/frame-path code (`Vehicle.step`, `CameraRig.apply`, `CarMesh.update`/`updateArm`, `GroundTiles.update`, `Minimap.update`, `RaceDirector.update`+`paint`) writes into caller-owned storage via out-params and class-owned scratch temporaries allocated once at construction/module scope. No pools or free-lists. Enforced by the Layer A static allocation scan (`scripts/zero-alloc-scan.ts`, run via `pnpm test`): it fails on allocation syntax in the hot-path regions. Rationale: V8 escape analysis is JIT-dependent and untestable; source-level guarantees are the only enforceable form of RNF-02. From E3-S1 design §9 (proposed D6).
+
+## D7 — Fixed-capacity race history: ring buffer, overwrite-oldest, CAP = 256 · 2026-10-14 · accepted
+
+`RaceDirector` history is two `Float64Array(HISTORY_CAP)` (t, p) + `head`/`size` indices with `HISTORY_CAP = 256`, covering the 3 s wrong-way window to ~85 fps sustained. Push overwrites oldest when full — no `push`/`shift`. Wrong-way trigger (−12 m), clear (> −2 m), and the `speedKph > 5` gate are unchanged. From E3-S1 design §9 (proposed D7).
+
+## D8 — Zero-alloc enforcement acceptance parameters: N = 9000, M = 360, 1e-6 m / 1e-9 rel · 2026-10-14 · accepted
+
+Layer B runtime tripwire pins N = 9000 phased physics substeps (30 s @ 300 Hz) and M = 360 frames (6 s @ 60 fps, 120 per camera mode, arms hidden 0–179 / visible 180–359), asserting zero `heapUsed` delta across 3 repetitions under `node --expose-gc`, plus a trajectory/telemetry parity fixture within 1.0e-6 m absolute / 1e-9 relative (booleans exact). The static Layer A scan is authoritative; the heap tripwire is a backstop. From E3-S1 design §9 (proposed D8).
