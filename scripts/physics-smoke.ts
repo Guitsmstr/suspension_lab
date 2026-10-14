@@ -39,6 +39,7 @@ import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR } from '../src/vehicle/vehicle';
 import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
 import { SmallSurfaceIndex, sharedSurfaceIndex } from '../src/world/surfaceIndex';
+import { SURFACE_MU, surfaceAtLegacy, surfaceInfoAt, type SurfaceInfo } from '../src/world/surface';
 import { runZeroAllocScan } from './zero-alloc-scan';
 import { runZeroAllocWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
@@ -1662,6 +1663,51 @@ console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
   v.step(DT, NO_INPUT);
   check('moved car observes the new surface next substep', wasAsphalt === 'asphalt' && v.telemetry.surface === 'grass',
     `asphalt then ${v.telemetry.surface} (was ${wasAsphalt})`);
+}
+
+// ---------------- E3-S2 T7: map-wide differential parity sweep ----------------
+// 1 m grid over ±150 m (~90k probes): indexed kinds must match the legacy
+// linear scan 100% — first match in array order everywhere, including overlap
+// zones and exact ties (nearest-sample semantics forbidden). The legacy loop
+// encodes the road (array order) → paddock → whoops → grass fallback order,
+// so a 100% kind match proves the order is preserved. Every mu must equal
+// SURFACE_MU[kind], and no single query may exceed 48 candidate evaluations.
+// Same harness as T6 (sequential); no production changes: this only observes.
+console.log('\n▶ Surface parity: indexed vs legacy over the full map (T7)');
+{
+  const samples = trackSurfaceSamples();
+  const sweep = new SmallSurfaceIndex(samples);
+  const out: SurfaceInfo = { kind: 'grass', mu: SURFACE_MU.grass };
+  let probes = 0;
+  let mismatches = 0;
+  let firstMismatch = '';
+  let muBad = 0;
+  let maxCands = 0;
+  let overCeiling = 0;
+  for (let gz = -150; gz <= 150; gz++) {
+    for (let gx = -150; gx <= 150; gx++) {
+      probes++;
+      const want = surfaceAtLegacy(gx, gz);
+      const got = surfaceInfoAt(gx, gz, out);
+      if (got.kind !== want) {
+        mismatches++;
+        if (firstMismatch === '') firstMismatch = `@(${gx},${gz}) got=${got.kind} want=${want}`;
+      }
+      if (got.mu !== SURFACE_MU[got.kind]) muBad++;
+      const e0 = sweep.evals;
+      sweep.queryFirstCover(gx, gz);
+      const cands = sweep.evals - e0;
+      if (cands > maxCands) maxCands = cands;
+      if (cands > 48) overCeiling++;
+    }
+  }
+  const rate = ((probes - mismatches) / probes * 100).toFixed(2);
+  check('indexed kinds match legacy 100%', mismatches === 0,
+    `${probes - mismatches}/${probes} match (${rate}%)${firstMismatch ? ` — ${firstMismatch}` : ''}`);
+  check('mu equals SURFACE_MU[kind] on every probe', muBad === 0,
+    `${probes - muBad}/${probes} consistent`);
+  check('no query exceeds 48 candidate evaluations', overCeiling === 0,
+    `max=${maxCands}/query over ${probes} probes; ${overCeiling} over ceiling`);
 }
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
