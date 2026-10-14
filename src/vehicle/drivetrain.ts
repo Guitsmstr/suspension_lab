@@ -79,13 +79,16 @@ export class Drivetrain {
    * @param dt
    * @param throttle 0..1
    * @param drivenOmega velocidad media de las ruedas motrices [rad/s]
+   * @param cfg
+   * @param out hot-path out-param: caller-owned storage, written in place
    */
-  update(
+  updateInto(
     dt: number,
     throttle: number,
     drivenOmega: number,
     cfg: DrivetrainConfig,
-  ): WheelTorques {
+    out: WheelTorques,
+  ): void {
     // Marcha atrás: sin cambios (fija) y par negativo. gearIndex = -1.
     if (cfg.reverse) {
       const wheelRpm = (Math.abs(drivenOmega) * 60) / (2 * Math.PI);
@@ -100,7 +103,11 @@ export class Drivetrain {
         crankTorque = curveTorque(this.rpm) * throttleClamped * cfg.powerScale;
       }
       const driveTorque = -Math.max(0, crankTorque) * REVERSE_RATIO * FINAL_DRIVE * DRIVE_EFFICIENCY;
-      return { rpm: this.rpm, gearIndex: -1, driveTorque, engineBrakeTorque: 0 };
+      out.rpm = this.rpm;
+      out.gearIndex = -1;
+      out.driveTorque = driveTorque;
+      out.engineBrakeTorque = 0;
+      return;
     }
 
     // Al volver de marcha atrás el índice puede venir en -1: reengancha 1ª.
@@ -144,13 +151,51 @@ export class Drivetrain {
     const driveTorque = Math.max(0, crankTorque) * gearNow * FINAL_DRIVE * DRIVE_EFFICIENCY;
     const engineBrakeTorque = Math.min(0, crankTorque) * gearNow * FINAL_DRIVE;
 
-    return {
-      rpm: this.rpm,
-      gearIndex: this.gearIndex,
-      driveTorque,
-      engineBrakeTorque,
-    };
+    out.rpm = this.rpm;
+    out.gearIndex = this.gearIndex;
+    out.driveTorque = driveTorque;
+    out.engineBrakeTorque = engineBrakeTorque;
   }
+
+  /**
+   * @param dt
+   * @param throttle 0..1
+   * @param drivenOmega velocidad media de las ruedas motrices [rad/s]
+   */
+  update(
+    dt: number,
+    throttle: number,
+    drivenOmega: number,
+    cfg: DrivetrainConfig,
+  ): WheelTorques {
+    const out: WheelTorques = { rpm: 0, gearIndex: 0, driveTorque: 0, engineBrakeTorque: 0 };
+    this.updateInto(dt, throttle, drivenOmega, cfg, out);
+    return out;
+  }
+}
+
+/**
+ * Diferencial: reparte el par del eje entre izquierda y derecha con un
+ * factor de bloqueo proporcional a la diferencia de velocidad de giro.
+ * Hot-path out-param: escribe en `out[iLeft]` / `out[iLeft + 1]` sin asignar.
+ */
+export function splitAxleTorqueInto(
+  axleTorque: number,
+  omegaLeft: number,
+  omegaRight: number,
+  // ArrayLike alone is read-only under strict TS (TS2542 on write), so the
+  // mutable index intersection keeps the ArrayLike spelling while allowing
+  // the in-place writes this hot-path API exists for.
+  out: ArrayLike<number> & { [index: number]: number },
+  iLeft: number,
+  lockFactor = 0.35,
+): void {
+  const diff = omegaRight - omegaLeft;
+  // Tope simétrico al signo del par (en marcha atrás el par es negativo).
+  const maxShift = Math.abs(axleTorque) * 0.45;
+  const shift = Math.max(-maxShift, Math.min(maxShift, diff * lockFactor * 45));
+  out[iLeft] = axleTorque * 0.5 + shift;
+  out[iLeft + 1] = axleTorque * 0.5 - shift;
 }
 
 /**
@@ -163,9 +208,7 @@ export function splitAxleTorque(
   omegaRight: number,
   lockFactor = 0.35,
 ): [number, number] {
-  const diff = omegaRight - omegaLeft;
-  // Tope simétrico al signo del par (en marcha atrás el par es negativo).
-  const maxShift = Math.abs(axleTorque) * 0.45;
-  const shift = Math.max(-maxShift, Math.min(maxShift, diff * lockFactor * 45));
-  return [axleTorque * 0.5 + shift, axleTorque * 0.5 - shift];
+  const out: [number, number] = [0, 0];
+  splitAxleTorqueInto(axleTorque, omegaLeft, omegaRight, out, 0, lockFactor);
+  return out;
 }

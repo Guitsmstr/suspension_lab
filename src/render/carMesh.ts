@@ -31,6 +31,9 @@ export const VISUAL_TIRE_DEFLECTION = 0.02;
  */
 const SHOW_SUSPENSION = false;
 
+/** Eje Z unitario reutilizado por `updateArm` (sin asignaciones por frame). */
+const _Z_AXIS = new THREE.Vector3(0, 0, 1);
+
 class HelixCurve extends THREE.Curve<THREE.Vector3> {
   constructor(
     private readonly radius: number,
@@ -104,6 +107,9 @@ export class CarVisual {
     tireDeflection: 0,
     wheelOmega: 0,
   };
+  /** Scratch de brazos de suspensión (sin asignaciones por frame). */
+  private readonly _armTo = new THREE.Vector3();
+  private readonly _armDir = new THREE.Vector3();
 
   constructor(carId: CarId = 'sport') {
     this.carId = carId;
@@ -994,12 +1000,12 @@ export class CarVisual {
 
   // ------------------------------------------------------------- actualización
   private updateArm(arm: ArmVisual, hubOffsetY: number): void {
-    const to = arm.to.clone();
+    const to = this._armTo.copy(arm.to);
     to.y += hubOffsetY;
-    const dir = to.clone().sub(arm.from);
+    const dir = this._armDir.copy(to).sub(arm.from);
     const len = dir.length();
     arm.mesh.position.copy(arm.from).add(to).multiplyScalar(0.5);
-    arm.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.normalize());
+    arm.mesh.quaternion.setFromUnitVectors(_Z_AXIS, dir.normalize());
     arm.mesh.scale.set(1, 1, len);
   }
 
@@ -1039,9 +1045,11 @@ export class CarVisual {
       w.damperRod.scale.set(1, scaleY, 1);
       w.damperBody.scale.set(1, 0.85 + (scaleY - 1) * 0.4, 1);
 
-      // Brazos: siguen el buje
-      const hubOffsetY = yLocal - w.hubY;
-      for (const arm of w.arms) this.updateArm(arm, hubOffsetY);
+      // Brazos: siguen el buje (nada que hacer con la suspensión oculta).
+      if (SHOW_SUSPENSION) {
+        const hubOffsetY = yLocal - w.hubY;
+        for (let a = 0; a < w.arms.length; a++) this.updateArm(w.arms[a], hubOffsetY);
+      }
     }
   }
 }

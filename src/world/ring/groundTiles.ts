@@ -26,6 +26,11 @@ const TILE_SEG = 64;
 const VISIBLE_RADIUS = 800;
 const DISPOSE_RADIUS = 1150;
 const MAX_BUILD_PER_UPDATE = 2;
+/** Capacidad de los búferes de candidatos (≥ ventana ~8×8 teselas). */
+const CAND_CAP = 96;
+/** Desplazamiento/anchura del empaquetado numérico de claves de tesela. */
+const KEY_OFF = 1024;
+const KEY_STRIDE = 4096;
 
 const tileMat = new THREE.MeshStandardMaterial({
   vertexColors: true,
@@ -151,9 +156,33 @@ export function buildBackdropGeometry(terrain: RingTerrain): THREE.BufferGeometr
   return geo;
 }
 
+interface TileEntry {
+  mesh: THREE.Mesh;
+  cx: number;
+  cz: number;
+}
+
 export class GroundTiles {
   readonly group = new THREE.Group();
-  private readonly tiles = new Map<string, { mesh: THREE.Mesh; cx: number; cz: number }>();
+  private readonly tiles = new Map<number, TileEntry>();
+  /** Búferes de candidatos por fotograma (sin asignaciones calientes). */
+  private readonly candTx = new Int32Array(CAND_CAP);
+  private readonly candTz = new Int32Array(CAND_CAP);
+  // Distancias en float64 exacto (`Math.hypot` ya devuelve f64): en float32
+  // el redondeo podía invertir el orden de candidatos casi empatados frente
+  // al `sort` previo y construir la 3.ª tesela antes que la 2.ª.
+  private readonly candD = new Float64Array(CAND_CAP);
+  /** Posición del coche para la pasada de liberación (ver `releaseTile`). */
+  private releaseX = 0;
+  private releaseZ = 0;
+  /** Retirada de una tesela lejana, ligada una vez (sin clausura por frame). */
+  private readonly releaseTile = (t: TileEntry, key: number): void => {
+    if (Math.hypot(t.cx - this.releaseX, t.cz - this.releaseZ) > DISPOSE_RADIUS) {
+      this.group.remove(t.mesh);
+      t.mesh.geometry.dispose();
+      this.tiles.delete(key);
+    }
+  };
 
   constructor(private readonly terrain: RingTerrain) {
     this.group.name = 'ring-ground';
@@ -168,8 +197,9 @@ export class GroundTiles {
     return mesh;
   }
 
-  private tileKey(tx: number, tz: number): string {
-    return `${tx},${tz}`;
+  /** Clave numérica exacta e invertible de tesela (vía caliente). */
+  private tileKey(tx: number, tz: number): number {
+    return (tx + KEY_OFF) * KEY_STRIDE + (tz + KEY_OFF);
   }
 
   private buildTile(tx: number, tz: number): THREE.Mesh {
@@ -196,6 +226,17 @@ export class GroundTiles {
     return mesh;
   }
 
+  /** Construye y registra una tesela (vía de construcción, excluida de R8). */
+  private placeTile(tx: number, tz: number): void {
+    const mesh = this.buildTile(tx, tz);
+    this.tiles.set(this.tileKey(tx, tz), {
+      mesh,
+      cx: tx * TILE_SIZE + TILE_SIZE / 2,
+      cz: tz * TILE_SIZE + TILE_SIZE / 2,
+    });
+    this.group.add(mesh);
+  }
+
   /** Teselas necesarias alrededor de (x, z): carga síncrona (arranque/spawn). */
   ensureAround(x: number, z: number): void {
     const tx0 = Math.floor((x - VISIBLE_RADIUS) / TILE_SIZE);
@@ -218,42 +259,47 @@ export class GroundTiles {
 
   /** Streaming por fotograma: construye ≤2 teselas y libera las lejanas. */
   update(x: number, z: number): void {
-    let built = 0;
     const tx0 = Math.floor((x - VISIBLE_RADIUS) / TILE_SIZE);
     const tx1 = Math.floor((x + VISIBLE_RADIUS) / TILE_SIZE);
     const tz0 = Math.floor((z - VISIBLE_RADIUS) / TILE_SIZE);
     const tz1 = Math.floor((z + VISIBLE_RADIUS) / TILE_SIZE);
-    // Candidatos ordenados por cercanía (el centro primero).
-    const want: Array<{ tx: number; tz: number; d: number }> = [];
+    // Candidatos en búferes fijos; se conservan los 2 más cercanos
+    // (el primero es el más cercano: mismo orden que el sort previo).
+    let count = 0;
     for (let tz = tz0; tz <= tz1; tz++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         if (this.tiles.has(this.tileKey(tx, tz))) continue;
         const cx = tx * TILE_SIZE + TILE_SIZE / 2;
         const cz = tz * TILE_SIZE + TILE_SIZE / 2;
         const d = Math.hypot(cx - x, cz - z);
-        if (d < VISIBLE_RADIUS + TILE_SIZE * 0.75) want.push({ tx, tz, d });
+        if (d < VISIBLE_RADIUS + TILE_SIZE * 0.75) {
+          this.candTx[count] = tx;
+          this.candTz[count] = tz;
+          this.candD[count] = d;
+          count++;
+        }
       }
     }
-    want.sort((a, b) => a.d - b.d);
-    for (const w of want) {
-      if (built >= MAX_BUILD_PER_UPDATE) break;
-      const mesh = this.buildTile(w.tx, w.tz);
-      this.tiles.set(this.tileKey(w.tx, w.tz), {
-        mesh,
-        cx: w.tx * TILE_SIZE + TILE_SIZE / 2,
-        cz: w.tz * TILE_SIZE + TILE_SIZE / 2,
-      });
-      this.group.add(mesh);
-      built++;
-    }
-    // Liberación de lejanas (sin asignaciones calientes: iterador del Map).
-    for (const [key, t] of this.tiles) {
-      if (Math.hypot(t.cx - x, t.cz - z) > DISPOSE_RADIUS) {
-        this.group.remove(t.mesh);
-        t.mesh.geometry.dispose();
-        this.tiles.delete(key);
+    let best0 = -1;
+    let best1 = -1;
+    for (let i = 0; i < count; i++) {
+      const d = this.candD[i];
+      if (best0 < 0 || d < this.candD[best0]) {
+        best1 = best0;
+        best0 = i;
+      } else if (best1 < 0 || d < this.candD[best1]) {
+        best1 = i;
       }
     }
+    for (let k = 0; k < MAX_BUILD_PER_UPDATE; k++) {
+      const i = k === 0 ? best0 : best1;
+      if (i < 0) break;
+      this.placeTile(this.candTx[i], this.candTz[i]);
+    }
+    // Liberación de lejanas (sin asignaciones calientes: callback ligado).
+    this.releaseX = x;
+    this.releaseZ = z;
+    this.tiles.forEach(this.releaseTile);
   }
 
   /** Reconstruye las visibles (tras cambiar la rugosidad en vivo). */

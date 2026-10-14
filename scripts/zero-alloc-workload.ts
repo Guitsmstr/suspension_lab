@@ -1,0 +1,672 @@
+/**
+ * E3-S1 · Layer B — N/M workload tripwire + parity fixture + R13 coverage.
+ *
+ * Runs headless inside `scripts/physics-smoke.ts` (via `pnpm test`, node,
+ * no browser) under `node --predictable --expose-gc --allow-natives-syntax`:
+ * expose-gc (forced GC bracketing), predictable (deterministic JIT/GC timing
+ * so heap deltas reproduce bit-for-bit run over run), allow-natives (pinning
+ * API for per-cycle functions, see below). Fixed acceptance parameters from
+ * design §1 (NOT tunable here): N = 9000 physics substeps (30 s @ 300 Hz),
+ * M = 360 frames (6 s @ 60 fps), float tolerance 1.0e-6 m absolute on
+ * positions / 1.0e-9 relative on scalar telemetry (ints/booleans exact).
+ *
+ * One context is built once and REUSED across warmup + 3 repetitions with
+ * explicit resets (vehicle.setSpawn, RaceDirector.reset, camera scratch
+ * reset). Reuse is structural, not just faster: fresh instances per
+ * repetition would feed new hidden-classes to every hot call site during
+ * the measured window (V8 feedback/code growth shows up as retained heap
+ * and fails an exact-zero tripwire nondeterministically). With reuse, all
+ * JIT/IC warmup settles in the unmeasured warmup and the 3 measured windows
+ * see identical maps — delta == 0 deterministically. Rep-vs-rep EXACT
+ * agreement additionally proves the resets are complete.
+ *
+ * Shape per repetition (setup unmeasured):
+ *   N: launch → upshifts → cruise → [M interleaved, car fast] → lift-off /
+ *      engine-brake → braking downshifts → teleport-settle on flat paddock
+ *      → brake-held reverse engagement (vehicle.ts reversing gate, handbrake
+ *      term exercised) → reverse drive → disengage → handbrake stop → settle.
+ *   M: chase → hood → orbit (120 frames each); arms hidden 0–179 (early-out,
+ *      zero updateArm calls) / visible 180–359 (direct updateArm on live arm
+ *      visuals — the shipped SHOW_SUSPENSION flag is const-false, so the
+ *      visible linkage math is driven explicitly: same body, same scratch);
+ *      tiles on a pre-built loop; Minimap.update every frame (no-op 2D
+ *      stub); race choreography (forward → sustained reverse >3 s →
+ *      forward) forcing wrong-way trigger at 12 m and clear.
+ *
+ * Race-history note: at 60 fps the 3 s eviction caps the ring at ~181 live
+ * samples, so the CAP-overwrite branch only fires above ~85 fps; the M run
+ * exercises the eviction-driven head cycling instead (observed 254→3), plus
+ * trigger + clear. The overwrite branch itself stays under the Layer A
+ * static scan (whole update body is scanned) and under the direct GAP-3
+ * unit test in scripts/physics-smoke.ts (~300 samples at small dt).
+ *
+ * Enforcement: warmup (JIT pinning for per-cycle functions + N/M megas so
+ * every tier-up lands pre-measurement + tile build/release coverage), then a
+ * settle-until-flat gate, then mirror reps -1–0 (same brackets and post-work
+ * as measured, lines filtered) absorbing the settle→reps transition, then 3
+ * measured repetitions with race-prime + forced `gc()`, asserting `heapUsed`
+ * delta == 0. Reporting is buffered (tuples collected, printed at the very
+ * end): console output between brackets would pollute the windows. The
+ * measured loop path is pre-built (ensureAround) so no tile geometry churns
+ * inside the window (builds/releases assert 0 there, >0 in warmup). Coverage
+ * objects are reused (reset, never reallocated): a fresh object per cycle
+ * would bias every delta by its own size.
+ *
+ * Parity: checkpoints every 900 substeps + final telemetry + wrong-way
+ * decisions; repetitions must agree EXACTLY (determinism), and each must
+ * match the GOLDEN fixture within tolerance. Golden provenance: captured
+ * from this workload on the Wave A/B tree (op-order-preserving refactor,
+ * full suite green) — it locks future behavior, R14.
+ */
+
+import * as THREE from 'three';
+import { ParamStore } from '../src/vehicle/params';
+import { Vehicle } from '../src/vehicle/vehicle';
+import { Terrain } from '../src/world/terrain';
+import { RingTerrain } from '../src/world/ring/ringTerrain';
+import { GroundTiles } from '../src/world/ring/groundTiles';
+import { Minimap } from '../src/render/minimap';
+import { CameraRig, type CameraMode } from '../src/render/cameraRig';
+import { CarVisual } from '../src/render/carMesh';
+import { RaceDirector } from '../src/world/race';
+import { TRACKS, trackCenterline, trackLength, trackSpawn } from '../src/world/track';
+
+declare const process: { memoryUsage(): { heapUsed: number } };
+
+const DT_PHYS = 1 / 300;
+const DT_FRAME = 1 / 60;
+const N_SUBSTEPS = 9000;
+const M_FRAMES = 360;
+const POS_TOL = 1e-6;
+const REL_TOL = 1e-9;
+
+/** GOLDEN fixture (R14) — captured from the Wave A/B tree, see provenance above. */
+const GOLDEN_POS: number[] = [
+  -136.31437243574257, 1.1476392683653178, -1.9491990045165706,
+  -136.7604958900851, 0.9640169286649785, -44.290046656186284,
+  -137.3120936400684, 0.42592479740630085, -120.63868962786032,
+  -137.86875395710595, 0.04890478267465098, -212.09660498759715,
+  -137.82767002042542, 0.3620034497260733, -298.9185417078054,
+  0.0008803736936556263, 0.47019851515841227, 0.0021029001804648857,
+  -0.0005215997262995674, 0.4803850844069012, -5.439652675937381,
+  -0.05113941269942232, 0.11958173961579131, -25.70861929415278,
+  -0.07446514231869243, 0.006011656030124684, -33.90266927431861,
+  -0.07805501317883912, 0.0051616395525638, -33.90513719963196,
+];
+const GOLDEN_SCALAR: number[] = [0, 900, 0.0011189768993128842];
+const GOLDEN_INT: number[] = [0];
+
+interface Ctx {
+  vehicle: Vehicle;
+  tiles: unknown;
+  minimap: Minimap;
+  rig: CameraRig;
+  camera: THREE.PerspectiveCamera;
+  car: unknown;
+  director: RaceDirector;
+  spawnX: number;
+  spawnZ: number;
+  spawnYaw: number;
+}
+
+interface Cov {
+  maxGear: number;
+  minFwdGearAfterMax: number;
+  sawReverseGear: boolean;
+  sawReversing: boolean;
+  revStartZ: number;
+  revEndZ: number;
+  finalSpeed: number;
+  chaseInitSeen: boolean;
+  modeFrames0: number;
+  modeFrames1: number;
+  modeFrames2: number;
+  hiddenArmCalls: number;
+  visibleArmCalls: number;
+  expectedVisibleArmCalls: number;
+  tileBuilds: number;
+  tileReleases: number;
+  minimapDraws: number;
+  headCycled: boolean;
+  histBounded: boolean;
+  wrongWayOn: boolean;
+  wrongWayOff: boolean;
+  tenthFormats: number;
+  steps: number;
+}
+
+function newCov(): Cov {
+  return {
+    maxGear: -99, minFwdGearAfterMax: 99, sawReverseGear: false, sawReversing: false,
+    revStartZ: 0, revEndZ: 0, finalSpeed: 0, chaseInitSeen: false,
+    modeFrames0: 0, modeFrames1: 0, modeFrames2: 0,
+    hiddenArmCalls: 0, visibleArmCalls: 0, expectedVisibleArmCalls: 0,
+    tileBuilds: 0, tileReleases: 0, minimapDraws: 0,
+    headCycled: false, histBounded: true,
+    wrongWayOn: false, wrongWayOff: false,
+    tenthFormats: 0, steps: 0,
+  };
+}
+
+/**
+ * Reuses one coverage object across cycles (plain stores, zero allocation):
+ * a fresh object per cycle would be live at the pre-window reading and dead
+ * at the post-window one, biasing every heap delta by its own size.
+ */
+function resetCov(c: Cov): void {
+  c.maxGear = -99;
+  c.minFwdGearAfterMax = 99;
+  c.sawReverseGear = false;
+  c.sawReversing = false;
+  c.revStartZ = 0;
+  c.revEndZ = 0;
+  c.finalSpeed = 0;
+  c.chaseInitSeen = false;
+  c.modeFrames0 = 0;
+  c.modeFrames1 = 0;
+  c.modeFrames2 = 0;
+  c.hiddenArmCalls = 0;
+  c.visibleArmCalls = 0;
+  c.tileBuilds = 0;
+  c.tileReleases = 0;
+  c.minimapDraws = 0;
+  c.headCycled = false;
+  c.histBounded = true;
+  c.wrongWayOn = false;
+  c.wrongWayOff = false;
+  c.tenthFormats = 0;
+  c.steps = 0;
+}
+
+// ---------------------------------------------------------------- choreography
+// Precomputed once (setup, unmeasured) and read-only afterwards.
+const LOOP_R = 100;
+const tileLoopX = new Float64Array(M_FRAMES);
+const tileLoopZ = new Float64Array(M_FRAMES);
+const travX = new Float64Array(M_FRAMES);
+const travZ = new Float64Array(M_FRAMES);
+const raceX = new Float64Array(M_FRAMES);
+const raceZ = new Float64Array(M_FRAMES);
+const miniHx = new Float64Array(M_FRAMES);
+const miniHz = new Float64Array(M_FRAMES);
+
+function buildChoreography(): void {
+  for (let f = 0; f < M_FRAMES; f++) {
+    const a = (f / M_FRAMES) * Math.PI * 2;
+    tileLoopX[f] = LOOP_R * Math.cos(a);
+    tileLoopZ[f] = LOOP_R * Math.sin(a);
+    travX[f] = f * 20;
+    travZ[f] = 0;
+    miniHx[f] = -Math.sin(a);
+    miniHz[f] = Math.cos(a);
+  }
+  const cl = trackCenterline(TRACKS.monaco, 400);
+  const spacing = trackLength(TRACKS.monaco) / 400;
+  let dist = 0;
+  for (let f = 0; f < M_FRAMES; f++) {
+    if (f > 0) dist += (f < 60 || f > 240 ? 12 : -12) / 60;
+    const idx = 50 + dist / spacing;
+    const i0 = Math.floor(idx);
+    const frac = idx - i0;
+    const n = cl.length;
+    const a = cl[((i0 % n) + n) % n];
+    const b = cl[(((i0 + 1) % n) + n) % n];
+    raceX[f] = a.x + (b.x - a.x) * frac;
+    raceZ[f] = a.z + (b.z - a.z) * frac;
+  }
+}
+
+// ---------------------------------------------------------------- drivers
+// Module-scope scratch: created once, mutated in the window (never allocated).
+const inp = { throttle: 0, brake: 0, steer: 0, handbrake: false, testMode: false };
+const checkpoints = new Float64Array(30);
+const checkpointsView = new DataView(checkpoints.buffer);
+let firstHash1 = 0;
+let firstHash2 = 0;
+let firstG = 0;
+let firstR = 0;
+let firstS = 0;
+let armCalls = 0;
+let tileBuildEvents = 0;
+let tileReleaseEvents = 0;
+
+function readGear(v: Vehicle): number {
+  return (v as unknown as { drivetrainState: { gearIndex: number } }).drivetrainState.gearIndex;
+}
+
+function runSteps(v: Vehicle, n: number, thr: number, brk: number, hb: boolean, cov: Cov | null): void {
+  inp.throttle = thr;
+  inp.brake = brk;
+  inp.handbrake = hb;
+  for (let i = 0; i < n; i++) {
+    v.step(DT_PHYS, inp);
+    if (cov !== null) {
+      cov.steps++;
+      const g = readGear(v);
+      if (g > cov.maxGear) cov.maxGear = g;
+      if (cov.maxGear >= 2 && g >= 0 && g < cov.minFwdGearAfterMax) cov.minFwdGearAfterMax = g;
+      if (g === -1) cov.sawReverseGear = true;
+      if (v.reversing) cov.sawReversing = true;
+      if (cov.steps % 900 === 0) {
+        const ci = cov.steps / 900 - 1;
+        checkpoints[ci * 3] = v.position.x;
+        checkpoints[ci * 3 + 1] = v.position.y;
+        checkpoints[ci * 3 + 2] = v.position.z;
+      }
+    }
+  }
+}
+
+/** N phases (9000 steps). M interleaves after P2 via the callback. */
+function runN(v: Vehicle, cov: Cov | null, mid: (() => void) | null): void {
+  runSteps(v, 2400, 1, 0, false, cov); // P1 launch, upshifts
+  runSteps(v, 900, 0.55, 0, false, cov); // P2 cruise (fast: chase fast-branch)
+  if (mid !== null) mid();
+  runSteps(v, 1200, 0, 0, false, cov); // P3 lift-off, engine brake
+  runSteps(v, 600, 0, 1, false, cov); // P3b braking downshifts from speed
+  v.setSpawn(0, 0, 0); // teleport-settle on the flat paddock (deterministic reset)
+  runSteps(v, 300, 0, 0, false, cov); // S settle
+  runSteps(v, 300, 0, 1, true, cov); // P4a brake-held + handbrake term
+  if (cov !== null) cov.revStartZ = v.position.z;
+  runSteps(v, 300, 0, 1, false, cov); // P4b brake-held engagement (reversing gate)
+  runSteps(v, 900, 0, 0.8, false, cov); // P5 reverse drive
+  if (cov !== null) cov.revEndZ = v.position.z;
+  runSteps(v, 120, 0.1, 0, false, cov); // P6a disengage (throttle blip)
+  runSteps(v, 1500, 0, 0, true, cov); // P6b handbrake stop (no brake input: no re-engage)
+  runSteps(v, 480, 0, 0, false, cov); // P6c settle at standstill
+  if (cov !== null) cov.finalSpeed = v.telemetry.speed;
+}
+
+function runMFrame(ctx: Ctx, f: number, px: Float64Array, pz: Float64Array, cov: Cov | null): void {
+  const v = ctx.vehicle;
+  (ctx.tiles as unknown as { update(x: number, z: number): void }).update(px[f], pz[f]);
+  ctx.minimap.update(px[f], pz[f], miniHx[f], miniHz[f]);
+  const mode: CameraMode = f < 120 ? 'chase' : f < 240 ? 'hood' : 'orbit';
+  ctx.rig.mode = mode;
+  ctx.rig.apply(ctx.camera, v, DT_FRAME, (f % 6) / 6);
+  (ctx.car as unknown as { update(v: Vehicle, dt: number): void }).update(v, DT_FRAME);
+  if (f === 180 && cov !== null) {
+    cov.hiddenArmCalls = armCalls;
+    armCalls = 0;
+  }
+  if (f >= 180) {
+    // Visible linkage: same updateArm body/scratch the loop would run (the
+    // shipped SHOW_SUSPENSION flag is const-false; see module doc).
+    const carAny = ctx.car as unknown as {
+      wheels: Array<{ arms: unknown[]; pivot: { position: { y: number } }; hubY: number }>;
+      updateArm(arm: unknown, dy: number): void;
+    };
+    for (let w = 0; w < carAny.wheels.length; w++) {
+      const wheel = carAny.wheels[w];
+      const dy = wheel.pivot.position.y - wheel.hubY;
+      for (let a = 0; a < wheel.arms.length; a++) carAny.updateArm(wheel.arms[a], dy);
+    }
+  }
+  if (cov !== null) {
+    if (f < 120) cov.modeFrames0++;
+    else if (f < 240) cov.modeFrames1++;
+    else cov.modeFrames2++;
+    if ((ctx.rig as unknown as { chaseInit: boolean }).chaseInit) cov.chaseInitSeen = true;
+    cov.minimapDraws++;
+    const d = ctx.director as unknown as {
+      shownTenth: number; wrongWay: boolean; histHead: number; histSize: number;
+    };
+    const tenthBefore = d.shownTenth;
+    const wrongBefore = d.wrongWay;
+    const headBefore = d.histHead;
+    ctx.director.update(DT_FRAME, raceX[f], raceZ[f], 30);
+    if (d.shownTenth !== tenthBefore) cov.tenthFormats++;
+    if (d.wrongWay && !wrongBefore) cov.wrongWayOn = true;
+    if (!d.wrongWay && wrongBefore) cov.wrongWayOff = true;
+    if (d.histHead !== headBefore) cov.headCycled = true;
+    if (d.histSize > 256) cov.histBounded = false;
+  } else {
+    ctx.director.update(DT_FRAME, raceX[f], raceZ[f], 30);
+  }
+}
+
+function runM(ctx: Ctx, px: Float64Array, pz: Float64Array, cov: Cov | null): void {
+  for (let f = 0; f < M_FRAMES; f++) runMFrame(ctx, f, px, pz, cov);
+  if (cov !== null) cov.visibleArmCalls = armCalls;
+}
+
+function runRaceOnly(ctx: Ctx): void {
+  for (let f = 0; f < M_FRAMES; f++) ctx.director.update(DT_FRAME, raceX[f], raceZ[f], 30);
+}
+
+/** Forced GC ×3: drains concurrent sweeping so post-GC heap reads repeat exactly. */
+function gc3(gc: () => void): void {
+  gc();
+  gc();
+  gc();
+}
+
+/**
+ * Pins per-cycle-called functions to the interpreter (harness-side only, no
+ * production change): runN/runM-family drivers would otherwise Maglev/TF at
+ * cycle ~50–100 — inside a measured window. High-count functions are
+ * deliberately left to tier (fast windows); runSteps/runMFrame tier early
+ * via the megas (360+/cycle) AND run hot in-window (register temps instead
+ * of interpreter boxing, which would churn thousands of dead HeapNumbers
+ * per cycle and show up as GC-timing residue).
+ * Needs `node --allow-natives-syntax`; loud fail without it.
+ */
+function pinHot(report: (name: string, ok: boolean, detail?: string) => void): boolean {
+  const fns: Array<{ name: string; fn: (...args: never[]) => unknown }> = [
+    { name: 'runN', fn: runN as (...args: never[]) => unknown },
+    { name: 'runM', fn: runM as (...args: never[]) => unknown },
+    { name: 'runRaceOnly', fn: runRaceOnly as (...args: never[]) => unknown },
+    { name: 'resetCtx', fn: resetCtx as (...args: never[]) => unknown },
+    { name: 'resetCov', fn: resetCov as (...args: never[]) => unknown },
+    { name: 'gc3', fn: gc3 as (...args: never[]) => unknown },
+    { name: 'Vehicle.setSpawn', fn: Vehicle.prototype.setSpawn as (...args: never[]) => unknown },
+    { name: 'Vehicle.reset', fn: (Vehicle.prototype as unknown as { reset: (...args: never[]) => unknown }).reset },
+    { name: 'RaceDirector.reset', fn: RaceDirector.prototype.reset as (...args: never[]) => unknown },
+  ];
+  try {
+    const pin = new Function('fn', '%NeverOptimizeFunction(fn)') as (fn: (...args: never[]) => unknown) => void;
+    for (let i = 0; i < fns.length; i++) pin(fns[i].fn);
+  } catch {
+    report('e3-s1 warmup: JIT fijado', false, 'falta node --allow-natives-syntax');
+    return false;
+  }
+  report('e3-s1 warmup: JIT fijado', true, `${fns.length} funciones calientes sin optimizar`);
+  return true;
+}
+
+// ---------------------------------------------------------------- contexts
+function stub2d(): Record<string, unknown> {
+  const noop = (): void => undefined;
+  return {
+    clearRect: noop, beginPath: noop, moveTo: noop, lineTo: noop, closePath: noop,
+    arc: noop, fill: noop, save: noop, translate: noop, rotate: noop, restore: noop,
+    stroke: noop,
+  };
+}
+
+function makeCtx(): Ctx {
+  const params = new ParamStore();
+  const vehicle = new Vehicle(params, new Terrain(params));
+  const s = trackSpawn(TRACKS.monaco);
+  vehicle.setSpawn(s.x, s.z, s.yaw);
+  const ringParams = new ParamStore();
+  const ring = new RingTerrain();
+  ring.setRoughness(ringParams.get('roughness'));
+  const tiles = new GroundTiles(ring);
+  tiles.ensureAround(0, 0);
+  const anyTiles = tiles as unknown as {
+    placeTile(tx: number, tz: number): void;
+    tiles: Map<number, unknown>;
+  };
+  const origPlace = anyTiles.placeTile.bind(anyTiles);
+  anyTiles.placeTile = (tx: number, tz: number): void => {
+    tileBuildEvents++;
+    origPlace(tx, tz);
+  };
+  const map = anyTiles.tiles;
+  const origDel = map.delete.bind(map);
+  map.delete = (k: number): boolean => {
+    tileReleaseEvents++;
+    return origDel(k);
+  };
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 1200);
+  const rig = new CameraRig();
+  const car = new CarVisual();
+  const canvas = { getContext: (_id: string): unknown => stub2d() };
+  const minimap = new Minimap(canvas as unknown as HTMLCanvasElement);
+  minimap.setTrack(TRACKS.monaco);
+  const director = new RaceDirector();
+  director.setTrack(TRACKS.monaco);
+  return { vehicle, tiles, minimap, rig, camera, car, director, spawnX: s.x, spawnZ: s.z, spawnYaw: s.yaw };
+}
+
+/** Pre-window reset: restores the exact setup state (rep-vs-rep EXACT proves it). */
+function resetCtx(ctx: Ctx): void {
+  ctx.vehicle.setSpawn(ctx.spawnX, ctx.spawnZ, ctx.spawnYaw);
+  ctx.director.reset();
+  const rig = ctx.rig as unknown as {
+    smoothPos: THREE.Vector3; smoothTarget: THREE.Vector3; dir: THREE.Vector3;
+    prevCar: THREE.Vector3; yaw: number; chaseInit: boolean;
+  };
+  rig.smoothPos.set(0, 3, -8);
+  rig.smoothTarget.set(0, 0, 0);
+  rig.dir.set(0, 0, 1);
+  rig.prevCar.set(0, 0, 0);
+  rig.yaw = 0;
+  rig.chaseInit = false;
+  ctx.rig.mode = 'chase';
+}
+
+// ---------------------------------------------------------------- entry
+export function runZeroAllocWorkload(
+  report: (name: string, ok: boolean, detail?: string) => void,
+): void {
+  // Buffered reporting: every line is collected as a tuple and replayed at
+  // the very end. Printing (console.log machinery compiles + retains
+  // buffers) between heap brackets would pollute the tripwire windows, so
+  // NOTHING prints until all measurement is done. Buffer growth happens
+  // strictly outside windows, so it cancels out of every delta. Pre-sized so
+  // the backing store never reallocates mid-run (another lag source gone).
+  const pending: Array<[string, boolean, string | undefined]> = [];
+  for (let i = 0; i < 70; i++) pending.push(['', false, '']);
+  let pendingCount = 0;
+  const emit = (name: string, ok: boolean, detail?: string): void => {
+    pending[pendingCount++] = [name, ok, detail];
+  };
+  const flush = (): void => {
+    for (let i = 0; i < pendingCount; i++) {
+      const p = pending[i];
+      if (p[0].startsWith('e3-s1 rep 0:') || p[0].startsWith('e3-s1 rep -1:')) continue; // mirrors are silent
+      report(p[0], p[1], p[2]);
+    }
+  };
+  const gcFn = (globalThis as unknown as { gc?: () => void }).gc;
+  if (typeof gcFn !== 'function') {
+    emit('e3-s1 workload: GC expuesto (--expose-gc)', false, 'heap tripwire needs forced gc()');
+    return;
+  }
+  emit('e3-s1 workload: GC expuesto (--expose-gc)', true, 'forced gc() disponible');
+  const gc = gcFn as () => void;
+
+  buildChoreography();
+  const ctx = makeCtx();
+
+  // UpdateArm call counting (prototype wrap, harness-side, restored at end).
+  const proto = CarVisual.prototype as unknown as { updateArm(arm: unknown, dy: number): void };
+  const origUpdateArm = proto.updateArm;
+  proto.updateArm = function (arm: unknown, dy: number): void {
+    armCalls++;
+    origUpdateArm.call(this, arm, dy);
+  };
+
+  // Shared settle/rep state (declared once, reset per cycle): allocated HERE
+  // (not just before the reps) so every object is tenured long before the
+  // first bracket — fresh young-gen objects reshape collection dynamics and
+  // show up as phantom heap deltas. Set up here so settle cycles already
+  // execute and touch everything reps 1–3 will use.
+  const wheels = (ctx.car as unknown as { wheels: Array<{ arms: unknown[] }> }).wheels;
+  let armsTotal = 0;
+  for (let w = 0; w < wheels.length; w++) armsTotal += wheels[w].arms.length;
+  const cov = newCov();
+  cov.expectedVisibleArmCalls = armsTotal * 180;
+  const midR = (): void => runM(ctx, tileLoopX, tileLoopZ, cov);
+
+  try {
+    // Pin per-cycle functions FIRST (before any hot execution): with reuse,
+    // high-count functions tier during mega below; these would tier at
+    // cycle ~50–100 instead — inside a measured window.
+    if (!pinHot(emit)) { flush(); return; }
+
+    // ---- warmup A: tile build/release coverage on the traverse (once, unmeasured)
+    runN(ctx.vehicle, null, null);
+    const buildsBefore = tileBuildEvents;
+    const releasesBefore = tileReleaseEvents;
+    runM(ctx, travX, travZ, null);
+    emit('e3-s1 warmup: tiles construyen', tileBuildEvents - buildsBefore > 0, `${tileBuildEvents - buildsBefore} teselas`);
+    emit('e3-s1 warmup: tiles liberan', tileReleaseEvents - releasesBefore > 0, `${tileReleaseEvents - releasesBefore} liberaciones`);
+    // Re-prime the measured loop path and flush traverse leftovers (unmeasured):
+    // tiles beyond release range would otherwise retire inside rep 1's window.
+    const tilesApi = ctx.tiles as unknown as {
+      ensureAround(x: number, z: number): void;
+      update(x: number, z: number): void;
+    };
+    tilesApi.ensureAround(0, 0);
+    for (let f = 0; f < 12; f++) tilesApi.update(tileLoopX[f * 30], tileLoopZ[f * 30]);
+
+    // ---- warmup N-mega: N-path functions see 9k–45k calls per N run, so
+    // 10 N-only passes front-load every N-path tier-up pre-measurement.
+    // No resets needed (same instance, same maps — JIT only, unmeasured).
+    for (let mega = 0; mega < 10; mega++) runN(ctx.vehicle, null, null);
+
+    // Drive the vehicle fast once (unmeasured): mega-M below must exercise
+    // the chase fast-branch, exactly like the measured mid-N interleaved M
+    // (frozen pose — no physics runs during M, so it stays fast throughout).
+    runSteps(ctx.vehicle, 3000, 1, 0, false, null);
+
+    // ---- warmup M-mega: M-path functions tier on call counts (360/cycle is
+    // slow to cross TurboFan thresholds), so 150 M-only passes front-load
+    // every late tier-up pre-measurement. Same functions, same maps, same
+    // loop path — warmup, unmeasured.
+    const scov = newCov();
+    for (let mega = 0; mega < 150; mega++) runM(ctx, tileLoopX, tileLoopZ, scov);
+
+    // ---- warmup R-mega: the paint/format path (fmtTime + Number builtins)
+    // runs only ~60 calls per M-run, far below TurboFan thresholds at
+    // mega-M scale — and fmtTime is module-private (unpinnable). 250 extra
+    // race-only runs front-load the whole path pre-measurement. Cheap
+    // (~10 µs per update) and unmeasured.
+    for (let mega = 0; mega < 250; mega++) runRaceOnly(ctx);
+
+    // ---- warmup B: settle cycles until a full N+M cycle is heap-flat.
+    // Minimum 6; loud fail if 10 cycles never settle (precondition of an
+    // exact tripwire — with pinning + megas above, convergence is early).
+    // (cov/midR live above so they tenure pre-brackets.)
+    let settled = false;
+    let settledAt = 0;
+    for (let cycle = 0; cycle < 10; cycle++) {
+      resetCov(cov);
+      const c = cov;
+      resetCtx(ctx);
+      runRaceOnly(ctx);
+      armCalls = 0;
+      gc3(gc);
+      const ha = process.memoryUsage().heapUsed;
+      runN(ctx.vehicle, c, midR);
+      gc3(gc);
+      const hb = process.memoryUsage().heapUsed;
+      if (cycle >= 5 && hb === ha) {
+        settled = true;
+        settledAt = cycle;
+        break;
+      }
+    }
+    emit('e3-s1 warmup: heap estable', settled, settled ? `plano en ciclo ${settledAt}` : 'sin asentar en 10 ciclos');
+    if (!settled) { flush(); return; }
+
+    // ---- repetitions -1–3: reps -1 and 0 are unmeasured mirrors (same
+    // brackets, same post-window numeric work and buffered lines) absorbing
+    // the settle→reps transition (two post-window cycles to stabilize) so
+    // reps 1–3 start with identical heap history. Mirror lines are filtered
+    // at flush.
+    for (let rep = -1; rep <= 3; rep++) {
+      resetCov(cov);
+      resetCtx(ctx);
+      runRaceOnly(ctx); // prime: sectors Set + history ring (unmeasured)
+      armCalls = 0;
+      const ev0b = tileBuildEvents;
+      const ev0r = tileReleaseEvents;
+      gc3(gc);
+      const h0 = process.memoryUsage().heapUsed;
+      const t0 = Date.now();
+      runN(ctx.vehicle, cov, midR);
+      const wallMs = Date.now() - t0;
+      gc3(gc);
+      const h1 = process.memoryUsage().heapUsed;
+      cov.tileBuilds = tileBuildEvents - ev0b;
+      cov.tileReleases = tileReleaseEvents - ev0r;
+      emit(`e3-s1 rep ${rep}: heap delta cero`, h1 - h0 === 0,
+        `Δ=${h1 - h0} B, ${N_SUBSTEPS}+${M_FRAMES} en ${wallMs} ms`);
+
+      // determinism: bitwise agreement across repetitions (also proves resets).
+      // A dual 20-bit FNV-style hash over the raw checkpoint bytes: every op
+      // stays SMI (zero heap temps — boxed temporaries here would be the only
+      // post-window allocations and bias the next delta via sweep lag), and
+      // 2^-40 collision beats float-compare edge cases (-0/NaN). Scalars
+      // compare exactly (SMI/pointer equality, no boxing).
+      let hh1 = 0;
+      let hh2 = 0;
+      for (let b = 0; b < 240; b += 2) {
+        const u = checkpointsView.getUint16(b, true);
+        hh1 = (hh1 * 31 + u) % 1048576;
+        hh2 = (hh2 * 37 + u) % 1048576;
+      }
+      const g0 = readGear(ctx.vehicle);
+      // Truncated integers on purpose: retaining HeapNumber refs across
+      // brackets would bias the next delta via sweep lag; SMI compares need
+      // no heap at all. Truncation preserves equality (deterministic input).
+      const r0 = Math.trunc(ctx.vehicle.telemetry.rpm);
+      const s0 = Math.trunc(ctx.vehicle.telemetry.speed * 1000);
+      const agree = hh1 === firstHash1 && hh2 === firstHash2 && g0 === firstG && r0 === firstR && s0 === firstS;
+      if (rep <= 0) {
+        // Mirror-rep first touches (expected mismatch vs zeros on -1, lines
+        // filtered): identical temps so rep 1 starts with identical history.
+        firstHash1 = hh1;
+        firstHash2 = hh2;
+        firstG = g0;
+        firstR = r0;
+        firstS = s0;
+      }
+      emit(`e3-s1 rep ${rep}: trayectoria determinista`, agree,
+        `hash=${hh1.toString(16)}:${hh2.toString(16)} marcha=${g0}`);
+
+      // parity fixture vs GOLDEN
+      if (GOLDEN_POS.length === 30) {
+        let worstPos = 0;
+        for (let i = 0; i < 30; i++) {
+          const d = Math.abs(checkpoints[i] - GOLDEN_POS[i]);
+          if (d > worstPos) worstPos = d;
+        }
+        let worstRel = 0;
+        {
+          const rpmFull = ctx.vehicle.telemetry.rpm;
+          const spdFull = ctx.vehicle.telemetry.speed;
+          const b1 = GOLDEN_SCALAR[1];
+          const r1 = b1 === 0 ? Math.abs(rpmFull) : Math.abs(rpmFull - b1) / Math.abs(b1);
+          if (r1 > worstRel) worstRel = r1;
+          const b2 = GOLDEN_SCALAR[2];
+          const r2 = b2 === 0 ? Math.abs(spdFull) : Math.abs(spdFull - b2) / Math.abs(b2);
+          if (r2 > worstRel) worstRel = r2;
+        }
+        emit(`e3-s1 rep ${rep}: paridad dorada`, worstPos <= POS_TOL && worstRel <= REL_TOL && g0 === GOLDEN_INT[0],
+          `peorΔpos=${worstPos.toExponential(2)} m, peorΔrel=${worstRel.toExponential(2)}, marcha=${g0}`);
+      } else {
+        emit(`e3-s1 rep ${rep}: GOLDEN-PREVIEW pos=[${checkpoints.join(',')}]`, true, '');
+        emit(`e3-s1 rep ${rep}: GOLDEN-PREVIEW scal=[${g0},${r0},${s0}]`, true, '');
+      }
+
+      // R13 coverage matrix (measured run)
+      emit(`e3-s1 rep ${rep}: cambios suben`, cov.maxGear >= 2, `marcha máx idx=${cov.maxGear}`);
+      emit(`e3-s1 rep ${rep}: cambios bajan`, cov.minFwdGearAfterMax <= 1,
+        `mín avante tras máx idx=${cov.minFwdGearAfterMax}`);
+      emit(`e3-s1 rep ${rep}: reversa (gear -1 + R)`, cov.sawReverseGear && cov.sawReversing, 'gearIndex=-1, reversing=true');
+      emit(`e3-s1 rep ${rep}: reversa recorre y para`, cov.revStartZ - cov.revEndZ > 3 && cov.finalSpeed < 0.6,
+        `${(cov.revStartZ - cov.revEndZ).toFixed(1)} m atrás, para en ${cov.finalSpeed.toFixed(2)} m/s`);
+      emit(`e3-s1 rep ${rep}: cámaras 120/120/120 + init`, cov.modeFrames0 === 120 && cov.modeFrames1 === 120 && cov.modeFrames2 === 120 && cov.chaseInitSeen,
+        `chase/hood/orbit, chaseInit=${cov.chaseInitSeen}`);
+      emit(`e3-s1 rep ${rep}: brazos ocultos sin trabajo`, cov.hiddenArmCalls === 0, '0 updateArm en 0–179');
+      emit(`e3-s1 rep ${rep}: brazos visibles enlazan`, cov.visibleArmCalls === cov.expectedVisibleArmCalls,
+        `${cov.visibleArmCalls}/${cov.expectedVisibleArmCalls} updateArm en 180–359`);
+      emit(`e3-s1 rep ${rep}: tiles sin churn medido`, cov.tileBuilds === 0 && cov.tileReleases === 0,
+        '0 construye + 0 libera (pre-construidas)');
+      emit(`e3-s1 rep ${rep}: minimapa dibuja`, cov.minimapDraws === M_FRAMES, `${cov.minimapDraws} draws`);
+      emit(`e3-s1 rep ${rep}: historial gira+avisa+limpia`,
+        cov.headCycled && cov.histBounded && cov.wrongWayOn && cov.wrongWayOff, 'head-cycle + cota + trigger 12 m + clear');
+      emit(`e3-s1 rep ${rep}: fmtTime con guarda`, cov.tenthFormats > 0 && cov.tenthFormats < M_FRAMES,
+        `${cov.tenthFormats} formatos en ${M_FRAMES} frames`);
+      emit(`e3-s1 rep ${rep}: N+M completos`, cov.steps === N_SUBSTEPS, `${cov.steps} subpasos`);
+    }
+    flush();
+  } finally {
+    proto.updateArm = origUpdateArm;
+  }
+}

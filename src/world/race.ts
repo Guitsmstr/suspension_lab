@@ -16,12 +16,52 @@ const SECTORS = 8;
 /** Retroceso sostenido que dispara el aviso [m en 3 s]. */
 const WRONG_WAY_METERS = 12;
 const WRONG_WAY_WINDOW = 3;
+/**
+ * Capacidad del historial de progreso (muestras a ritmo de frame: cubre la
+ * ventana de 3 s hasta ~85 fps con margen; al llenarse se sobrescribe la
+ * muestra más antigua).
+ */
+const HISTORY_CAP = 256;
 
-function fmtTime(s: number | null): string {
+/** Formats seconds as `m:ss.s` (allocates: call only on displayed change). */
+export function fmtTime(s: number | null): string {
   if (s === null || !Number.isFinite(s)) return '—';
   const m = Math.floor(s / 60);
   const rest = s - m * 60;
   return `${m}:${rest < 10 ? '0' : ''}${rest.toFixed(1)}`;
+}
+
+/**
+ * Décima numérica antes de formatear: `fmtTime` solo corre cuando la
+ * décima en pantalla cambia. `toFixed(1)` redondea la expansión decimal
+ * exacta, pero el producto binario `rest * 10` ya viene redondeado: en
+ * los bordes x.x5 (p. ej. 9/60 s bajo 0.15) un `Math.round`/`floor`
+ * directo voltearía la clave un frame antes de que cambie el texto y la
+ * décima quedaría obsoleta varios frames (o saltaría dígitos). Por eso
+ * la décima se calcula exacta: `rest * 8 + rest * 2` con el error de
+ * TwoSum (`s + e == rest * 10` exacto) y desempate hacia arriba, igual
+ * que `toFixed`. El minuto va empaquetado para no perder el cambio
+ * 0:60.0 → 1:00.0 (misma décima, distinto texto). Sin asignaciones.
+ * El `0` de relleno de `fmtTime` (`rest < 10`) también conmuta el texto
+ * (9.99 → "0:09.9" frente a 10.00 → "0:10.0"): va empaquetado o la
+ * clave colisionaría en rest = 10.0 exacto.
+ *
+ * Bit-identity with `fmtTime` (key changes iff the displayed text
+ * changes) is proven by the GAP-4 swept-grid test in
+ * `scripts/physics-smoke.ts`, covering minute rollover, the `rest < 10`
+ * pad flip, and .x5 tie boundaries (see `tenthKey`).
+ */
+export function tenthKey(current: number): number {
+  const minute = Math.floor(current / 60);
+  const rest = current - minute * 60;
+  const a = rest * 8;
+  const b = rest * 2;
+  const s = a + b;
+  const z = s - a;
+  const e = (a - (s - z)) + (b - z);
+  const lo = Math.floor(s);
+  const d = s - (lo + 0.5) + e;
+  return minute * 2048 + (rest < 10 ? 0 : 1024) + (d < 0 ? lo : lo + 1);
 }
 
 export class RaceDirector {
@@ -39,11 +79,17 @@ export class RaceDirector {
   private lapCount = 0;
   private last: number | null = null;
   private best: number | null = null;
-  private history: Array<{ t: number; p: number }> = [];
+  private readonly historyT = new Float64Array(HISTORY_CAP);
+  private readonly historyP = new Float64Array(HISTORY_CAP);
+  /** Índice de la muestra más antigua y nº de muestras válidas. */
+  private histHead = 0;
+  private histSize = 0;
   private wrongWay = false;
   private warnUntil = 0;
   private warnText = '';
   private shownTime = '';
+  /** Décima mostrada (minuto empaquetado + décima redondeada del resto). */
+  private shownTenth = -1;
 
   private readonly elTime: HTMLElement | null;
   private readonly elLast: HTMLElement | null;
@@ -52,11 +98,14 @@ export class RaceDirector {
   private readonly elWarn: HTMLElement | null;
 
   constructor() {
-    this.elTime = document.getElementById('lap-time');
-    this.elLast = document.getElementById('lap-last');
-    this.elBest = document.getElementById('lap-best');
-    this.elLap = document.getElementById('lap-count');
-    this.elWarn = document.getElementById('race-warn');
+    // Headless seam (harness E3-S1/Layer B): under node `document` doesn't
+    // exist; every call site already null-checks, so browser behavior is
+    // identical and headless gets nulls. No per-frame cost (constructor only).
+    this.elTime = typeof document === 'undefined' ? null : document.getElementById('lap-time');
+    this.elLast = typeof document === 'undefined' ? null : document.getElementById('lap-last');
+    this.elBest = typeof document === 'undefined' ? null : document.getElementById('lap-best');
+    this.elLap = typeof document === 'undefined' ? null : document.getElementById('lap-count');
+    this.elWarn = typeof document === 'undefined' ? null : document.getElementById('race-warn');
   }
 
   /** Cambia de circuito: recalibra el eje y borra tiempos. */
@@ -83,7 +132,8 @@ export class RaceDirector {
     this.dirtyLap = false;
     this.lapStart = this.simTime;
     this.lapCount = 0;
-    this.history.length = 0;
+    this.histHead = 0;
+    this.histSize = 0;
     this.wrongWay = false;
     this.warnUntil = 0;
     this.paint(true);
@@ -125,12 +175,23 @@ export class RaceDirector {
 
     this.sectors.add(Math.floor((idx / n) * SECTORS) % SECTORS);
 
-    this.history.push({ t: this.simTime, p: this.progress });
-    while (this.history.length > 0 && this.simTime - this.history[0].t > WRONG_WAY_WINDOW) {
-      this.history.shift();
+    if (this.histSize < HISTORY_CAP) {
+      const at = (this.histHead + this.histSize) % HISTORY_CAP;
+      this.historyT[at] = this.simTime;
+      this.historyP[at] = this.progress;
+      this.histSize++;
+    } else {
+      this.historyT[this.histHead] = this.simTime;
+      this.historyP[this.histHead] = this.progress;
+      this.histHead = (this.histHead + 1) % HISTORY_CAP;
     }
-    if (this.history.length > 1) {
-      const dp = this.history[this.history.length - 1].p - this.history[0].p;
+    while (this.histSize > 0 && this.simTime - this.historyT[this.histHead] > WRONG_WAY_WINDOW) {
+      this.histHead = (this.histHead + 1) % HISTORY_CAP;
+      this.histSize--;
+    }
+    if (this.histSize > 1) {
+      const newest = (this.histHead + this.histSize - 1) % HISTORY_CAP;
+      const dp = this.historyP[newest] - this.historyP[this.histHead];
       const meters = (dp / n) * this.lapLength;
       if (!this.wrongWay && meters < -WRONG_WAY_METERS && speedKph > 5) {
         this.wrongWay = true;
@@ -166,10 +227,17 @@ export class RaceDirector {
 
   private paint(force = false): void {
     const current = this.simTime - this.lapStart;
-    const txt = fmtTime(current);
-    if (force || txt !== this.shownTime) {
-      this.shownTime = txt;
-      if (this.elTime) this.elTime.textContent = txt;
+    // Décima numérica antes de formatear (`tenthKey`, misma aritmética que
+    // antes, solo reubicada): `fmtTime` solo corre cuando la décima en
+    // pantalla cambia. Sin asignaciones en estado estable.
+    const tenth = tenthKey(current);
+    if (force || tenth !== this.shownTenth) {
+      this.shownTenth = tenth;
+      const txt = fmtTime(current);
+      if (txt !== this.shownTime) {
+        this.shownTime = txt;
+        if (this.elTime) this.elTime.textContent = txt;
+      }
     }
     if (force) {
       if (this.elLast) this.elLast.textContent = fmtTime(this.last);
