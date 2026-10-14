@@ -18,8 +18,6 @@ const KWID_PROCEDURAL_URL = '/assets/cars/kwid.glb';
 /** Ruedas del Kwid: neumático `Wheel_*` + rin `Hub_*` (generadas por
  * `scripts/kwid_wheels_export.py`: centradas en el buje, eje en Z). */
 const KWID_WHEELS_URL = '/assets/cars/kwid_wheels.glb';
-/** La carrocería Tripo trae los pasos 53 mm por delante de los bujes físicos. */
-const KWID_BODY_SHIFT_Z = -0.053;
 
 async function loadBodyFrom(url: string): Promise<THREE.Group | null> {
   let root: THREE.Group;
@@ -337,7 +335,7 @@ export async function loadKwidShell(wheelRadius: number): Promise<{
   if (body.children.length === 0) return null;
   body.updateMatrixWorld(true);
   const bb = new THREE.Box3().setFromObject(body);
-  body.position.set(-(bb.min.x + bb.max.x) / 2, 0, KWID_BODY_SHIFT_Z);
+  body.position.set(-(bb.min.x + bb.max.x) / 2, 0, 0);
 
   const wheels: KwidWheelPart[] = [];
   const rot = new THREE.Matrix4().makeRotationY(-Math.PI / 2);

@@ -10,9 +10,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { RenderCornerState, Vehicle } from '../vehicle/vehicle';
-import { CARS, type CarId, type WheelStyle } from '../vehicle/cars';
+import { CARS, type CarId, type CarSpec, type WheelStyle } from '../vehicle/cars';
 import { loadKwidBody, loadKwidProceduralBody, loadKwidRaw, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
-import type { KwidWheelPart } from './sportBody';
+import type { KwidWheelNode, KwidWheelPart } from './sportBody';
 
 const DARK_TRIM = 0x12161c;
 const RUBBER = 0x14171b;
@@ -30,6 +30,44 @@ const SHOW_SUSPENSION = false;
 
 /** Eje Z unitario reutilizado por `updateArm` (sin asignaciones por frame). */
 const _Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+/** Loader registry: `shellChain` loader names → existing loader functions (cold path only). */
+export const REGISTRY = {
+  loadTeslaBody,
+  loadSportBody,
+  loadKwidShell,
+  loadKwidRaw,
+  loadKwidBody,
+  loadKwidProceduralBody,
+} as const;
+export type ShellLoaderName = keyof typeof REGISTRY;
+type RawShellLoader = 'loadTeslaBody' | 'loadKwidRaw';
+type BodyShellLoader = 'loadSportBody' | 'loadKwidBody' | 'loadKwidProceduralBody';
+
+/**
+ * Attach registry: resolved-shell kind → how it replaces the procedural body
+ * (cold path only). `kwid` applies the spec placement correction
+ * (`bodyShiftZ`: the Tripo shell's arches sit 53 mm fore of the physical
+ * hubs) before attaching.
+ */
+export const ATTACH = {
+  raw: (
+    visual: CarVisual,
+    loaded: { body: THREE.Group; wheels: KwidWheelNode[]; droppedRims: boolean },
+  ): void => visual.attachRawBody(loaded.body, loaded.wheels, loaded.droppedRims),
+  sport: (visual: CarVisual, loaded: THREE.Group): void => {
+    visual.attachSportBody(loaded);
+    visual.addContour(visual.bodyGroup);
+  },
+  kwid: (
+    visual: CarVisual,
+    loaded: { body: THREE.Group; wheels: KwidWheelPart[] },
+    spec: CarSpec,
+  ): void => {
+    loaded.body.position.z += spec.visual.bodyShiftZ;
+    visual.attachKwidShell(loaded.body, loaded.wheels);
+  },
+} as const;
 
 class HelixCurve extends THREE.Curve<THREE.Vector3> {
   constructor(
@@ -178,37 +216,33 @@ export class CarVisual {
   }
 
   /**
-   * Factoría: construye el visual procedural y, solo para el deportivo,
-   * intenta vestirlo con la cáscara modelada en Blender. Si falla, queda el
-   * procedural: el juego nunca se queda sin coche.
+   * Data-driven external-shell walk over `spec.visual.shellChain`: first
+   * success wins with order preserved (kwid's two-stage body fallback is two
+   * consecutive same-attach steps). Empty chain (offroad) → zero iterations;
+   * exhausted chain → the procedural body stands: the game never ends up
+   * without a car.
    */
   static async create(carId: CarId = 'sport'): Promise<CarVisual> {
     const visual = new CarVisual(carId);
-    if (carId === 'sport') {
-      // Tesla con sus propias ruedas; si falla, la cáscara anterior y en
-      // último caso la procedural: el juego nunca se queda sin coche.
-      const raw = await loadTeslaBody();
-      if (raw) visual.attachRawBody(raw.body, raw.wheels, raw.droppedRims);
-      else {
-        const body = await loadSportBody();
-        if (body) {
-          visual.attachSportBody(body);
-          visual.addContour(visual.bodyGroup);
+    const spec = CARS[carId];
+    for (const step of spec.visual.shellChain) {
+      if (step.attach === 'raw') {
+        const loaded = await REGISTRY[step.loader as RawShellLoader]();
+        if (loaded) {
+          ATTACH.raw(visual, loaded);
+          break;
         }
-      }
-    } else if (carId === 'kwid') {
-      // Carrocería Tripo + ruedas generadas (`kwid_wheels.glb`, ver
-      // `scripts/kwid_wheels_export.py`). Si falla la descarga, las ruedas
-      // Tripo con llanta procedural; en último caso la procedural: el demo
-      // nunca se queda sin coche.
-      const shell = await loadKwidShell(CARS.kwid.wheelRadius);
-      if (shell) visual.attachKwidShell(shell.body, shell.wheels);
-      else {
-        const raw = await loadKwidRaw();
-        if (raw) visual.attachRawBody(raw.body, raw.wheels, raw.droppedRims);
-        else {
-          const body = (await loadKwidBody()) ?? (await loadKwidProceduralBody());
-          if (body) visual.attachSportBody(body);
+      } else if (step.attach === 'kwid') {
+        const loaded = await REGISTRY[step.loader as 'loadKwidShell'](spec.wheelRadius);
+        if (loaded) {
+          ATTACH.kwid(visual, loaded, spec);
+          break;
+        }
+      } else {
+        const loaded = await REGISTRY[step.loader as BodyShellLoader]();
+        if (loaded) {
+          ATTACH.sport(visual, loaded);
+          break;
         }
       }
     }
