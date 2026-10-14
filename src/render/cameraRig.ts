@@ -24,6 +24,10 @@ export class CameraRig {
   private readonly tmp = new THREE.Vector3();
   private readonly targetDir = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
+  /** Scratch de cámara por modo (sin asignaciones por frame). */
+  private readonly camPos = new THREE.Vector3();
+  private readonly look = new THREE.Vector3();
+  private readonly desired = new THREE.Vector3();
   /** Scratch para la pose interpolada del coche (sin asignaciones por frame). */
   private readonly carPos = new THREE.Vector3();
   private readonly carQuat = new THREE.Quaternion();
@@ -76,22 +80,22 @@ export class CameraRig {
       // POV de conductor con guías visuales: cámara un poco más atrás y
       // arriba que el ojo, mirando algo más abajo para encuadrar capó,
       // aletas y retrovisores además de la pista.
-      const camPos = new THREE.Vector3(0, vehicle.hoodY + 0.12, -0.55).applyQuaternion(this.carQuat).add(pos);
-      camera.position.copy(camPos);
-      const look = new THREE.Vector3(0, vehicle.hoodY - 0.42, 26).applyQuaternion(this.carQuat).add(pos);
-      camera.lookAt(look);
+      this.camPos.set(0, vehicle.hoodY + 0.12, -0.55).applyQuaternion(this.carQuat).add(pos);
+      camera.position.copy(this.camPos);
+      this.look.set(0, vehicle.hoodY - 0.42, 26).applyQuaternion(this.carQuat).add(pos);
+      camera.lookAt(this.look);
       return;
     }
 
     if (this.mode === 'orbit') {
       const target = this.smoothTarget.copy(pos).addScaledVector(this.up, 0.7);
       const sinP = Math.sin(this.polar);
-      const desired = new THREE.Vector3(
+      this.desired.set(
         Math.cos(this.azimuth) * sinP * this.distance,
         Math.cos(this.polar) * this.distance + 0.7,
         Math.sin(this.azimuth) * sinP * this.distance,
       ).add(pos);
-      camera.position.lerp(desired, 1 - Math.exp(-12 * dt));
+      camera.position.lerp(this.desired, 1 - Math.exp(-12 * dt));
       camera.lookAt(target);
       return;
     }
@@ -118,7 +122,7 @@ export class CameraRig {
     const camHeight = 2.25 + Math.min(1.6, speed * 0.035);
     const effDistance = this.distance + Math.min(4, speed * 0.05);
 
-    const desired = new THREE.Vector3()
+    const desired = this.desired
       .copy(pos)
       .addScaledVector(this.dir, -effDistance)
       .addScaledVector(this.up, camHeight);
