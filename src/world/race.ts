@@ -16,6 +16,12 @@ const SECTORS = 8;
 /** Retroceso sostenido que dispara el aviso [m en 3 s]. */
 const WRONG_WAY_METERS = 12;
 const WRONG_WAY_WINDOW = 3;
+/**
+ * Capacidad del historial de progreso (muestras a ritmo de frame: cubre la
+ * ventana de 3 s hasta ~85 fps con margen; al llenarse se sobrescribe la
+ * muestra más antigua).
+ */
+const HISTORY_CAP = 256;
 
 function fmtTime(s: number | null): string {
   if (s === null || !Number.isFinite(s)) return '—';
@@ -39,7 +45,11 @@ export class RaceDirector {
   private lapCount = 0;
   private last: number | null = null;
   private best: number | null = null;
-  private history: Array<{ t: number; p: number }> = [];
+  private readonly historyT = new Float64Array(HISTORY_CAP);
+  private readonly historyP = new Float64Array(HISTORY_CAP);
+  /** Índice de la muestra más antigua y nº de muestras válidas. */
+  private histHead = 0;
+  private histSize = 0;
   private wrongWay = false;
   private warnUntil = 0;
   private warnText = '';
@@ -83,7 +93,8 @@ export class RaceDirector {
     this.dirtyLap = false;
     this.lapStart = this.simTime;
     this.lapCount = 0;
-    this.history.length = 0;
+    this.histHead = 0;
+    this.histSize = 0;
     this.wrongWay = false;
     this.warnUntil = 0;
     this.paint(true);
@@ -125,12 +136,23 @@ export class RaceDirector {
 
     this.sectors.add(Math.floor((idx / n) * SECTORS) % SECTORS);
 
-    this.history.push({ t: this.simTime, p: this.progress });
-    while (this.history.length > 0 && this.simTime - this.history[0].t > WRONG_WAY_WINDOW) {
-      this.history.shift();
+    if (this.histSize < HISTORY_CAP) {
+      const at = (this.histHead + this.histSize) % HISTORY_CAP;
+      this.historyT[at] = this.simTime;
+      this.historyP[at] = this.progress;
+      this.histSize++;
+    } else {
+      this.historyT[this.histHead] = this.simTime;
+      this.historyP[this.histHead] = this.progress;
+      this.histHead = (this.histHead + 1) % HISTORY_CAP;
     }
-    if (this.history.length > 1) {
-      const dp = this.history[this.history.length - 1].p - this.history[0].p;
+    while (this.histSize > 0 && this.simTime - this.historyT[this.histHead] > WRONG_WAY_WINDOW) {
+      this.histHead = (this.histHead + 1) % HISTORY_CAP;
+      this.histSize--;
+    }
+    if (this.histSize > 1) {
+      const newest = (this.histHead + this.histSize - 1) % HISTORY_CAP;
+      const dp = this.historyP[newest] - this.historyP[this.histHead];
       const meters = (dp / n) * this.lapLength;
       if (!this.wrongWay && meters < -WRONG_WAY_METERS && speedKph > 5) {
         this.wrongWay = true;
