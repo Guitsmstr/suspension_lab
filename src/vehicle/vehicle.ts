@@ -31,6 +31,7 @@ import {
   wheelRateAt,
   type AxleKinematics,
 } from './suspension';
+import type { SurfaceKind } from '../world/surface';
 
 export interface TerrainSampler {
   heightAt(x: number, z: number): number;
@@ -168,6 +169,16 @@ const MAX_TIRE_PEN = 0.35; // m
  */
 const SOFT_ROLLING: Record<string, number> = { asphalt: 1, dirt: 2.0, grass: 3.2 };
 const SOFT_VERTICAL: Record<string, number> = { asphalt: 1, dirt: 0.85, grass: 0.7 };
+
+/** Memo slots: wheels 0-3, car center 4 (E3-S2 per-substep surface memo). */
+const SURFACE_SLOT_COUNT = 5;
+
+/** Per-substep surface memo entry: stamped with the substep that evaluated it. */
+interface SurfaceMemoEntry {
+  step: number;
+  kind: SurfaceKind;
+  mu: number;
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);
@@ -364,6 +375,16 @@ export class Vehicle {
   private readonly drivetrainState: WheelTorques = { rpm: 0, gearIndex: 0, driveTorque: 0, engineBrakeTorque: 0 };
   /** Configuración del tren motriz reutilizada (evita un literal por substep). */
   private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false };
+  /** Per-substep surface memo (E3-S2): 4 wheel slots + center slot, allocated once here (D6 idiom). */
+  private readonly surfaceMemo: SurfaceMemoEntry[] = [
+    { step: -1, kind: 'asphalt', mu: 1 },
+    { step: -1, kind: 'asphalt', mu: 1 },
+    { step: -1, kind: 'asphalt', mu: 1 },
+    { step: -1, kind: 'asphalt', mu: 1 },
+    { step: -1, kind: 'asphalt', mu: 1 },
+  ];
+  /** Monotonic substep counter: memo entries stamped with it go stale next substep. */
+  private surfaceStepId = 0;
   /** Búfer sin asignaciones para las consultas al campo de obstáculos. */
   private readonly nearObstacles: Obstacle[] = new Array(24);
 
@@ -520,6 +541,12 @@ export class Vehicle {
       st.contact = true;
       this.corners[i].vAttachPrev.set(0, 0, 0);
     }
+    // Surface memo invalidation (E3-S2): the teleport above moved the car,
+    // so stamped entries are stale — the settle read below re-evaluates
+    // fresh, and movement is always observed fresh next substep.
+    for (let i = 0; i < SURFACE_SLOT_COUNT; i++) {
+      this.surfaceMemo[i].step = -1;
+    }
     this.updateTelemetry();
     this.snapshotRender(); // teletransporte: el render no interpola el salto
   }
@@ -529,6 +556,25 @@ export class Vehicle {
     this.spawn.set(x, 0, z);
     this.spawnYaw = yaw;
     this.reset();
+  }
+
+  /**
+   * Surface memo slot (E3-S2; structure only here, call-site wiring lands in
+   * the next task). `entry.step === surfaceStepId` is a hit: zero-evaluation
+   * return of this substep's answer for that slot. Otherwise the position is
+   * evaluated once, the entry is stamped with the current substep, and the
+   * entry is returned. Cold-path calls (e.g. from `reset()`) always miss and
+   * evaluate, so movement is observed fresh next substep. No allocations:
+   * scalar stores into the preallocated entry only.
+   */
+  surfaceSlot(slot: number, x: number, z: number): SurfaceMemoEntry {
+    const entry = this.surfaceMemo[slot];
+    if (entry.step === this.surfaceStepId) return entry;
+    const kind = this.terrain.surfaceKindAt ? this.terrain.surfaceKindAt(x, z) : 'asphalt';
+    entry.kind = kind as SurfaceKind;
+    entry.mu = this.terrain.surfaceMuAt ? this.terrain.surfaceMuAt(x, z) : 1;
+    entry.step = this.surfaceStepId;
+    return entry;
   }
 
   /**
@@ -586,6 +632,8 @@ export class Vehicle {
     const q = this.quaternion;
 
     this.snapshotRender();
+    // Surface memo epoch (E3-S2): entries stamped below go stale next substep.
+    this.surfaceStepId++;
 
     this.omegaWorld.copy(this.omega).applyQuaternion(q);
     this.upWorld.copy(UP).applyQuaternion(q);
