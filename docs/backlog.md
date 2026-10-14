@@ -29,7 +29,7 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 
 Full findings with `file:line` evidence are summarized below; re-verify evidence at story start (code may drift).
 
-- [ ] **E3-S1 · RNF-02 real: zero allocations in the hot path** · `draft` (URGENT)
+- [ ] **E3-S1 · RNF-02 real: zero allocations in the hot path** · `in progress` (URGENT)
   - Per-substep allocations inside `Vehicle.step`: `src/vehicle/vehicle.ts:713` (brake torque array literal), `src/vehicle/drivetrain.ts:147` (return object), `drivetrain.ts:170` (torque-split tuple, ~4 calls/substep at `vehicle.ts:678-706`) ≈ 3.000 objects/s at 300 Hz. Spec `docs/spec.md` RNF-02 forbids this and no test enforces it.
   - Also per-frame render allocations (H3): `src/render/cameraRig.ts:79,81,89,121` (Vector3 per frame), `src/render/carMesh.ts:996-1002` (`updateArm` clones 16×/frame while `SHOW_SUSPENSION=false` at `carMesh.ts:32`), `src/world/ring/groundTiles.ts:227-237`, `src/render/minimap.ts:65-66`, `src/world/race.ts:128` (history push).
   - Remediation: class-owned scratch objects/out-params; skip `updateArm` when hidden; circular buffer for race history. Add a smoke assertion (allocation/GC stability over N substeps).
