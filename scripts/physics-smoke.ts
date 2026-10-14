@@ -39,6 +39,7 @@ import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
 import { runZeroAllocScan } from './zero-alloc-scan';
 import { runZeroAllocWorkload } from './zero-alloc-workload';
+import { RaceDirector } from '../src/world/race';
 
 // El script se ejecuta con node, fuera del navegador
 declare const process: { exit(code: number): never; cwd(): string };
@@ -1450,6 +1451,34 @@ console.log('\n▶ Barrido estático de asignaciones en la vía caliente (Layer 
 // Requiere `node --predictable --expose-gc --allow-natives-syntax` (ver `pnpm test`).
 console.log('\n▶ Carga N/M con trampa de asignaciones + paridad (Layer B)');
 runZeroAllocWorkload((name, ok, detail) => check(name, ok, detail));
+
+// ---------------- E3-S1 · GAP-3: historial con sobrescritura de la más antigua ----------------
+// El run M=360 retiene ~181 muestras vivas (evicción a 3 s) y nunca ejecuta
+// la rama de sobrescritura (CAP=256): este test la fuerza con dt pequeño
+// (300 muestras en 3.0 s de ventana → sin evicción, con 44 sobrescrituras).
+console.log('\n▶ Historial de carrera: anillo con sobrescritura (R10)');
+{
+  const director = new RaceDirector();
+  director.setTrack(TRACKS.monaco);
+  const s = trackSpawn(TRACKS.monaco);
+  const hist = director as unknown as {
+    histHead: number; histSize: number;
+    historyT: Float64Array; historyP: Float64Array;
+  };
+  const DT_HIST = 0.01;
+  for (let i = 0; i < 300; i++) director.update(DT_HIST, s.x, s.z, 30);
+  check('historial acotado a CAP=256', hist.histSize === 256, `size=${hist.histSize}`);
+  check('sobrescribe la más antigua (44 avances)', hist.histHead === 44, `head=${hist.histHead}`);
+  const newest = (hist.histHead + hist.histSize - 1) % 256;
+  check(
+    'la más antigua precede a la más nueva',
+    hist.historyT[hist.histHead] < hist.historyT[newest],
+    `t_old=${hist.historyT[hist.histHead].toFixed(2)} t_new=${hist.historyT[newest].toFixed(2)}`,
+  );
+  for (let i = 0; i < 200; i++) director.update(DT_HIST, s.x, s.z, 30);
+  check('nunca crece más allá de CAP', hist.histSize === 256, `size=${hist.histSize}`);
+  check('la cabeza sigue avanzando', hist.histHead === (44 + 200) % 256, `head=${hist.histHead}`);
+}
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
 process.exit(failures === 0 ? 0 : 1);

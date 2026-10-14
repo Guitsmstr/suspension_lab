@@ -37,7 +37,8 @@
  * samples, so the CAP-overwrite branch only fires above ~85 fps; the M run
  * exercises the eviction-driven head cycling instead (observed 254→3), plus
  * trigger + clear. The overwrite branch itself stays under the Layer A
- * static scan (whole update body is scanned).
+ * static scan (whole update body is scanned) and under the direct GAP-3
+ * unit test in scripts/physics-smoke.ts (~300 samples at small dt).
  *
  * Enforcement: warmup (JIT pinning for per-cycle functions + N/M megas so
  * every tier-up lands pre-measurement + tile build/release coverage), then a
