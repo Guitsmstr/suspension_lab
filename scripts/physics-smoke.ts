@@ -36,9 +36,10 @@ import { Drivetrain } from '../src/vehicle/drivetrain';
 import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR } from '../src/vehicle/vehicle';
 import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
+import { runZeroAllocScan } from './zero-alloc-scan';
 
 // El script se ejecuta con node, fuera del navegador
-declare const process: { exit(code: number): never };
+declare const process: { exit(code: number): never; cwd(): string };
 
 const DT = 1 / 300;
 const NO_INPUT = { throttle: 0, brake: 0, steer: 0, handbrake: false };
@@ -1423,6 +1424,24 @@ scenario('Nordschleife 1:1: el coche se asienta y rueda en la pista real', (p, _
     Math.abs(v.position.y - rt.heightAt(v.position.x, v.position.z) - v.comHeight) < 0.5,
     `y=${v.position.y.toFixed(1)} m`);
 });
+
+// ---------------- E3-S1 · Layer A: static hot-path allocation scan ----------------
+// Estático y autoritativo: los literales no consultan los globales parcheados,
+// así que los espías en tiempo de ejecución no pueden atrapar regresiones
+// P2/P3; solo el nivel fuente es hermético (ver scripts/zero-alloc-scan.ts).
+console.log('\n▶ Barrido estático de asignaciones en la vía caliente (Layer A)');
+{
+  let scanRoot = '';
+  try {
+    // .smoke/physics-smoke.js → raíz del repo (independiente del cwd).
+    scanRoot = decodeURIComponent(new URL('.', import.meta.url).pathname).replace(/\/\.smoke\/?$/, '');
+  } catch {
+    scanRoot = process.cwd();
+  }
+  if (!scanRoot) scanRoot = process.cwd();
+  const scanProblems = runZeroAllocScan(scanRoot, (name, ok, detail) => check(name, ok, detail));
+  check('barrido estático sin hallazgos', scanProblems === 0, scanProblems === 0 ? '10 regiones limpias' : `${scanProblems} hallazgo(s)`);
+}
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
 process.exit(failures === 0 ? 0 : 1);
