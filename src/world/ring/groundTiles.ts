@@ -168,7 +168,10 @@ export class GroundTiles {
   /** Búferes de candidatos por fotograma (sin asignaciones calientes). */
   private readonly candTx = new Int32Array(CAND_CAP);
   private readonly candTz = new Int32Array(CAND_CAP);
-  private readonly candD = new Float32Array(CAND_CAP);
+  // Distancias en float64 exacto (`Math.hypot` ya devuelve f64): en float32
+  // el redondeo podía invertir el orden de candidatos casi empatados frente
+  // al `sort` previo y construir la 3.ª tesela antes que la 2.ª.
+  private readonly candD = new Float64Array(CAND_CAP);
   /** Posición del coche para la pasada de liberación (ver `releaseTile`). */
   private releaseX = 0;
   private releaseZ = 0;
