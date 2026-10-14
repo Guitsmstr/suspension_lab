@@ -17,7 +17,7 @@
  */
 import * as THREE from 'three';
 import type { ParamStore } from './params';
-import { CARS, chassisVectors, type CarId } from './cars';
+import { CARS, chassisVectors, type CarId, type CarSpec } from './cars';
 import { Drivetrain, splitAxleTorqueInto, type DrivetrainConfig, type WheelTorques } from './drivetrain';
 import { tireForces, type TireConfig, type TireForces } from './tire';
 import {
@@ -288,6 +288,77 @@ function makeCornerState(): CornerState {
   };
 }
 
+/**
+ * Builds the four suspension corner defs from CarSpec data (cold path only:
+ * called from `setCar`, never from `step`). Hardpoint per design §2.1:
+ * (±lateral / height / axleZ + axleOffset); `x = ±spec.track/2`;
+ * `kin` by axle (front pair → FRONT_KINEMATICS, rear pair →
+ * REAR_KINEMATICS — axle data, not car identity).
+ */
+export function buildCornerDefs(
+  spec: CarSpec,
+  frontAxleZ: number,
+  rearAxleZ: number,
+): CornerSpec[] {
+  const sprungMass = spec.mass - 2 * spec.unsprungFront - 2 * spec.unsprungRear;
+  const loadF = (sprungMass * GRAVITY * spec.frontShare) / 2;
+  const loadR = (sprungMass * GRAVITY * (1 - spec.frontShare)) / 2;
+  const yStatic = -spec.comHeight + spec.wheelRadius;
+  const half = spec.track / 2;
+  const f = spec.suspension.front;
+  const r = spec.suspension.rear;
+  return [
+    {
+      index: 0,
+      front: true,
+      x: -half,
+      z: frontAxleZ,
+      yStatic,
+      hardpoint: new THREE.Vector3(-f.lateral, f.height, frontAxleZ + f.axleOffset),
+      unsprungMass: spec.unsprungFront,
+      wheelInertia: spec.wheelInertiaFront,
+      staticLoad: loadF,
+      kin: FRONT_KINEMATICS,
+    },
+    {
+      index: 1,
+      front: true,
+      x: half,
+      z: frontAxleZ,
+      yStatic,
+      hardpoint: new THREE.Vector3(f.lateral, f.height, frontAxleZ + f.axleOffset),
+      unsprungMass: spec.unsprungFront,
+      wheelInertia: spec.wheelInertiaFront,
+      staticLoad: loadF,
+      kin: FRONT_KINEMATICS,
+    },
+    {
+      index: 2,
+      front: false,
+      x: -half,
+      z: rearAxleZ,
+      yStatic,
+      hardpoint: new THREE.Vector3(-r.lateral, r.height, rearAxleZ + r.axleOffset),
+      unsprungMass: spec.unsprungRear,
+      wheelInertia: spec.wheelInertiaRear,
+      staticLoad: loadR,
+      kin: REAR_KINEMATICS,
+    },
+    {
+      index: 3,
+      front: false,
+      x: half,
+      z: rearAxleZ,
+      yStatic,
+      hardpoint: new THREE.Vector3(r.lateral, r.height, rearAxleZ + r.axleOffset),
+      unsprungMass: spec.unsprungRear,
+      wheelInertia: spec.wheelInertiaRear,
+      staticLoad: loadR,
+      kin: REAR_KINEMATICS,
+    },
+  ];
+}
+
 export class Vehicle {
   readonly position = new THREE.Vector3();
   readonly quaternion = new THREE.Quaternion();
@@ -438,60 +509,7 @@ export class Vehicle {
     this.chassisContacts = chassisVectors(spec);
     this.hoodY = spec.hoodY;
 
-    const g = GRAVITY;
-    const loadF = (this.sprungMass * g * spec.frontShare) / 2;
-    const loadR = (this.sprungMass * g * (1 - spec.frontShare)) / 2;
-
-    const defs: Array<Omit<Corner, 'vAttachPrev'>> = [
-      {
-        index: 0,
-        front: true,
-        x: -spec.track / 2,
-        z: this.frontAxleZ,
-        yStatic: -spec.comHeight + spec.wheelRadius,
-        hardpoint: new THREE.Vector3(-0.52, 0.16, this.frontAxleZ - 0.1),
-        unsprungMass: spec.unsprungFront,
-        wheelInertia: spec.wheelInertiaFront,
-        staticLoad: loadF,
-        kin: FRONT_KINEMATICS,
-      },
-      {
-        index: 1,
-        front: true,
-        x: spec.track / 2,
-        z: this.frontAxleZ,
-        yStatic: -spec.comHeight + spec.wheelRadius,
-        hardpoint: new THREE.Vector3(0.52, 0.16, this.frontAxleZ - 0.1),
-        unsprungMass: spec.unsprungFront,
-        wheelInertia: spec.wheelInertiaFront,
-        staticLoad: loadF,
-        kin: FRONT_KINEMATICS,
-      },
-      {
-        index: 2,
-        front: false,
-        x: -spec.track / 2,
-        z: this.rearAxleZ,
-        yStatic: -spec.comHeight + spec.wheelRadius,
-        hardpoint: new THREE.Vector3(-0.54, 0.18, this.rearAxleZ + 0.1),
-        unsprungMass: spec.unsprungRear,
-        wheelInertia: spec.wheelInertiaRear,
-        staticLoad: loadR,
-        kin: REAR_KINEMATICS,
-      },
-      {
-        index: 3,
-        front: false,
-        x: spec.track / 2,
-        z: this.rearAxleZ,
-        yStatic: -spec.comHeight + spec.wheelRadius,
-        hardpoint: new THREE.Vector3(0.54, 0.18, this.rearAxleZ + 0.1),
-        unsprungMass: spec.unsprungRear,
-        wheelInertia: spec.wheelInertiaRear,
-        staticLoad: loadR,
-        kin: REAR_KINEMATICS,
-      },
-    ];
+    const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
 
     this.corners.length = 0;
     this.cornerStates.length = 0;
