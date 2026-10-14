@@ -12,8 +12,14 @@
  *
  * Failing patterns: `new`, array/object literals, spread, destructuring of
  * the removed tuple APIs, `.sort(` / inline comparators, per-frame arrow
- * closures, `Map`-iterator `for...of`, nested `function`, and growing array
- * mutators (`push`/`shift`/`splice`/`unshift`, the R10/R8 growth shape).
+ * closures, every template literal (their `${...}` interpolations come back
+ * as parenthesized expressions via `maskTemplate`, so nested allocation
+ * syntax stays visible without leaking `${`/`}` brace shapes that would read
+ * as object literals; the literal itself always allocates its string), every `for...of`
+ * (even over plain arrays: each execution materializes an iterator), nested
+ * `function`, and growing array mutators (`push`/`shift`/`splice`/`unshift`,
+ * the R10/R8 growth shape). The only exception is the explicit cold-branch
+ * list `BACKTICK_ALLOW` (narrow, marker-based, surfaced in its PASS detail).
  *
  * Scoping IS the allowlist: only the hot method bodies are scanned, so
  * module-scope / constructor / field-initializer scratch (Vector3 temps,
@@ -31,10 +37,10 @@
  * growth backstop, not the gate.
  *
  * Known limitation: comment/string masking is lexical (no full TS parse);
- * exotic cases (regex literals containing `//`, `//` inside template
- * `${}`) could mask code. None occur in the scanned regions; any masking
- * mistake fails LOUD (unbalanced braces / missing region) rather than
- * passing silent.
+ * exotic cases (regex literals containing `//`, a template literal nested
+ * inside a `${}` interpolation) could mask code. None occur in the scanned
+ * regions; any masking mistake fails LOUD (stray backtick/brace finding,
+ * unbalanced braces / missing region) rather than passing silent.
  */
 
 import { readFileSync } from 'node:fs';
@@ -66,12 +72,83 @@ const REGIONS: Region[] = [
   { file: 'src/world/race.ts', method: 'RaceDirector.paint', pattern: /^  private paint\(/m },
 ];
 
-/** Block comments, line comments and string literals → spaces (newlines kept). */
+/** Block comments, line comments and string literals → spaces (newlines kept).
+ *
+ * Template literals get special handling (see `maskTemplate`): blanking
+ * them wholesale would hide GAP-1-class allocations (`P[`${axle}Spring`]`
+ * allocates a key string per substep) from Layer A, so their `${...}`
+ * interpolations come back as parenthesized expressions and the literal
+ * itself stays visible as a backtick for `checkBody` to fail on.
+ */
 function maskCode(src: string): string {
   return src.replace(
     /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g,
-    (m) => m.replace(/[^\n]/g, ' '),
+    (m) => (m.startsWith('`') ? maskTemplate(m) : m.replace(/[^\n]/g, ' ')),
   );
+}
+
+/**
+ * Blanks the cooked text of one template-literal match but splices its
+ * `${...}` interpolations back as parenthesized expressions (brace- and
+ * quote-aware), keeping the opening backtick as the allocation sentinel.
+ * `(expr)` parentheses keep nested allocation syntax inside an interpolation
+ * (`new`, literals, arrows) visible to every `checkBody` rule without
+ * leaking a `${` brace shape that would read as an object literal; the
+ * literal itself fails the backtick rule (a template literal always
+ * allocates its string).
+ *
+ * Residual limitation (lexical, no full TS parse): an interpolation
+ * containing its own template literal truncates the match at the inner
+ * backtick; the surviving `` `${ `` fragment then fails LOUD in `checkBody`
+ * (stray backtick/brace) instead of passing silent. None occurs in the
+ * scanned regions.
+ */
+function maskTemplate(m: string): string {
+  let out = '`';
+  let i = 1;
+  const n = m.length;
+  while (i < n) {
+    const c = m[i];
+    if (c === '\n') {
+      out += '\n';
+      i++;
+      continue;
+    }
+    if (c === '\\') {
+      out += '  ';
+      i += 2;
+      continue;
+    }
+    if (c === '`') {
+      i++; // closing backtick: the kept opening one already marks the literal
+      continue;
+    }
+    if (c === '$' && m[i + 1] === '{') {
+      let depth = 0;
+      let quote = '';
+      let j = i + 1;
+      for (; j < n; j++) {
+        const d = m[j];
+        if (quote !== '') {
+          if (d === '\\') j++;
+          else if (d === quote) quote = '';
+          continue;
+        }
+        if (d === "'" || d === '"') quote = d;
+        else if (d === '{') depth++;
+        else if (d === '}') {
+          depth--;
+          if (depth === 0) break;
+        }
+      }
+      out += `(${m.slice(i + 2, j)})`;
+      i = Math.min(j + 1, n);
+      continue;
+    }
+    out += ' ';
+    i++;
+  }
+  return out;
 }
 
 function lineOf(src: string, index: number): number {
@@ -137,10 +214,39 @@ function prevWord(body: string, index: number): string {
   return body.slice(i + 1, end + 1);
 }
 
+/**
+ * Estrechas exenciones de vía fría para la regla de backtick (explícitas,
+ * revisables y visibles: cada uso aparece en el detalle PASS de su región).
+ * - `RaceDirector.paint`: el literal `V${n}` vive en la rama `if (force)`,
+ *   que solo corre en eventos de vuelta (cruce/reset), nunca en el pintado
+ *   por frame en estado estable (force=false, tras la guarda numérica T8).
+ *   Reescribirlo con `+` no eliminaría la asignación (concatena igual), así
+ *   que la exención documentada es la opción honesta.
+ */
+const BACKTICK_ALLOW: Array<{ method: string; marker: string; reason: string }> = [
+  {
+    method: 'RaceDirector.paint',
+    marker: 'elLap',
+    reason: 'rama fría if(force): solo eventos de vuelta, nunca steady-state',
+  },
+];
+
 /** Returns failure strings (empty = region clean). All indices are masked-body offsets. */
-function checkBody(body: string, startLine: number, method: string): string[] {
+function checkBody(
+  body: string,
+  startLine: number,
+  method: string,
+  label: string,
+  allowedHits: string[],
+): string[] {
   const failures: string[] = [];
-  const at = (index: number): string => `${method} @línea ${startLine + lineOf(body, index) - 1}`;
+  const at = (index: number): string => `${label} @línea ${startLine + lineOf(body, index) - 1}`;
+  const bodyLine = (index: number): string => {
+    const s = body.lastIndexOf('\n', index - 1) + 1;
+    let e = body.indexOf('\n', index);
+    if (e < 0) e = body.length;
+    return body.slice(s, e);
+  };
 
   let m: RegExpExecArray | null;
   const wordRe = /\bnew\s+|\bfunction\b|\.sort\s*\(|\.\.\./g;
@@ -148,21 +254,34 @@ function checkBody(body: string, startLine: number, method: string): string[] {
     failures.push(`${at(m.index)}: '${m[0].trim()}' — sintaxis de asignación en vía caliente`);
   }
 
+  // Todo literal de plantilla asigna su string (clase GAP-1:
+  // `P[`${axle}Spring`]` = ~20 strings efímeros/subpaso). La única
+  // excepción es la lista explícita de ramas frías `BACKTICK_ALLOW`.
+  const tickRe = /`/g;
+  while ((m = tickRe.exec(body)) !== null) {
+    const allow = BACKTICK_ALLOW.find((a) => a.method === method && bodyLine(m!.index).includes(a.marker));
+    if (allow !== undefined) {
+      allowedHits.push(`backtick en rama fría (${allow.reason})`);
+    } else {
+      failures.push(`${at(m.index)}: literal de plantilla en vía caliente (aloca un string por paso/frame)`);
+    }
+  }
+
   const arrowRe = /=>/g;
   while ((m = arrowRe.exec(body)) !== null) {
     failures.push(`${at(m.index)}: clausura de flecha por frame (ligar una vez fuera de la vía)`);
   }
 
-  const forOfRe = /\bfor\s*\(([^;]*?)\bof\b([^)]*)\)/g;
+  // Todo `for...of` materializa un iterador por ejecución — también sobre
+  // arrays planos (`for (const arm of w.arms)`), que la regla anterior
+  // (solo Map/Set/destructuring) dejaba pasar en silencio. En vía caliente
+  // solo vale `for` indexado o `forEach` ligado. Las vías frías
+  // (`setTrack`, `ensureAround`, `refreshAll`, constructores, builders)
+  // quedan fuera por construcción: el alcance del análisis ES la lista de
+  // permitidos (solo se escanean los cuerpos de `REGIONS`).
+  const forOfRe = /\bfor\s*\([^;]*?\bof\b[^)]*\)/g;
   while ((m = forOfRe.exec(body)) !== null) {
-    const binding = m[1];
-    const iterated = m[2];
-    if (
-      binding.includes('[') ||
-      /this\.tiles|\.values\s*\(|\.entries\s*\(|\.keys\s*\(|\bMap\b|\bSet\b/.test(iterated)
-    ) {
-      failures.push(`${at(m.index)}: 'for...of' con iterador de Map/destructuring (usa for indexed o forEach ligado)`);
-    }
+    failures.push(`${at(m.index)}: 'for...of' materializa un iterador por frame (usa for indexado o forEach ligado)`);
   }
 
   const mutRe = /\.(push|shift|splice|unshift)\s*\(/g;
@@ -231,10 +350,12 @@ export function runZeroAllocScan(
     try {
       const masked = files.get(r.file) as string;
       const { body, startLine } = extractBody(masked, r.pattern, label);
-      const problems = checkBody(body, startLine, label);
+      const allowedHits: string[] = [];
+      const problems = checkBody(body, startLine, r.method, label, allowedHits);
       if (problems.length === 0) {
         const lines = body.split('\n').length;
-        report(`scan Layer A: ${label}`, true, `${lines} líneas sin sintaxis de asignación`);
+        const extra = allowedHits.length > 0 ? `; exenciones frías: ${allowedHits.join('; ')}` : '';
+        report(`scan Layer A: ${label}`, true, `${lines} líneas sin sintaxis de asignación${extra}`);
       } else {
         for (const p of problems) report(`scan Layer A: ${label}`, false, p);
         failures += problems.length;

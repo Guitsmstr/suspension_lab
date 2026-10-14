@@ -1048,7 +1048,7 @@ export class CarVisual {
       // Brazos: siguen el buje (nada que hacer con la suspensión oculta).
       if (SHOW_SUSPENSION) {
         const hubOffsetY = yLocal - w.hubY;
-        for (const arm of w.arms) this.updateArm(arm, hubOffsetY);
+        for (let a = 0; a < w.arms.length; a++) this.updateArm(w.arms[a], hubOffsetY);
       }
     }
   }
