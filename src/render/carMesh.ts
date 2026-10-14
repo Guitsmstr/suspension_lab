@@ -10,15 +10,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { RenderCornerState, Vehicle } from '../vehicle/vehicle';
-import { CARS, type CarId } from '../vehicle/cars';
+import { CARS, type CarId, type WheelStyle } from '../vehicle/cars';
 import { loadKwidBody, loadKwidProceduralBody, loadKwidRaw, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
 import type { KwidWheelPart } from './sportBody';
 
-const PAINT_SPORT = 0x2456d0;
-const PAINT_OFFROAD = 0xc96a1e;
 const DARK_TRIM = 0x12161c;
 const RUBBER = 0x14171b;
-const RIM_COLOR = 0xb9c2cc;
 const CALIPER = 0xd63b2f;
 
 /** Cuánta de la deflexión del neumático se traslada a la rueda visual [m]. */
@@ -96,6 +93,10 @@ export class CarVisual {
   private readonly tireK: number;
   private readonly tireHalfW: number;
   private readonly springLen: number;
+  /** Wheel dressing selector from spec data (cold-path build only). */
+  private readonly wheelStyle: WheelStyle;
+  /** Visual damper-top height from spec data (cold-path build only). */
+  private readonly suspHardY: number;
   private readonly archR: number;
   /** Scratch para la pose interpolada del render (sin asignaciones por frame). */
   private readonly renderPos = new THREE.Vector3();
@@ -119,13 +120,14 @@ export class CarVisual {
     this.trackHalf = spec.track / 2;
     this.hubY0 = -spec.comHeight + spec.wheelRadius;
     this.tireK = spec.wheelRadius / 0.34;
-    // El 4x4 calza más balón: un poco más ancho además de más alto.
-    this.tireHalfW = 0.1225 * (carId === 'offroad' ? 1.22 : 1);
-    this.springLen = carId === 'offroad' ? 0.44 : 0.36;
+    this.tireHalfW = 0.1225 * spec.suspension.tireWidthFactor;
+    this.springLen = spec.visual.springLen;
+    this.wheelStyle = spec.visual.wheelStyle;
+    this.suspHardY = spec.visual.suspHardY;
     this.archR = spec.wheelRadius + 0.12;
 
     this.paintMat = new THREE.MeshPhysicalMaterial({
-      color: carId === 'offroad' ? PAINT_OFFROAD : PAINT_SPORT,
+      color: spec.visual.paint,
       metalness: 0.35,
       roughness: 0.3,
       clearcoat: 1,
@@ -146,7 +148,7 @@ export class CarVisual {
       envMapIntensity: 1.6,
     });
     this.rimMat = new THREE.MeshStandardMaterial({
-      color: carId === 'offroad' ? 0x3a3f45 : RIM_COLOR,
+      color: spec.visual.rimColor,
       metalness: 0.95,
       roughness: 0.28,
     });
@@ -162,7 +164,7 @@ export class CarVisual {
     });
 
     this.group.add(this.bodyGroup);
-    if (carId === 'offroad') this.buildOffroadBody();
+    if (spec.visual.bodyBuilder === 'offroad') this.buildOffroadBody();
     else this.buildBody();
     for (let i = 0; i < 4; i++) this.wheels.push(this.buildCorner(i));
 
@@ -872,7 +874,7 @@ export class CarVisual {
     dressing.add(tireMesh);
 
     // Taco lateral del 4x4: anillo dentado (barato: toro de baja resolución)
-    if (this.carId === 'offroad') {
+    if (this.wheelStyle === 'steel-lugs') {
       const lugGeo = new THREE.TorusGeometry(0.345 * k, 0.028 * k, 6, 28);
       lugGeo.rotateY(Math.PI / 2);
       for (const lx of [-hw * 0.8, hw * 0.8]) {
@@ -891,7 +893,7 @@ export class CarVisual {
     hubGeo.rotateZ(Math.PI / 2);
     dressing.add(new THREE.Mesh(hubGeo, this.rimMat));
 
-    if (this.carId === 'offroad') {
+    if (this.wheelStyle === 'steel-lugs') {
       // Llanta de chapa con 8 agujeros simulados (discos oscuros)
       const holeGeo = new THREE.CylinderGeometry(0.035, 0.035, hw * 2 + 0.03, 10);
       holeGeo.rotateZ(Math.PI / 2);
@@ -917,8 +919,8 @@ export class CarVisual {
     discGeo.rotateZ(Math.PI / 2);
     dressing.add(new THREE.Mesh(discGeo, this.metalMat));
 
-    // Aro exterior pulido (solo deportivo)
-    if (this.carId !== 'offroad') {
+    // Aro exterior pulido (solo llanta de radios)
+    if (this.wheelStyle === 'spokes-lip') {
       const lipGeo = new THREE.TorusGeometry(0.2, 0.022, 12, 40);
       lipGeo.rotateY(Math.PI / 2);
       const lip = new THREE.Mesh(lipGeo, this.rimMat);
@@ -939,7 +941,7 @@ export class CarVisual {
 
     // ---- suspensión ----
     const hardX = sx * (this.trackHalf - 0.29);
-    const hardY = this.carId === 'offroad' ? 0.3 : 0.17;
+    const hardY = this.suspHardY;
     const hardpoint = new THREE.Vector3(hardX, hardY, zAxle + (front ? -0.1 : 0.1));
     const springOffset = new THREE.Vector3(sx * 0.1, 0, front ? -0.06 : 0.06);
     const SPRING_LEN = this.springLen;
