@@ -64,11 +64,14 @@ export class RaceDirector {
   private readonly elWarn: HTMLElement | null;
 
   constructor() {
-    this.elTime = document.getElementById('lap-time');
-    this.elLast = document.getElementById('lap-last');
-    this.elBest = document.getElementById('lap-best');
-    this.elLap = document.getElementById('lap-count');
-    this.elWarn = document.getElementById('race-warn');
+    // Headless seam (harness E3-S1/Layer B): under node `document` doesn't
+    // exist; every call site already null-checks, so browser behavior is
+    // identical and headless gets nulls. No per-frame cost (constructor only).
+    this.elTime = typeof document === 'undefined' ? null : document.getElementById('lap-time');
+    this.elLast = typeof document === 'undefined' ? null : document.getElementById('lap-last');
+    this.elBest = typeof document === 'undefined' ? null : document.getElementById('lap-best');
+    this.elLap = typeof document === 'undefined' ? null : document.getElementById('lap-count');
+    this.elWarn = typeof document === 'undefined' ? null : document.getElementById('race-warn');
   }
 
   /** Cambia de circuito: recalibra el eje y borra tiempos. */

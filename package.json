@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vite build --ssr scripts/physics-smoke.ts --outDir .smoke && node .smoke/physics-smoke.js",
+    "test": "vite build --ssr scripts/physics-smoke.ts --outDir .smoke && node --predictable --expose-gc --allow-natives-syntax .smoke/physics-smoke.js",
     "check:launch": "node scripts/launch-check.mjs",
     "check:touch": "node scripts/touch-check.mjs",
     "preview": "vite preview"

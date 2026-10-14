@@ -2,7 +2,8 @@
  * Smoke test de la física, ejecutable sin navegador:
  *
  *   pnpm exec vite build --ssr scripts/physics-smoke.ts --outDir .smoke
- *   node .smoke/physics-smoke.js
+ *   node --predictable --expose-gc --allow-natives-syntax .smoke/physics-smoke.js
+ * (tal cual lo invoca `pnpm test`; Layer B exige esas flags de node).
  *
  * Comprueba que el modelo se estabiliza, acelera, frena, gira, absorbe los
  * badenes y sigue siendo estable con parámetros extremos.
@@ -37,6 +38,7 @@ import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR } from '../src/vehicle/vehicle';
 import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
 import { runZeroAllocScan } from './zero-alloc-scan';
+import { runZeroAllocWorkload } from './zero-alloc-workload';
 
 // El script se ejecuta con node, fuera del navegador
 declare const process: { exit(code: number): never; cwd(): string };
@@ -1442,6 +1444,12 @@ console.log('\n▶ Barrido estático de asignaciones en la vía caliente (Layer 
   const scanProblems = runZeroAllocScan(scanRoot, (name, ok, detail) => check(name, ok, detail));
   check('barrido estático sin hallazgos', scanProblems === 0, scanProblems === 0 ? '10 regiones limpias' : `${scanProblems} hallazgo(s)`);
 }
+
+// ---------------- E3-S1 · Layer B: N/M workload tripwire + parity fixture ----------------
+// N = 9000 subpasos / M = 360 frames, tolerancia 1e-6 m abs / 1e-9 rel.
+// Requiere `node --predictable --expose-gc --allow-natives-syntax` (ver `pnpm test`).
+console.log('\n▶ Carga N/M con trampa de asignaciones + paridad (Layer B)');
+runZeroAllocWorkload((name, ok, detail) => check(name, ok, detail));
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
 process.exit(failures === 0 ? 0 : 1);
