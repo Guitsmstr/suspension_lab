@@ -11,7 +11,7 @@
  * Ficheros: `public/sfx/` (generados por scripts/gen-sounds.mjs, ver
  * `manifest.json` para ganancias y frecuencia base de cada bucle).
  */
-import type { CarId } from '../vehicle/cars';
+import { CAR_ORDER, CARS, type CarId } from '../vehicle/cars';
 import type { Vehicle } from '../vehicle/vehicle';
 
 const SFX_DIR = '/sfx';
@@ -42,15 +42,12 @@ type OneShotName =
   | 'countdown_beep'
   | 'countdown_go';
 
-/** Motor por coche. El sport es eléctrico: sin bucle de motor (null). */
-const ENGINE_BY_CAR: Record<CarId, LoopName | null> = {
-  sport: null,
-  offroad: 'engine_offroad_loop',
-  kwid: 'engine_kwid_loop',
-};
-
-/** Bucles de combustión: solo suena el del coche activo (el EV va en silencio). */
-const ENGINE_LOOPS: LoopName[] = ['engine_offroad_loop', 'engine_kwid_loop'];
+/** Bucles de combustión derivados del roster: `engineLoop` no nulos únicos en orden `CAR_ORDER`. Solo suena el del coche activo (el EV va en silencio). */
+export const ENGINE_LOOPS: LoopName[] = [];
+for (const id of CAR_ORDER) {
+  const loop: LoopName | null = CARS[id].engineLoop;
+  if (loop !== null && !ENGINE_LOOPS.includes(loop)) ENGINE_LOOPS.push(loop);
+}
 
 const ALL_LOOPS: LoopName[] = [
   'engine_offroad_loop', 'engine_kwid_loop',
@@ -103,6 +100,8 @@ export class GameAudio {
   private readonly loops = new Map<LoopName, LoopLayer>();
   private ready = false;
   private carId: CarId = 'sport';
+  /** Motor del coche activo, resuelto una vez en `setCar` (vía fría); null = EV en silencio. */
+  private activeEngine: LoopName | null = null;
 
   // Estado derivado para detectar eventos (sin asignaciones por frame)
   private prevVx = 0;
@@ -182,10 +181,11 @@ export class GameAudio {
   setCar(id: CarId): void {
     if (id === this.carId) return;
     this.carId = id;
+    this.activeEngine = CARS[id].engineLoop;
     // Los bucles de motor de los demás coches se apagan YA: no deben quedar
     // congelados con la última ganancia que tuvieron (se superponían).
     for (const name of ENGINE_LOOPS) {
-      if (name !== ENGINE_BY_CAR[id]) this.setLoop(name, 0, this.loops.get(name)?.rate ?? 1);
+      if (name !== this.activeEngine) this.setLoop(name, 0, this.loops.get(name)?.rate ?? 1);
     }
   }
 
@@ -277,7 +277,7 @@ export class GameAudio {
     const rpmN = clamp((t.rpm - 900) / (6800 - 900), -0.1, 1.15);
     const rate = 0.55 + 1.75 * Math.max(0, rpmN);
     const engineTarget = paused ? 0 : MIX.engine * (0.42 + 0.58 * smoothstep(-0.1, 0.55, rpmN));
-    const activeEngine = ENGINE_BY_CAR[this.carId];
+    const activeEngine = this.activeEngine;
     for (const name of ENGINE_LOOPS) {
       this.setLoop(name, name === activeEngine ? engineTarget : 0, rate);
     }

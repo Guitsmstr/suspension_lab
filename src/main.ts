@@ -61,6 +61,7 @@ export interface SimDebug {
   trackMode: () => TrackMode;
   trackId: () => TrackId;
   carId: () => CarId;
+  roster: () => CarId[];
   paused: () => boolean;
   race: RaceDirector;
 }
@@ -384,6 +385,7 @@ async function boot(): Promise<void> {
       trackMode: () => trackId,
       trackId: () => trackId,
       carId: () => carId,
+      roster: () => CAR_ORDER,
       paused: () => paused,
       race,
     };

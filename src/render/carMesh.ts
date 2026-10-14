@@ -10,15 +10,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { RenderCornerState, Vehicle } from '../vehicle/vehicle';
-import { CARS, type CarId } from '../vehicle/cars';
+import { CARS, type CarId, type CarSpec, type WheelStyle } from '../vehicle/cars';
 import { loadKwidBody, loadKwidProceduralBody, loadKwidRaw, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
-import type { KwidWheelPart } from './sportBody';
+import type { KwidWheelNode, KwidWheelPart } from './sportBody';
 
-const PAINT_SPORT = 0x2456d0;
-const PAINT_OFFROAD = 0xc96a1e;
 const DARK_TRIM = 0x12161c;
 const RUBBER = 0x14171b;
-const RIM_COLOR = 0xb9c2cc;
 const CALIPER = 0xd63b2f;
 
 /** Cuánta de la deflexión del neumático se traslada a la rueda visual [m]. */
@@ -33,6 +30,44 @@ const SHOW_SUSPENSION = false;
 
 /** Eje Z unitario reutilizado por `updateArm` (sin asignaciones por frame). */
 const _Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+/** Loader registry: `shellChain` loader names → existing loader functions (cold path only). */
+export const REGISTRY = {
+  loadTeslaBody,
+  loadSportBody,
+  loadKwidShell,
+  loadKwidRaw,
+  loadKwidBody,
+  loadKwidProceduralBody,
+} as const;
+export type ShellLoaderName = keyof typeof REGISTRY;
+type RawShellLoader = 'loadTeslaBody' | 'loadKwidRaw';
+type BodyShellLoader = 'loadSportBody' | 'loadKwidBody' | 'loadKwidProceduralBody';
+
+/**
+ * Attach registry: resolved-shell kind → how it replaces the procedural body
+ * (cold path only). `kwid` applies the spec placement correction
+ * (`bodyShiftZ`: the Tripo shell's arches sit 53 mm fore of the physical
+ * hubs) before attaching.
+ */
+export const ATTACH = {
+  raw: (
+    visual: CarVisual,
+    loaded: { body: THREE.Group; wheels: KwidWheelNode[]; droppedRims: boolean },
+  ): void => visual.attachRawBody(loaded.body, loaded.wheels, loaded.droppedRims),
+  sport: (visual: CarVisual, loaded: THREE.Group): void => {
+    visual.attachSportBody(loaded);
+    visual.addContour(visual.bodyGroup);
+  },
+  kwid: (
+    visual: CarVisual,
+    loaded: { body: THREE.Group; wheels: KwidWheelPart[] },
+    spec: CarSpec,
+  ): void => {
+    loaded.body.position.z += spec.visual.bodyShiftZ;
+    visual.attachKwidShell(loaded.body, loaded.wheels);
+  },
+} as const;
 
 class HelixCurve extends THREE.Curve<THREE.Vector3> {
   constructor(
@@ -96,6 +131,10 @@ export class CarVisual {
   private readonly tireK: number;
   private readonly tireHalfW: number;
   private readonly springLen: number;
+  /** Wheel dressing selector from spec data (cold-path build only). */
+  private readonly wheelStyle: WheelStyle;
+  /** Visual damper-top height from spec data (cold-path build only). */
+  private readonly suspHardY: number;
   private readonly archR: number;
   /** Scratch para la pose interpolada del render (sin asignaciones por frame). */
   private readonly renderPos = new THREE.Vector3();
@@ -119,13 +158,14 @@ export class CarVisual {
     this.trackHalf = spec.track / 2;
     this.hubY0 = -spec.comHeight + spec.wheelRadius;
     this.tireK = spec.wheelRadius / 0.34;
-    // El 4x4 calza más balón: un poco más ancho además de más alto.
-    this.tireHalfW = 0.1225 * (carId === 'offroad' ? 1.22 : 1);
-    this.springLen = carId === 'offroad' ? 0.44 : 0.36;
+    this.tireHalfW = 0.1225 * spec.suspension.tireWidthFactor;
+    this.springLen = spec.visual.springLen;
+    this.wheelStyle = spec.visual.wheelStyle;
+    this.suspHardY = spec.visual.suspHardY;
     this.archR = spec.wheelRadius + 0.12;
 
     this.paintMat = new THREE.MeshPhysicalMaterial({
-      color: carId === 'offroad' ? PAINT_OFFROAD : PAINT_SPORT,
+      color: spec.visual.paint,
       metalness: 0.35,
       roughness: 0.3,
       clearcoat: 1,
@@ -146,7 +186,7 @@ export class CarVisual {
       envMapIntensity: 1.6,
     });
     this.rimMat = new THREE.MeshStandardMaterial({
-      color: carId === 'offroad' ? 0x3a3f45 : RIM_COLOR,
+      color: spec.visual.rimColor,
       metalness: 0.95,
       roughness: 0.28,
     });
@@ -162,7 +202,7 @@ export class CarVisual {
     });
 
     this.group.add(this.bodyGroup);
-    if (carId === 'offroad') this.buildOffroadBody();
+    if (spec.visual.bodyBuilder === 'offroad') this.buildOffroadBody();
     else this.buildBody();
     for (let i = 0; i < 4; i++) this.wheels.push(this.buildCorner(i));
 
@@ -176,37 +216,33 @@ export class CarVisual {
   }
 
   /**
-   * Factoría: construye el visual procedural y, solo para el deportivo,
-   * intenta vestirlo con la cáscara modelada en Blender. Si falla, queda el
-   * procedural: el juego nunca se queda sin coche.
+   * Data-driven external-shell walk over `spec.visual.shellChain`: first
+   * success wins with order preserved (kwid's two-stage body fallback is two
+   * consecutive same-attach steps). Empty chain (offroad) → zero iterations;
+   * exhausted chain → the procedural body stands: the game never ends up
+   * without a car.
    */
   static async create(carId: CarId = 'sport'): Promise<CarVisual> {
     const visual = new CarVisual(carId);
-    if (carId === 'sport') {
-      // Tesla con sus propias ruedas; si falla, la cáscara anterior y en
-      // último caso la procedural: el juego nunca se queda sin coche.
-      const raw = await loadTeslaBody();
-      if (raw) visual.attachRawBody(raw.body, raw.wheels, raw.droppedRims);
-      else {
-        const body = await loadSportBody();
-        if (body) {
-          visual.attachSportBody(body);
-          visual.addContour(visual.bodyGroup);
+    const spec = CARS[carId];
+    for (const step of spec.visual.shellChain) {
+      if (step.attach === 'raw') {
+        const loaded = await REGISTRY[step.loader as RawShellLoader]();
+        if (loaded) {
+          ATTACH.raw(visual, loaded);
+          break;
         }
-      }
-    } else if (carId === 'kwid') {
-      // Carrocería Tripo + ruedas generadas (`kwid_wheels.glb`, ver
-      // `scripts/kwid_wheels_export.py`). Si falla la descarga, las ruedas
-      // Tripo con llanta procedural; en último caso la procedural: el demo
-      // nunca se queda sin coche.
-      const shell = await loadKwidShell(CARS.kwid.wheelRadius);
-      if (shell) visual.attachKwidShell(shell.body, shell.wheels);
-      else {
-        const raw = await loadKwidRaw();
-        if (raw) visual.attachRawBody(raw.body, raw.wheels, raw.droppedRims);
-        else {
-          const body = (await loadKwidBody()) ?? (await loadKwidProceduralBody());
-          if (body) visual.attachSportBody(body);
+      } else if (step.attach === 'kwid') {
+        const loaded = await REGISTRY[step.loader as 'loadKwidShell'](spec.wheelRadius);
+        if (loaded) {
+          ATTACH.kwid(visual, loaded, spec);
+          break;
+        }
+      } else {
+        const loaded = await REGISTRY[step.loader as BodyShellLoader]();
+        if (loaded) {
+          ATTACH.sport(visual, loaded);
+          break;
         }
       }
     }
@@ -872,7 +908,7 @@ export class CarVisual {
     dressing.add(tireMesh);
 
     // Taco lateral del 4x4: anillo dentado (barato: toro de baja resolución)
-    if (this.carId === 'offroad') {
+    if (this.wheelStyle === 'steel-lugs') {
       const lugGeo = new THREE.TorusGeometry(0.345 * k, 0.028 * k, 6, 28);
       lugGeo.rotateY(Math.PI / 2);
       for (const lx of [-hw * 0.8, hw * 0.8]) {
@@ -891,7 +927,7 @@ export class CarVisual {
     hubGeo.rotateZ(Math.PI / 2);
     dressing.add(new THREE.Mesh(hubGeo, this.rimMat));
 
-    if (this.carId === 'offroad') {
+    if (this.wheelStyle === 'steel-lugs') {
       // Llanta de chapa con 8 agujeros simulados (discos oscuros)
       const holeGeo = new THREE.CylinderGeometry(0.035, 0.035, hw * 2 + 0.03, 10);
       holeGeo.rotateZ(Math.PI / 2);
@@ -917,8 +953,8 @@ export class CarVisual {
     discGeo.rotateZ(Math.PI / 2);
     dressing.add(new THREE.Mesh(discGeo, this.metalMat));
 
-    // Aro exterior pulido (solo deportivo)
-    if (this.carId !== 'offroad') {
+    // Aro exterior pulido (solo llanta de radios)
+    if (this.wheelStyle === 'spokes-lip') {
       const lipGeo = new THREE.TorusGeometry(0.2, 0.022, 12, 40);
       lipGeo.rotateY(Math.PI / 2);
       const lip = new THREE.Mesh(lipGeo, this.rimMat);
@@ -939,7 +975,7 @@ export class CarVisual {
 
     // ---- suspensión ----
     const hardX = sx * (this.trackHalf - 0.29);
-    const hardY = this.carId === 'offroad' ? 0.3 : 0.17;
+    const hardY = this.suspHardY;
     const hardpoint = new THREE.Vector3(hardX, hardY, zAxle + (front ? -0.1 : 0.1));
     const springOffset = new THREE.Vector3(sx * 0.1, 0, front ? -0.06 : 0.06);
     const SPRING_LEN = this.springLen;
