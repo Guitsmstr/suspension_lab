@@ -31,6 +31,7 @@ import {
   wheelRateAt,
   type AxleKinematics,
 } from './suspension';
+import type { SurfaceInfo, SurfaceKind } from '../world/surface';
 
 export interface TerrainSampler {
   heightAt(x: number, z: number): number;
@@ -40,6 +41,15 @@ export interface TerrainSampler {
   surfaceMuAt?(x: number, z: number): number;
   /** Nombre de la superficie bajo (x, z), para la telemetría. */
   surfaceKindAt?(x: number, z: number): string;
+  /**
+   * Unified surface answer (E3-S2): kind + grip factor from a single
+   * evaluation into the caller-owned out param. Optional: when absent,
+   * Vehicle.surfaceSlot falls back to composing surfaceMuAt + surfaceKindAt
+   * (exact current behavior — ring samplers stay unmodified). Small-world
+   * Terrain implements the unified path; memo ownership stays in Vehicle
+   * (no slot forwarding through the sampler).
+   */
+  surfaceInfoAt?(x: number, z: number, out: SurfaceInfo): SurfaceInfo;
 }
 
 /** Obstáculo vertical (roca, tronco): colisionador cilíndrico. */
@@ -168,6 +178,16 @@ const MAX_TIRE_PEN = 0.35; // m
  */
 const SOFT_ROLLING: Record<string, number> = { asphalt: 1, dirt: 2.0, grass: 3.2 };
 const SOFT_VERTICAL: Record<string, number> = { asphalt: 1, dirt: 0.85, grass: 0.7 };
+
+/** Memo slots: wheels 0-3, car center 4 (E3-S2 per-substep surface memo). */
+const SURFACE_SLOT_COUNT = 5;
+
+/** Per-substep surface memo entry: stamped with the substep that evaluated it. */
+interface SurfaceMemoEntry {
+  step: number;
+  kind: SurfaceKind;
+  mu: number;
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);
@@ -364,6 +384,16 @@ export class Vehicle {
   private readonly drivetrainState: WheelTorques = { rpm: 0, gearIndex: 0, driveTorque: 0, engineBrakeTorque: 0 };
   /** Configuración del tren motriz reutilizada (evita un literal por substep). */
   private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false };
+  /** Per-substep surface memo (E3-S2): 4 wheel slots + center slot, allocated once here (D6 idiom). */
+  private readonly surfaceMemo: SurfaceMemoEntry[] = [
+    { step: -1, kind: 'asphalt', mu: 1 },
+    { step: -1, kind: 'asphalt', mu: 1 },
+    { step: -1, kind: 'asphalt', mu: 1 },
+    { step: -1, kind: 'asphalt', mu: 1 },
+    { step: -1, kind: 'asphalt', mu: 1 },
+  ];
+  /** Monotonic substep counter: memo entries stamped with it go stale next substep. */
+  private surfaceStepId = 0;
   /** Búfer sin asignaciones para las consultas al campo de obstáculos. */
   private readonly nearObstacles: Obstacle[] = new Array(24);
 
@@ -520,6 +550,12 @@ export class Vehicle {
       st.contact = true;
       this.corners[i].vAttachPrev.set(0, 0, 0);
     }
+    // Surface memo invalidation (E3-S2): the teleport above moved the car,
+    // so stamped entries are stale — the settle read below re-evaluates
+    // fresh, and movement is always observed fresh next substep.
+    for (let i = 0; i < SURFACE_SLOT_COUNT; i++) {
+      this.surfaceMemo[i].step = -1;
+    }
     this.updateTelemetry();
     this.snapshotRender(); // teletransporte: el render no interpola el salto
   }
@@ -529,6 +565,29 @@ export class Vehicle {
     this.spawn.set(x, 0, z);
     this.spawnYaw = yaw;
     this.reset();
+  }
+
+  /**
+   * Surface memo slot (E3-S2): one evaluation per slot per substep. A stamped
+   * entry for this substep is a hit and costs zero evaluations. Otherwise the
+   * position is evaluated once — through the unified surfaceInfoAt when the
+   * sampler offers it, else through the legacy kind+mu pair (identical
+   * values, ring behavior unchanged) — stamped with the current substep, and
+   * returned. Cold-path calls (for example from reset) always miss and
+   * evaluate, so movement is observed fresh next substep. No allocations:
+   * scalar stores into the preallocated entry only.
+   */
+  private surfaceSlot(slot: number, x: number, z: number): SurfaceMemoEntry {
+    const entry = this.surfaceMemo[slot];
+    if (entry.step === this.surfaceStepId) return entry;
+    if (this.terrain.surfaceInfoAt) this.terrain.surfaceInfoAt(x, z, entry);
+    else {
+      const kind = this.terrain.surfaceKindAt ? this.terrain.surfaceKindAt(x, z) : 'asphalt';
+      entry.kind = kind as SurfaceKind;
+      entry.mu = this.terrain.surfaceMuAt ? this.terrain.surfaceMuAt(x, z) : 1;
+    }
+    entry.step = this.surfaceStepId;
+    return entry;
   }
 
   /**
@@ -586,6 +645,8 @@ export class Vehicle {
     const q = this.quaternion;
 
     this.snapshotRender();
+    // Surface memo epoch (E3-S2): entries stamped below go stale next substep.
+    this.surfaceStepId++;
 
     this.omegaWorld.copy(this.omega).applyQuaternion(q);
     this.upWorld.copy(UP).applyQuaternion(q);
@@ -741,15 +802,17 @@ export class Vehicle {
       // --- geometría ---
       this.pWheel.set(c.x, c.yStatic + st.s, c.z).applyQuaternion(q).add(this.position);
       this.pAttach.copy(c.hardpoint).applyQuaternion(q).add(this.position);
+      // Surface memo (E3-S2): one evaluation per wheel position per substep.
+      // The mu-site below reads the entry mu, the soft-ground site reads
+      // the entry kind from this same slot (a hit, zero extra evaluations).
+      const surf = this.surfaceSlot(i, this.pWheel.x, this.pWheel.z);
       // μ del neumático: compuesto (slider) × superficie bajo la rueda
       // (asfalto 1.0, tierra 0.6, hierba 0.4 — ver surface.ts). Cada rueda
       // lleva la suya: frenar pisando dos superficies genera guiñada real.
       {
         const cfg = this.cornerTireCfg[i];
         cfg.loadSens = P.tireLoadSens;
-        cfg.mu = this.terrain.surfaceMuAt
-          ? P.tireMu * this.terrain.surfaceMuAt(this.pWheel.x, this.pWheel.z)
-          : P.tireMu;
+        cfg.mu = P.tireMu * surf.mu;
       }
       this.vAttach
         .copy(this.velocity)
@@ -787,9 +850,8 @@ export class Vehicle {
       const groundY = this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
       const gap = this.pWheel.y - this.wheelRadius - groundY; // >0 = en el aire
       // Suelo blando: más resistencia a la rodadura y menos rigidez vertical.
-      const surfKind = this.terrain.surfaceKindAt
-        ? this.terrain.surfaceKindAt(this.pWheel.x, this.pWheel.z)
-        : 'asphalt';
+      // Kind comes from the wheel slot above (memo hit, same substep).
+      const surfKind = surf.kind;
       const rrMul = SOFT_ROLLING[surfKind] ?? 1;
       const vertMul = SOFT_VERTICAL[surfKind] ?? 1;
       let fTz = 0;
@@ -1156,10 +1218,9 @@ export class Vehicle {
     t.pitch = (Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180) / Math.PI;
     t.roll = (-Math.asin(Math.max(-1, Math.min(1, right.y))) * 180) / Math.PI;
 
-    // Superficie bajo el centro del coche (para el HUD y la depuración)
-    if (this.terrain.surfaceKindAt) {
-      t.surface = this.terrain.surfaceKindAt(this.position.x, this.position.z);
-    }
+    // Superficie bajo el centro del coche (para el HUD y la depuración):
+    // center slot 4, evaluated once per substep (hits within this substep).
+    t.surface = this.surfaceSlot(4, this.position.x, this.position.z).kind;
 
     for (let i = 0; i < this.cornerStates.length; i++) {
       const st = this.cornerStates[i];

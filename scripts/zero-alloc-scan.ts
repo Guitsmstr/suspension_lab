@@ -70,7 +70,13 @@ const REGIONS: Region[] = [
   { file: 'src/render/minimap.ts', method: 'Minimap.update', pattern: /^  update\(/m },
   { file: 'src/world/race.ts', method: 'RaceDirector.update', pattern: /^  update\(/m },
   { file: 'src/world/race.ts', method: 'RaceDirector.paint', pattern: /^  private paint\(/m },
+  { file: 'src/world/surfaceIndex.ts', method: 'SmallSurfaceIndex.queryFirstCover', pattern: /^  queryFirstCover\(/m },
+  { file: 'src/world/surface.ts', method: 'surfaceInfoAt', pattern: /^export function surfaceInfoAt\(/m },
+  { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.surfaceSlot', pattern: /^  private surfaceSlot\(/m },
 ];
+
+/** Region count for gate summaries (scripts/physics-smoke.ts): import this instead of hardcoding. */
+export const ZERO_ALLOC_REGION_COUNT = REGIONS.length;
 
 /** Block comments, line comments and string literals → spaces (newlines kept).
  *

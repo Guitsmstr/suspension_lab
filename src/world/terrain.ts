@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import type { ParamStore } from '../vehicle/params';
 import type { TerrainSampler } from '../vehicle/vehicle';
-import { surfaceAt, surfaceMuAt, WHOOPS_CENTER_Z, WHOOPS_HALF_WIDTH } from './surface';
+import { surfaceAt, surfaceInfoAt, surfaceMuAt, WHOOPS_CENTER_Z, WHOOPS_HALF_WIDTH } from './surface';
+import type { SurfaceInfo } from './surface';
 
 export { WHOOPS_CENTER_Z, WHOOPS_HALF_WIDTH };
 
@@ -27,6 +28,15 @@ export class Terrain implements TerrainSampler {
   /** Nombre de la superficie bajo (x, z), para la telemetría. */
   surfaceKindAt(x: number, z: number): string {
     return surfaceAt(x, z);
+  }
+
+  /**
+   * Unified surface answer (E3-S2): kind + grip factor from a single
+   * evaluation into the caller-owned out param. Vehicle memo entries pass
+   * straight through as out (no temporaries). Heights untouched.
+   */
+  surfaceInfoAt(x: number, z: number, out: SurfaceInfo): SurfaceInfo {
+    return surfaceInfoAt(x, z, out);
   }
 
   heightAt(x: number, z: number): number {

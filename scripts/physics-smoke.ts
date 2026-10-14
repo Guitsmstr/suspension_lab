@@ -24,6 +24,7 @@ import {
   trackCenterline,
   trackLength,
   trackSpawn,
+  trackSurfaceSamples,
   type TrackId,
 } from '../src/world/track';
 import { rideMetrics, FRONT_KINEMATICS, REAR_KINEMATICS } from '../src/vehicle/suspension';
@@ -37,7 +38,9 @@ import { Drivetrain } from '../src/vehicle/drivetrain';
 import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR } from '../src/vehicle/vehicle';
 import { CarVisual, VISUAL_TIRE_DEFLECTION } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
-import { runZeroAllocScan } from './zero-alloc-scan';
+import { SmallSurfaceIndex, sharedSurfaceIndex } from '../src/world/surfaceIndex';
+import { SURFACE_MU, surfaceAtLegacy, surfaceInfoAt, type SurfaceInfo } from '../src/world/surface';
+import { runZeroAllocScan, ZERO_ALLOC_REGION_COUNT } from './zero-alloc-scan';
 import { runZeroAllocWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
 
@@ -1443,7 +1446,7 @@ console.log('\n▶ Barrido estático de asignaciones en la vía caliente (Layer 
   }
   if (!scanRoot) scanRoot = process.cwd();
   const scanProblems = runZeroAllocScan(scanRoot, (name, ok, detail) => check(name, ok, detail));
-  check('barrido estático sin hallazgos', scanProblems === 0, scanProblems === 0 ? '10 regiones limpias' : `${scanProblems} hallazgo(s)`);
+  check('barrido estático sin hallazgos', scanProblems === 0, scanProblems === 0 ? `${ZERO_ALLOC_REGION_COUNT} regiones limpias` : `${scanProblems} hallazgo(s)`);
 }
 
 // ---------------- E3-S1 · Layer B: N/M workload tripwire + parity fixture ----------------
@@ -1540,6 +1543,171 @@ console.log('\n▶ Guardia de pintado: identidad de bits clave↔texto (R10/R14)
   check('cubre rollover de minuto (60 s)', sawRollover, 'par 59.999/60.0');
   check('cubre flip de relleno rest<10 (10 s)', sawPad, 'par 9.999/10.0');
   check('cubre bordes de empate .x5 (±2 ulp)', sawTie, '2400 empates × 5 vecinos');
+}
+
+// ---------------- E3-S2 T1: SmallSurfaceIndex min-array-index parity ----------------
+// Structure-only: the index answers over trackSurfaceSamples() with no
+// production callers yet. Tie probes prove the 3x3 scan reduces to the
+// smallest covering array index regardless of cell visit order, and a coarse
+// map sweep proves parity with the legacy linear loop (the full 1 m
+// differential sweep lands in T7).
+console.log('\n▶ Surface spatial index: first match by array order (T1)');
+{
+  const samples = trackSurfaceSamples();
+  const index = new SmallSurfaceIndex(samples);
+  // Synthetic tie: sample 0 covers the probe but lives only in
+  // later-visited cells, while sample 1 covers it from the first-visited
+  // cell (-1,-1) — a first-found scan would answer 1, the min-index
+  // reduction must answer 0. Probe (7.9, 0), CELL = 8 m, r = 6.9 m.
+  const tie = new SmallSurfaceIndex([
+    { x: 12, z: 0, r: 6.9, surface: 'asfalto' },
+    { x: 2, z: 0, r: 6.9, surface: 'tierra' },
+  ]);
+  check('tie resolves to smallest array index', tie.queryFirstCover(7.9, 0) === 0,
+    `got=${tie.queryFirstCover(7.9, 0)} want=0`);
+  check('sole cover returns its own index', tie.queryFirstCover(-2, 0) === 1,
+    `got=${tie.queryFirstCover(-2, 0)} want=1`);
+  check('empty block returns -1', tie.queryFirstCover(60, 0) === -1,
+    `got=${tie.queryFirstCover(60, 0)} want=-1`);
+  // Coarse parity sweep (4 m grid over ±150 m) against the legacy loop.
+  let probes = 0;
+  let mismatches = 0;
+  let firstMismatch = '';
+  for (let gz = -150; gz <= 150; gz += 4) {
+    for (let gx = -150; gx <= 150; gx += 4) {
+      probes++;
+      let want = -1;
+      for (let i = 0; i < samples.length; i++) {
+        const s = samples[i];
+        const dx = gx - s.x;
+        const dz = gz - s.z;
+        if (dx * dx + dz * dz < s.r * s.r) {
+          want = i;
+          break;
+        }
+      }
+      const got = index.queryFirstCover(gx, gz);
+      if (got !== want) {
+        mismatches++;
+        if (firstMismatch === '') firstMismatch = `@(${gx},${gz}) got=${got} want=${want}`;
+      }
+    }
+  }
+  check('coarse sweep matches legacy loop', mismatches === 0,
+    `${probes} probes, ${mismatches} mismatches${firstMismatch ? ` — ${firstMismatch}` : ''}`);
+}
+
+// ---------------- E3-S2 T6: strict per-substep budget (240 = 5 slots x 48) ----------------
+// Representative driving workload across every surface zone. The shared
+// production index counts each disc-overlap test, so per-substep deltas prove
+// the wired path (memo + index) stays within budget; the legacy full-scan
+// bound (9 queries x N samples) is reported as the before-number. Sequential
+// after T1+T4+T5: it needs the wired path to count.
+console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
+{
+  const params = new ParamStore();
+  const terrain = new Terrain(params);
+  const v = new Vehicle(params, terrain);
+  const samples = trackSurfaceSamples();
+  const index = sharedSurfaceIndex(samples);
+  const budget = 240; // 5 slot evaluations x 48 candidates/query (design 1)
+  const before = 9 * samples.length; // legacy: 9 sampler calls x full N scan
+  let maxStep = 0;
+  let maxQueries = 0;
+  let minQueries = 0;
+  let totalEvals = 0;
+  let measured = 0;
+  let breaches = 0;
+  const drive = (x: number, z: number, yaw: number, seconds: number, input: Input | ((t: number) => Input)): void => {
+    v.setSpawn(x, z, yaw);
+    const n = Math.round(seconds / DT);
+    for (let i = 0; i < n; i++) {
+      const e0 = index.evals;
+      const q0 = index.queries;
+      const inp = typeof input === 'function' ? input(i * DT) : input;
+      v.step(DT, inp);
+      const used = index.evals - e0;
+      const slots = index.queries - q0;
+      measured++;
+      totalEvals += used;
+      if (measured === 1) minQueries = slots;
+      if (used > maxStep) maxStep = used;
+      if (slots > maxQueries) maxQueries = slots;
+      if (slots < minQueries) minQueries = slots;
+      if (used > budget) breaches++;
+    }
+  };
+  const monaco = trackSpawn(TRACKS.monaco);
+  const baja = trackSpawn(TRACKS.baja);
+  const interlagos = trackSpawn(TRACKS.interlagos);
+  const stadium = trackSpawn(TRACKS.stadium);
+  drive(monaco.x, monaco.z, monaco.yaw, 3, { ...NO_INPUT, throttle: 0.6 });
+  drive(baja.x, baja.z, baja.yaw, 3, { ...NO_INPUT, throttle: 0.6 });
+  drive(interlagos.x, interlagos.z, interlagos.yaw, 3, (t) => ({ ...NO_INPUT, throttle: 0.5, steer: Math.sin(t * 0.8) * 0.3 }));
+  drive(stadium.x, stadium.z, stadium.yaw, 2, { ...NO_INPUT, throttle: 0.5 });
+  drive(GRASS_X, GRASS_Z, 0, 3, { ...NO_INPUT, throttle: 0.7 });
+  drive(0, 0, 0, 2, { ...NO_INPUT, throttle: 0.5 });
+  drive(-34, -16, Math.PI / 2, 2, { ...NO_INPUT, throttle: 0.35 });
+  const mean = measured > 0 ? totalEvals / measured : 0;
+  check('no substep exceeds the 240 budget', breaches === 0,
+    `max=${maxStep}/substep mean=${mean.toFixed(1)}/substep over ${measured} substeps; legacy before=${before} (9x${samples.length})`);
+  check('exactly 5 slot queries per substep (memo shape holds)', minQueries === 5 && maxQueries === 5,
+    `min=${minQueries} max=${maxQueries} slot queries/substep; 0 means the index is bypassed, 9+ a wiring revert`);
+  check('legacy baseline exceeds budget (test has teeth)', before > budget,
+    `before=${before} vs budget=${budget}`);
+  // R5: a moved car observes the new surface next substep (no stale memo).
+  v.setSpawn(monaco.x, monaco.z, monaco.yaw);
+  run(v, 1, NO_INPUT);
+  const wasAsphalt = v.telemetry.surface;
+  v.setSpawn(GRASS_X, GRASS_Z, 0);
+  v.step(DT, NO_INPUT);
+  check('moved car observes the new surface next substep', wasAsphalt === 'asphalt' && v.telemetry.surface === 'grass',
+    `asphalt then ${v.telemetry.surface} (was ${wasAsphalt})`);
+}
+
+// ---------------- E3-S2 T7: map-wide differential parity sweep ----------------
+// 1 m grid over ±150 m (~90k probes): indexed kinds must match the legacy
+// linear scan 100% — first match in array order everywhere, including overlap
+// zones and exact ties (nearest-sample semantics forbidden). The legacy loop
+// encodes the road (array order) → paddock → whoops → grass fallback order,
+// so a 100% kind match proves the order is preserved. Every mu must equal
+// SURFACE_MU[kind], and no single query may exceed 48 candidate evaluations.
+// Same harness as T6 (sequential); no production changes: this only observes.
+console.log('\n▶ Surface parity: indexed vs legacy over the full map (T7)');
+{
+  const samples = trackSurfaceSamples();
+  const sweep = new SmallSurfaceIndex(samples);
+  const out: SurfaceInfo = { kind: 'grass', mu: SURFACE_MU.grass };
+  let probes = 0;
+  let mismatches = 0;
+  let firstMismatch = '';
+  let muBad = 0;
+  let maxCands = 0;
+  let overCeiling = 0;
+  for (let gz = -150; gz <= 150; gz++) {
+    for (let gx = -150; gx <= 150; gx++) {
+      probes++;
+      const want = surfaceAtLegacy(gx, gz);
+      const got = surfaceInfoAt(gx, gz, out);
+      if (got.kind !== want) {
+        mismatches++;
+        if (firstMismatch === '') firstMismatch = `@(${gx},${gz}) got=${got.kind} want=${want}`;
+      }
+      if (got.mu !== SURFACE_MU[got.kind]) muBad++;
+      const e0 = sweep.evals;
+      sweep.queryFirstCover(gx, gz);
+      const cands = sweep.evals - e0;
+      if (cands > maxCands) maxCands = cands;
+      if (cands > 48) overCeiling++;
+    }
+  }
+  const rate = ((probes - mismatches) / probes * 100).toFixed(2);
+  check('indexed kinds match legacy 100%', mismatches === 0,
+    `${probes - mismatches}/${probes} match (${rate}%)${firstMismatch ? ` — ${firstMismatch}` : ''}`);
+  check('mu equals SURFACE_MU[kind] on every probe', muBad === 0,
+    `${probes - muBad}/${probes} consistent`);
+  check('no query exceeds 48 candidate evaluations', overCeiling === 0,
+    `max=${maxCands}/query over ${probes} probes; ${overCeiling} over ceiling`);
 }
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
