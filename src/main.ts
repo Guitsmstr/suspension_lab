@@ -69,6 +69,12 @@ export interface SimDebug {
    * (`RING_TRACK_ID`) queda fuera: la tecla T solo rota TRACK_ORDER.
    */
   tracks: () => Array<{ id: TrackId; badge: string; surface: TrackSurface }>;
+  /**
+   * Cold touch-controls snapshot for E2E only (`page.evaluate`), same shape
+   * as `tracks()`: registered `els` keys plus sensor/tilt gating state.
+   * Assigned after the touch controls are constructed; never read per frame.
+   */
+  touch?: () => { keys: string[]; hasSensor: boolean; tiltOn: boolean };
   paused: () => boolean;
   race: RaceDirector;
 }
@@ -489,6 +495,15 @@ async function boot(): Promise<void> {
       while (cameraRig.mode !== 'chase') cameraRig.nextMode();
       panel.setCameraLabel(cameraRig.modeLabel);
       if (window.innerWidth < 860) panel.toggleCollapsed();
+    }
+    // Cold oracle for E2E (`page.evaluate` only): registered control keys plus
+    // sensor/tilt gating state. Render loop untouched.
+    if (window.__sim) {
+      window.__sim.touch = () => ({
+        keys: touch.controlKeys(),
+        hasSensor: touch.hasSensor,
+        tiltOn: touch.tiltEnabled,
+      });
     }
 
     const frame = (): void => {

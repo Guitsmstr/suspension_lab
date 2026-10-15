@@ -59,11 +59,31 @@ const browser = await chromium.launch({
   const st = await page.evaluate(() => ({
     done: document.getElementById('loading')?.classList.contains('done'),
     tc: !!document.getElementById('touch-controls'),
-    btns: document.querySelectorAll('#touch-controls [data-tc]').length,
-    tiltHidden: document.querySelector('[data-tc="tilt"]')?.classList.contains('hidden'),
   }));
+  // Visible-set equality (R14): live DOM `[data-tc]` keys must equal the
+  // app's canonical control set minus the currently-gated keys (`tilt`
+  // hidden without sensor, `cal`/`inv` hidden until tilt is on). The full
+  // DOM set must equal the registered set exactly (template/registry
+  // agreement); the visible subset must equal it minus gating.
+  const vis = await page.evaluate(() => {
+    const snap = window.__sim?.touch?.();
+    const all = [...document.querySelectorAll('#touch-controls [data-tc]')]
+      .map((el) => el.dataset.tc).sort();
+    const visible = [...document.querySelectorAll('#touch-controls [data-tc]:not(.hidden)')]
+      .map((el) => el.dataset.tc).sort();
+    return { snap, all, visible };
+  });
+  const gated = new Set();
+  if (vis.snap && !vis.snap.hasSensor) gated.add('tilt');
+  if (vis.snap && !vis.snap.tiltOn) { gated.add('cal'); gated.add('inv'); }
+  const expected = (vis.snap?.keys ?? []).filter((k) => !gated.has(k)).sort();
+  const registered = [...(vis.snap?.keys ?? [])].sort();
   check('móvil: carga completa', st.done === true);
-  check('móvil: controles visibles', st.tc === true && st.btns >= 10, `${st.btns} botones`);
+  check('móvil: controles visibles = conjunto canónico menos gating',
+    st.tc === true && vis.snap !== undefined
+    && JSON.stringify(vis.all) === JSON.stringify(registered)
+    && JSON.stringify(vis.visible) === JSON.stringify(expected),
+    `visibles=[${vis.visible.join(',')}] esperados=[${expected.join(',')}]`);
   check('móvil: sin errores de consola', errors.length === 0, errors.join(' | '));
 
   // Cámara por defecto: persecución (3ª persona trasera)
