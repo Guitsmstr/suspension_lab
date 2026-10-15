@@ -108,6 +108,12 @@ export class GameAudio {
    * Written only by `loadDeferred`; never read on the frame path.
    */
   private readonly loadedAt = new Map<string, number>();
+  /**
+   * Cold-only: deferred-phase lifecycle for the `__sim.audio` oracle (E2E).
+   * Set once each inside `loadDeferred`; never read on the frame path.
+   */
+  private deferredStartedFlag = false;
+  private deferredDoneFlag = false;
 
   // Estado derivado para detectar eventos (sin asignaciones por frame)
   private prevVx = 0;
@@ -144,39 +150,6 @@ export class GameAudio {
       this.ctx = null;
       this.master = null;
     }
-  }
-
-  /** Carga todos los buffers y arranca los bucles en silencio. Nunca lanza. */
-  async load(): Promise<void> {
-    const ctx = this.ctx;
-    if (!ctx || !this.master) return;
-    const names = [...ALL_LOOPS, ...ALL_ONESHOTS];
-    await Promise.all(
-      names.map(async (name) => {
-        try {
-          const res = await fetch(`${SFX_DIR}/${name}.wav`);
-          if (!res.ok) return;
-          const buf = await ctx.decodeAudioData(await res.arrayBuffer());
-          this.buffers.set(name, buf);
-        } catch {
-          // audio no esencial: degradar en silencio
-        }
-      }),
-    );
-    for (const name of ALL_LOOPS) {
-      const buffer = this.buffers.get(name);
-      if (!buffer) continue;
-      const gain = ctx.createGain();
-      gain.gain.value = 0;
-      gain.connect(this.master);
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.loop = true;
-      src.connect(gain);
-      src.start();
-      this.loops.set(name, { src, gain, rate: 1 });
-    }
-    this.ready = true;
   }
 
   /**
@@ -243,6 +216,7 @@ export class GameAudio {
   async loadDeferred(): Promise<void> {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
+    this.deferredStartedFlag = true;
     const pending: (LoopName | OneShotName)[] = [...ALL_LOOPS, ...ALL_ONESHOTS].filter(
       (name) => !this.buffers.has(name),
     );
@@ -259,6 +233,7 @@ export class GameAudio {
         }
       }),
     );
+    this.deferredDoneFlag = true;
     this.ready = true;
   }
 
@@ -282,6 +257,36 @@ export class GameAudio {
   /** Reanuda el contexto tras el primer gesto del usuario (política de autoplay). */
   unlock(): void {
     void this.ctx?.resume().catch(() => undefined);
+  }
+
+  /**
+   * Cold-only oracle accessors for the E2E `__sim.audio` snapshot (wired in
+   * `src/main.ts`): derived from `buffers`/`loadedAt`/phase flags, never read
+   * on the frame path. Each call allocates (E2E-only, same precedent as
+   * `tracks()`).
+   */
+  get deferredStarted(): boolean {
+    return this.deferredStartedFlag;
+  }
+
+  get deferredDone(): boolean {
+    return this.deferredDoneFlag;
+  }
+
+  /** Cold-only: copy of the per-layer decode timestamps (allocates per call). */
+  snapshotLoadedAt(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [name, at] of this.loadedAt) out[name] = at;
+    return out;
+  }
+
+  /**
+   * Cold-only: true once the given car's engine loop is decoded (silent EVs
+   * with `engineLoop === null` are trivially ready).
+   */
+  isEngineReady(carId: CarId): boolean {
+    const loop: LoopName | null = CARS[carId].engineLoop;
+    return loop === null || this.buffers.has(loop);
   }
 
   setCar(id: CarId): void {
