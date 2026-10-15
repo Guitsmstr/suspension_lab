@@ -87,7 +87,7 @@
   - Verify: `grep -n ">= 10" scripts/touch-check.mjs` empty; adding-a-control thought experiment documented in the commit body (one canonical-set entry flows through, zero test edits); `pnpm check:touch` green with zero console errors on desktop + mobile (quote both `sin errores` lines + `TÁCTIL VALIDADO`).
   - Commit: `test(e3-s4): derive touch expectations from control set`
 
-- [ ] **T8 — full-gate + pillar evidence** (verification task; commits evidence into this file)
+- [x] **T8 — full-gate + pillar evidence** (verification task; commits evidence into this file)
   - Objective: prove R18–R19 with tooling output quoted verbatim (no production-code edits in this task).
   - Procedure: on the story branch, run `./scripts/validate.sh`, `pnpm test`, `pnpm check:launch`, `pnpm check:touch` from clean tree and paste: gate tail (`all checks passed` + the lint/test steps showing both commands ran, not "no lint/tests configured"); physics section — Layer A `barrido estático sin hallazgos — 13 regiones limpias` + `posición de fmtTime` PASS (D6: `update`/`paint` scan regions byte-identical) and GAP-4 bit-identity line; Layer B N=9000/M=360 heap-Δ=0 + parity `peorΔpos=0.00e+0` lines (D8 green); GAP-3 history `CAP=256` lines (D7 untouched); unit section — race + switchable pass lines; launch `sin errores de consola ni de página — limpio` + `LANZAMIENTO VALIDADO` with `.launch/` screenshots saved; touch desktop + mobile zero-error lines + `TÁCTIL VALIDADO`. Any red/failure is a regression — stop and escalate, do not edit the gate.
   - Depends on: T1–T7 complete.
@@ -134,5 +134,50 @@
 - T5: `pnpm lint` green + deliberate-violation FAIL line + revert + gate lint step — _(paste)_
 - T6: content-literal `grep` clean + `pnpm check:launch` zero-error + `LANZAMIENTO VALIDADO` lines — _(paste)_
 - T7: `>= 10` grep empty + `pnpm check:touch` desktop + mobile zero-error + `TÁCTIL VALIDADO` — _(paste)_
-- T8: `./scripts/validate.sh` tail + Layer A (13 regions + fmtTime position) + Layer B (N=9000/M=360 Δ=0B + parity) + GAP-3 (CAP=256) + GAP-4 (bit-identity) + unit lines + launch lines + touch lines + `.launch/` screenshots — _(paste)_
+- T8: `./scripts/validate.sh` tail + Layer A (13 regions + fmtTime position) + Layer B (N=9000/M=360 Δ=0B + parity) + GAP-3 (CAP=256) + GAP-4 (bit-identity) + unit lines + launch lines + touch lines + `.launch/` screenshots — recorded 2026-10-14 on `feat/e3-s4-race-rules-literal-free-e2e` from clean tree (only residue: regenerable `.unit/` SSR build output, removed before/after runs; no commit/stash needed). No production-code edits.
+  - gate `./scripts/validate.sh` (verbatim tail):
+    - `== Typecheck ==` / `ok:   pnpm typecheck`
+    - `== Lint ==` / `ok:   pnpm lint`
+    - `== Tests ==` / `ok:   pnpm test`
+    - `== Build ==` / `ok:   pnpm build`
+    - `== Result ==` / `all checks passed`
+  - unit `pnpm test` → `pnpm test:unit` (verbatim):
+    - `✔ race rules (R1–R10)` (17 checks R1–R10 incl. `R2: at-minimum lap time (exactly 5 s) invalidates — gate is strict \`> 5\`` and `R10: displayed text changes exactly when the displayed tenth changes`)
+    - `✔ switchable world delegation (R11–R12)` (5 checks: terrain/obstacle routing + flip + both fallbacks)
+    - `ℹ tests 22` / `ℹ suites 2` / `ℹ pass 22` / `ℹ fail 0`
+  - Layer A static scan (verbatim, D6 — `update`/`paint` regions clean, `fmtTime` confined to guarded `paint`):
+    - `[PASS] scan Layer A: src/world/race.ts :: RaceDirector.update — 63 líneas sin sintaxis de asignación`
+    - `[PASS] scan Layer A: src/world/race.ts :: RaceDirector.paint — 31 líneas sin sintaxis de asignación; exenciones frías: backtick en rama fría (rama fría if(force): solo eventos de vuelta, nunca steady-state)`
+    - `[PASS] scan Layer A: posición de fmtTime — solo en paint tras la guarda shownTenth`
+    - `[PASS] barrido estático sin hallazgos — 13 regiones limpias`
+  - Layer B workload + parity (verbatim, D8 — heap-Δ=0, bit parity, N=9000/M=360):
+    - `[PASS] e3-s1 rep 1: heap delta cero — Δ=0 B, 9000+360 en 36 ms`
+    - `[PASS] e3-s1 rep 1: paridad dorada — peorΔpos=0.00e+0 m, peorΔrel=0.00e+0, marcha=0`
+    - `[PASS] e3-s1 rep 2: heap delta cero — Δ=0 B, 9000+360 en 36 ms`
+    - `[PASS] e3-s1 rep 2: paridad dorada — peorΔpos=0.00e+0 m, peorΔrel=0.00e+0, marcha=0`
+    - `[PASS] e3-s1 rep 3: heap delta cero — Δ=0 B, 9000+360 en 37 ms`
+    - `[PASS] e3-s1 rep 3: paridad dorada — peorΔpos=0.00e+0 m, peorΔrel=0.00e+0, marcha=0`
+    - `[PASS] e3-s1 rep 1: N+M completos — 9000 subpasos` (reps 2–3 identical)
+  - GAP-3 ring history (verbatim, D7 untouched — `CAP=256` cap + overwrite):
+    - `[PASS] historial acotado a CAP=256 — size=256`
+    - `[PASS] sobrescribe la más antigua (44 avances) — head=44`
+    - `[PASS] la más antigua precede a la más nueva — t_old=0.45 t_new=3.00`
+    - `[PASS] nunca crece más allá de CAP — size=256`
+    - `[PASS] la cabeza sigue avanzando — head=244`
+  - GAP-4 paint-guard bit-identity sweep (verbatim):
+    - `[PASS] clave cambia ⟺ texto cambia (identidad de bits) — 2407 transiciones, 0 desacuerdos`
+    - `[PASS] cubre rollover de minuto (60 s) — par 59.999/60.0`
+    - `[PASS] cubre flip de relleno rest<10 (10 s) — par 9.999/10.0`
+    - `[PASS] cubre bordes de empate .x5 (±2 ulp) — 2400 empates × 5 vecinos`
+  - physics tail (verbatim): `✅ TODAS LAS PRUEBAS PASAN`
+  - launch `pnpm check:launch` (verbatim, against local `pnpm dev`):
+    - `[PASS] sin errores de consola ni de página — limpio` (the later `pageerror: Fallo simulado para validar el aviso de error` is the suite's own deliberate error-notice probe, itself `[PASS]`)
+    - `Telemetría final: 0 km/h · marcha 1 · 900 rpm` / `Capturas guardadas en .launch/` / `✅ LANZAMIENTO VALIDADO`
+  - touch `pnpm check:touch` (verbatim):
+    - `[PASS] escritorio: sin errores de consola`
+    - `[PASS] móvil: controles visibles = conjunto canónico menos gating — visibles=[brake,cam,full,gas,handbrake,left,menu,pause,reset,right,tilt] esperados=[brake,cam,full,gas,handbrake,left,menu,pause,reset,right,tilt]`
+    - `[PASS] móvil: sin errores de consola`
+    - `✅ TÁCTIL VALIDADO`
+  - `.launch/` screenshots saved by these runs: `01-boot.png`, `02-loaded.png`, `03-driving.png`, `04-maneuver.png`, `05-collapsed.png`, `05-orbit.png`, `05b-kwid.png`, `05b-offroad.png`, `05b-sport.png`, `05c-menu.png`, `06-panorama.png`, `07-front.png`, `08-error.png`, `09-rough.png`, `10-touch.png`, `11-touch-menu.png`
+  - NOTE for coordinator: T1–T7 boxes left `[ ]` — their commits never recorded per-task evidence in this file (placeholders intact), so per file rule 7 and the "only with evidence recorded" condition they cannot be flipped by T8. The fresh runs above re-prove their green state (unit 22/22, Layer A/B, GAP-3/4, launch, touch).
 - T9: converge prep, docs-only — self-check notes (no clarification markers; R1–R19 all mapped; docs-only diff) — _(paste)_
