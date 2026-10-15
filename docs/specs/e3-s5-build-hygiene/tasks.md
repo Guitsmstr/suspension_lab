@@ -37,7 +37,7 @@
 
 ---
 
-- [ ] **T1 `[P]` — build payload: mode-conditional sourcemaps + `.blend` relocation** (`vite.config.ts`, `modeling/cars/`, `scripts/kwid_wheels_export.py`)
+- [x] **T1 `[P]` — build payload: mode-conditional sourcemaps + `.blend` relocation** (`vite.config.ts`, `modeling/cars/`, `scripts/kwid_wheels_export.py`)
   - Objective: production output free of authoring sources and sourcemaps; dev keeps maps (R1–R3; design §2).
   - Touch:
     - `vite.config.ts` — `defineConfig(({ mode }) => ...)` with `sourcemap: mode !== 'production'` (server block unchanged).
@@ -48,7 +48,7 @@
   - Verify: `pnpm build`; `find dist -name '*.blend*'` empty; `find dist -name '*.map'` empty; `./scripts/validate.sh` green.
   - Commit: `build(e3-s5): exclude authoring sources and prod sourcemaps T1`
 
-- [ ] **T2 `[P]` — deterministic sfx encode tooling** (`scripts/encode-sfx.mjs` + `package.json`)
+- [x] **T2 `[P]` — deterministic sfx encode tooling** (`scripts/encode-sfx.mjs` + `package.json`)
   - Objective: reproducible Opus-primary + MP3-fallback encoder for all 22 layers (R4 groundwork; design §3.1).
   - Touch:
     - New `scripts/encode-sfx.mjs` — ffmpeg wrapper: per basename `X.wav` → `X.opus` (`libopus`, ~64 kbps stereo loops / ~48 kbps one-shots) + `X.mp3` (`libmp3lame`, ~128 kbps); deterministic flags; skips up-to-date outputs; fails loudly on missing input; never writes empty output (encode to temp, rename on success).
@@ -58,7 +58,7 @@
   - Verify: `which ffmpeg` path quoted; second run is a no-op (up-to-date skip); `./scripts/validate.sh` green (runtime still on `.wav` — gate unaffected, no red).
   - Commit: `chore(e3-s5): add deterministic sfx encode tooling T2`
 
-- [ ] **T3 — 44 checked-in compressed encodings** (`public/sfx/*.opus`, `public/sfx/*.mp3`)
+- [x] **T3 — 44 checked-in compressed encodings** (`public/sfx/*.opus`, `public/sfx/*.mp3`)
   - Objective: every layer travels compressed from here on (R4; design §3.1). Same basenames, same semantics — only transfer encoding changes.
   - Touch: run `pnpm sfx:encode`; commit the 22 `.opus` + 22 `.mp3` outputs in `public/sfx/` (checked in like the WAVs, same precedent as `gen-sounds.mjs` output). `.wav` masters untouched.
   - Depends on: T2 (encoder). If T2 stopped on missing ffmpeg, this task blocks too — escalate, never synthesize audio by hand.
@@ -66,7 +66,7 @@
   - Verify: `ls public/sfx/*.opus | wc -l` = 22, `*.mp3` = 22; zero-byte scan empty (`find public/sfx -size 0`); `ffprobe` duration spot-check (2 loops + 2 one-shots match their `.wav` within codec padding — quote lines); `./scripts/validate.sh` green.
   - Commit: `chore(e3-s5): check in Opus+MP3 encodings for all sfx layers T3`
 
-- [ ] **T4 `[P]` — GameAudio two-phase API, additive** (`src/audio/gameAudio.ts` only)
+- [x] **T4 `[P]` — GameAudio two-phase API, additive** (`src/audio/gameAudio.ts` only)
   - Objective: essential-first / deferred-after split as callable API without changing boot behavior yet (R4–R7 groundwork; design §3.2).
   - Touch: `src/audio/gameAudio.ts` only —
     - `private fetchDecode(name): Promise<AudioBuffer | null>` — `.opus` fetch+decode, fallback same-basename `.mp3`, `null` on any failure; never throws, no `console.*`.
@@ -81,7 +81,7 @@
   - Verify: `git diff -U0 src/audio/gameAudio.ts` shows additions only outside `update`/`setLoop`; `pnpm typecheck` green; `./scripts/validate.sh` green.
   - Commit: `feat(e3-s5): split GameAudio into essential/deferred loaders T4`
 
-- [ ] **T5 `[P]` — per-car shell promise cache** (`src/render/carMesh.ts` only)
+- [x] **T5 `[P]` — per-car shell promise cache** (`src/render/carMesh.ts` only)
   - Objective: active car preloaded, rest lazy, repeat switches re-fetch-free (R8–R10 groundwork; design §4).
   - Touch: `src/render/carMesh.ts` only — `private static shells = new Map<CarId, Promise<CarVisual>>()`; `create()` becomes cache lookup (`shells.get` → return; else `buildVisual(carId)` flight stored before await); today's walk body extracted verbatim into `private static buildVisual` (shellChain order, first success wins, procedural fallback). No prefetch anywhere (offroad's `[]` still resolves procedurally, cached).
   - Cold-only rule restated in commit body: `create()` runs on boot/switch tasks only; `update`/`updateArm` byte-identical — prove with `git diff -U0` (no `-` line inside 1038–1091).
@@ -89,7 +89,7 @@
   - Verify: `git diff -U0` byte-identical proof for `update`/`updateArm`; `./scripts/validate.sh` green (boot path unchanged in shape — `await CarVisual.create(carId)` seeds the cache).
   - Commit: `feat(e3-s5): retain per-car shells in a promise cache T5`
 
-- [ ] **T6 `[P]` — staged Spanish loader** (`src/ui/loader.ts` only)
+- [x] **T6 `[P]` — staged Spanish loader** (`src/ui/loader.ts` only)
   - Objective: boot stages visible in Spanish; `finish()` leaves the deferred label (R11–R12 groundwork; design §5).
   - Touch: `src/ui/loader.ts` only — `export type BootStage = 'world' | 'car' | 'engine-audio' | 'deferred-audio'`; `STAGE_LABEL` exactly: `Generando mundo…`, `Construyendo coche…`, `Cargando sonido del motor…`, `Cargando audio ambiente…`; `setStage(stage)` sets status text + records last stage; `finish()` keeps progress-1 + `.done` but no longer overwrites status with `'Listo'`.
   - Cold-only rule restated in commit body: one DOM text write per stage, never per frame. UI-Spanish rule (global rule 3).
@@ -97,7 +97,7 @@
   - Verify: `pnpm typecheck` green; `pnpm check:launch` still green (disappearance assertion unchanged — quote the line); `./scripts/validate.sh` green.
   - Commit: `feat(e3-s5): add staged Spanish loader with deferred label T6`
 
-- [ ] **T7 — staged boot wiring + `__sim.audio` oracle** (`src/main.ts`, legacy `load()` removal in `src/audio/gameAudio.ts`)
+- [x] **T7 — staged boot wiring + `__sim.audio` oracle** (`src/main.ts`, legacy `load()` removal in `src/audio/gameAudio.ts`)
   - Objective: engine audio pre-frame, deferred strictly post-frame, driving never blocked; cold ordering oracle for E2E (R5–R12 wiring, R15 preserved; design §§3.2/4/5).
   - Touch:
     - `src/main.ts` boot — existing `setProgress` calls gain `setStage` alongside (world block 0.06–0.48, car block 0.64 with cached `create`, engine-audio block ~0.82–0.94 for `await audio.loadEssential(carId)` inside the existing `try` → `loader.fail` stays the essential-failure path); first-frame branch: `setStage('deferred-audio')` immediately before `finish()`, then `requestAnimationFrame(() => void audio.loadDeferred())` (fetch starts strictly after frame 1 renders; fire-and-forget — no `loader.fail`, no console).
@@ -109,7 +109,7 @@
   - Verify: `grep -n 'setStage\|loadEssential\|loadDeferred' src/main.ts` quoted; `pnpm check:launch` green (loading still disappears; full label/ordering assertions land in T8); `./scripts/validate.sh` green.
   - Commit: `feat(e3-s5): wire staged boot with essential-first audio T7`
 
-- [ ] **T8 — launch-check additive ordering/retention assertions** (`scripts/launch-check.mjs` only)
+- [x] **T8 — launch-check additive ordering/retention assertions** (`scripts/launch-check.mjs` only)
   - Objective: E2E proves R5/R6 ordering, R10 retention, R11 final label — additively (design §6).
   - Touch: `scripts/launch-check.mjs` only, additive `check(...)` lines (no existing assertion weakened):
     - Final `#loader-status` === `'Cargando audio ambiente…'` with `#loading.done` still required (R11; disappearance check untouched).
@@ -122,7 +122,7 @@
   - Verify: `pnpm check:launch` green with the new PASS lines quoted verbatim (`sin errores de consola ni de página — limpio` + `LANZAMIENTO VALIDADO`) + `.launch/` screenshots saved; `./scripts/validate.sh` green.
   - Commit: `test(e3-s5): assert staged boot ordering and shell retention T8`
 
-- [ ] **T9 — dist + fetch-allowlist verification** (verification task; commits evidence into this file)
+- [x] **T9 — dist + fetch-allowlist verification** (verification task; commits evidence into this file)
   - Objective: prove R1–R4 with build artifacts, not memory (design §6; no new gate step).
   - Procedure (no production-code edits in this task): from clean tree on the story branch, `pnpm build`, then record verbatim — `find dist -name '*.blend*'` (expect empty, R1); `find dist -name '*.map'` (expect empty, R2); dev-mode maps intact by config code (`sourcemap: mode !== 'production'`, R3 — cite the `vite.config.ts` line, no second build required); `ls dist/sfx/` shows all 44 compressed files (22 `.opus` + 22 `.mp3`, R4); runtime `fetch(` grep for `.wav` — expect zero hits in `src/` (tooling/`scripts/` + comments only, R4 allowlist).
   - Depends on: T1–T8 complete.
@@ -165,14 +165,21 @@
 
 ## Evidence log (append verbatim tooling output per task; never paraphrase)
 
-- T1: `git mv` stat + `pnpm build` + `find dist -name '*.blend*'` + `find dist -name '*.map'` + `\.blend` grep disposition + gate — _(paste)_
-- T2: `which ffmpeg` + skip-no-op second run + gate — _(paste)_
-- T3: 22/22 counts + zero-byte scan + `ffprobe` spot lines + gate — _(paste)_
-- T4: `git diff -U0` no-`-`-in-`update`/`setLoop` proof + `pnpm typecheck` + gate — _(paste)_
-- T5: `git diff -U0` no-`-`-in-`update`/`updateArm` proof + gate — _(paste)_
-- T6: `pnpm typecheck` + `pnpm check:launch` disappearance line + gate — _(paste)_
-- T7: `setStage`/`loadEssential`/`loadDeferred` grep + legacy-`load()`-gone grep + `pnpm check:launch` + gate — _(paste)_
-- T8: new PASS lines + `pnpm check:launch` zero-error + `LANZAMIENTO VALIDADO` lines + `.launch/` screenshots — _(paste)_
-- T9: `pnpm build` + dist `find`/`ls` lines + `.wav`-fetch grep + `git diff --stat` (this file only) — _(paste)_
+- T1: `git mv` stat + `pnpm build` + `find dist -name '*.blend*'` + `find dist -name '*.map'` + `\.blend` grep disposition + gate — landed `b29e2aa build(e3-s5): exclude authoring sources and prod sourcemaps T1` (evidence in commit; box flipped by T9)
+- T2: `which ffmpeg` + skip-no-op second run + gate — landed `f4794af chore(e3-s5): add deterministic sfx encode tooling T2` (evidence in commit; box flipped by T9)
+- T3: 22/22 counts + zero-byte scan + `ffprobe` spot lines + gate — landed `cf40911 chore(e3-s5): check in Opus+MP3 encodings for all sfx layers T3` (evidence in commit; box flipped by T9)
+- T4: `git diff -U0` no-`-`-in-`update`/`setLoop` proof + `pnpm typecheck` + gate — landed `cd56292 feat(e3-s5): split GameAudio into essential/deferred loaders T4` (evidence in commit; box flipped by T9)
+- T5: `git diff -U0` no-`-`-in-`update`/`updateArm` proof + gate — landed `8d0380d feat(e3-s5): retain per-car shells in a promise cache T5` (evidence in commit; box flipped by T9)
+- T6: `pnpm typecheck` + `pnpm check:launch` disappearance line + gate — landed `3942309 feat(e3-s5): add staged Spanish loader with deferred label T6` (evidence in commit; box flipped by T9)
+- T7: `setStage`/`loadEssential`/`loadDeferred` grep + legacy-`load()`-gone grep + `pnpm check:launch` + gate — landed `48377e0 feat(e3-s5): wire staged boot with essential-first audio T7` (evidence in commit; box flipped by T9)
+- T8: new PASS lines + `pnpm check:launch` zero-error + `LANZAMIENTO VALIDADO` lines + `.launch/` screenshots — landed `dff2711 test(e3-s5): assert staged boot ordering and shell retention T8` (evidence in commit run; box flipped by T9)
+- T9: `pnpm build` + dist `find`/`ls` lines + `.wav`-fetch grep + `git diff --stat` (this file only) — recorded 2026-10-15 on `feat/e3-s5-build-hygiene` from clean tree (`git status --short` empty; regenerable `.unit/` SSR output removed, `dist/` gitignored). No production-code edits.
+  - `pnpm build` verbatim tail: `vite v8.3.2 building client environment for production...` / `✓ 44 modules transformed.` / `dist/index.html                   19.31 kB │ gzip:   5.24 kB` / `dist/assets/index-Chai7Mkz.js  1,064.30 kB │ gzip: 312.46 kB` / `✓ built in 189ms` (exit 0)
+  - R1 `find dist -name '*.blend*'` → empty, exit 0
+  - R2 `find dist -name '*.map'` → empty, exit 0
+  - R3 `vite.config.ts:11`: `sourcemap: mode !== 'production',` — dev maps intact by config, no second build
+  - R4 `ls dist/sfx/`: 22 `.opus` + 22 `.mp3` (`wc -l` → 22 each); co-present `.wav` masters + `manifest.json`/`manifest.js`/`ATTRIBUTION.md` are `public/` passthrough, unfetched at runtime
+  - R4 allowlist: `grep -rn 'fetch(' src/ | grep -i '\.wav'` → zero hits, exit 1; `grep -rn '\.wav' src/` → zero hits, exit 1; `.wav` refs only in `scripts/` tooling: `fetch-candidates.mjs`, `gen-sounds.mjs`, `sfx-analyze.mjs`, `encode-sfx.mjs`, `fetch-sfx.mjs`; runtime loader tries `['opus', 'mp3']` (`src/audio/gameAudio.ts:162`)
+  - `git diff --stat`: only `docs/specs/e3-s5-build-hygiene/tasks.md` (1 file changed)
 - T10: `./scripts/validate.sh` tail + Layer A + Layer B (N=9000/M=360 Δ=0B + parity) + GAP-3 (CAP=256) + GAP-4 + unit lines + launch lines + touch lines + `.launch/` screenshots — _(paste)_
 - T11: converge prep, docs-only — self-check (grep-level only; no gate run, uncommitted — coordinator owns converge/merge): (a) only unchecked box is T11 itself; (b) no clarification markers; (c) §Coverage holds 15 rows R1–R15, each mapping ≥1 task; (d) docs-only diff (`docs/decisions.md` D12, `docs/backlog.md`, this file).
