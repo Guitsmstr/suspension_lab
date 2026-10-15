@@ -256,4 +256,54 @@ export class RaceDirector {
       }
     }
   }
+
+  /**
+   * Readonly observability contract for headless tests (R1–R10
+   * groundwork). Cold/test-only: each getter reads one scalar field
+   * (no allocation, no computation) and is never called from the
+   * per-frame `update`/`paint` hot paths.
+   */
+  get laps(): number {
+    return this.lapCount;
+  }
+
+  get lastLap(): number | null {
+    return this.last;
+  }
+
+  get bestLap(): number | null {
+    return this.best;
+  }
+
+  get isWrongWay(): boolean {
+    return this.wrongWay;
+  }
+
+  get isDirty(): boolean {
+    return this.dirtyLap;
+  }
+
+  get sectorCount(): number {
+    return this.sectors.size;
+  }
+
+  get progressUnits(): number {
+    return this.progress;
+  }
+
+  get now(): number {
+    return this.simTime;
+  }
+
+  get lapStartTime(): number {
+    return this.lapStart;
+  }
+
+  get warnMessage(): string {
+    return this.warnText;
+  }
+
+  get warnExpiry(): number {
+    return this.warnUntil;
+  }
 }
