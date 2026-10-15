@@ -412,7 +412,7 @@ function makeCtx(): Ctx {
   const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 1200);
   const rig = new CameraRig();
   const car = new CarVisual();
-  const canvas = { getContext: (_id: string): unknown => stub2d() };
+  const canvas = { getContext: (): unknown => stub2d() };
   const minimap = new Minimap(canvas as unknown as HTMLCanvasElement);
   minimap.setTrack(TRACKS.monaco);
   const director = new RaceDirector();

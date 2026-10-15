@@ -8,18 +8,25 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vite build --ssr scripts/physics-smoke.ts --outDir .smoke && node --predictable --expose-gc --allow-natives-syntax .smoke/physics-smoke.js",
+    "test": "pnpm test:unit && pnpm test:physics",
+    "test:unit": "vite build --ssr tests/unit/entry.ts --outDir .unit && node --test .unit/entry.js",
+    "test:physics": "vite build --ssr scripts/physics-smoke.ts --outDir .smoke && node --predictable --expose-gc --allow-natives-syntax .smoke/physics-smoke.js",
     "check:launch": "node scripts/launch-check.mjs",
     "check:touch": "node scripts/touch-check.mjs",
+    "lint": "eslint src scripts --max-warnings=0",
     "preview": "vite preview"
   },
   "dependencies": {
     "three": "^0.186.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/three": "^0.186.0",
+    "eslint": "^10.12.0",
+    "globals": "^17.13.0",
     "playwright": "^1.63.0",
     "typescript": "^5.9.0",
+    "typescript-eslint": "^8.71.2",
     "vite": "^8.3.2"
   }
 }

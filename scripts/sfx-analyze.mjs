@@ -19,7 +19,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const _srDefault = 48000;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SFX_DIR = join(ROOT, 'public', 'sfx');
 const OUT_DIR = join(ROOT, '.smoke', 'sfx');
@@ -187,10 +186,10 @@ function frameMag(samples, start) {
 
 function metrics(samples) {
   const n = samples.length;
-  let peak = 0, sum = 0, peakIdx = 0;
+  let peak = 0, sum = 0;
   for (let i = 0; i < n; i++) {
     const a = Math.abs(samples[i]);
-    if (a > peak) { peak = a; peakIdx = i; }
+    if (a > peak) { peak = a; }
     sum += samples[i] * samples[i];
   }
   const rms = Math.sqrt(sum / n);

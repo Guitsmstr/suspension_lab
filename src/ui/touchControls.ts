@@ -20,6 +20,29 @@ const TILT_FULL = 4.0;
 /** Sin datos del sensor en este tiempo, el tilt deja de mandar. */
 const TILT_STALE_MS = 500;
 
+/**
+ * Canonical touch control set: every `data-tc` key in the `build()`
+ * template, in template order. The template is asserted against this set at
+ * construction time (cold path, runs once), and E2E derives its expectations
+ * from the registered keys via the `__sim.touch()` snapshot — so adding a
+ * control means adding one entry here plus its button, with zero test edits.
+ */
+export const TOUCH_CONTROL_KEYS = [
+  'menu',
+  'cam',
+  'full',
+  'handbrake',
+  'reset',
+  'pause',
+  'left',
+  'right',
+  'brake',
+  'gas',
+  'tilt',
+  'cal',
+  'inv',
+] as const;
+
 function forceFlag(): boolean | null {
   try {
     const q = new URLSearchParams(window.location.search);
@@ -79,6 +102,14 @@ export class TouchControls {
     return this.tiltOn;
   }
 
+  /**
+   * Cold snapshot for E2E only (same shape as `__sim.tracks()`): registered
+   * control keys in template order. Never called per frame.
+   */
+  controlKeys(): string[] {
+    return Object.keys(this.els);
+  }
+
   // ---------------- Construcción ----------------
 
   private build(): void {
@@ -120,6 +151,16 @@ export class TouchControls {
       const key = b.dataset.tc ?? '';
       this.els[key] = b;
     }
+    // Cold construction-time check (runs once): template and registry agree
+    // with the canonical set. Hot paths (`hold`/`tap`/sensor) untouched.
+    for (const key of TOUCH_CONTROL_KEYS) {
+      if (!this.els[key]) throw new Error(`[touch] template is missing control "${key}"`);
+    }
+    for (const key of Object.keys(this.els)) {
+      if (!(TOUCH_CONTROL_KEYS as readonly string[]).includes(key)) {
+        throw new Error(`[touch] control "${key}" is outside the canonical set`);
+      }
+    }
     if (!this.hasSensor) this.els['tilt']?.classList.add('hidden');
 
     // Botones de mantener: pointerdown/up (+cancel/leave/contextmenu).
@@ -149,7 +190,8 @@ export class TouchControls {
     const on = (e: Event): void => {
       e.preventDefault();
       try {
-        (e as PointerEvent).pointerId !== undefined && el.setPointerCapture?.((e as PointerEvent).pointerId);
+        const pointerId = (e as PointerEvent).pointerId;
+        if (pointerId !== undefined) el.setPointerCapture?.(pointerId);
       } catch {
         /* captura no disponible: no pasa nada */
       }

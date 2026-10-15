@@ -73,7 +73,7 @@ check('sin error durante la carga', !bootState.errorShown, bootState.errorMsg);
 
 await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 
-let loadingHidden = false;
+let loadingHidden;
 try {
   await page.waitForFunction(
     () => document.getElementById('loading')?.classList.contains('done') === true,
@@ -130,12 +130,10 @@ if (cam) {
 await page.keyboard.down('w');
 // Bajo render por software la entrega de la tecla puede tardar: esperar a
 // que la simulación la vea en vez de muestrear a tiempo fijo.
-let throttleSeen = false;
 try {
   await page.waitForFunction(() => window.__sim?.input.state.throttle === 1, { timeout: 3000 });
-  throttleSeen = true;
 } catch {
-  throttleSeen = false;
+  // Si expira, la aserción posterior sobre `inputState` lo detecta.
 }
 const inputState = await page.evaluate(() => window.__sim?.input.state ?? null);
 check('el acelerador llega a la simulación', inputState?.throttle === 1, JSON.stringify(inputState));
@@ -304,12 +302,19 @@ check('decoración instanciada', scenery.instances > 400, `${scenery.instances} 
 check('obstáculos sólidos publicados', scenery.obstacles > 40, `${scenery.obstacles} colisionadores`);
 // La densidad junto al coche se verifica por salida en 5e (cada circuito).
 
-// --- 5e. circuitos: T rota por los 4 trazados (cada uno con su ruta) ---
+// --- 5e. circuitos: T rota por los trazados del oráculo (cada uno con su ruta) ---
 // A 3-5 fps por software un intervalo entre fotogramas puede superar los
 // 300 ms fijos: se espera al cambio real de circuito tras cada pulsación
 // (igual que en la apertura del menú) en vez de muestrear a tiempo fijo.
+// Orden e insignias derivadas del `tracks()` vivo (R13): la rotación esperada
+// es el orden del oráculo envuelto desde el id inicial; cada insignia debe
+// igualar la del oráculo para el id actual.
+const trackOracle = await page.evaluate(() => window.__sim.tracks());
+const oracleIds = trackOracle.map((t) => t.id);
+const oracleBadges = new Map(trackOracle.map((t) => [t.id, t.badge]));
+const rotationStart = await page.evaluate(() => window.__sim.trackId());
 const seenTracks = [];
-for (let i = 0; i < 4; i++) {
+for (let i = 0; i < trackOracle.length; i++) {
   const prevTrack = await page.evaluate(() => window.__sim.trackId());
   await page.keyboard.press('t');
   try {
@@ -326,13 +331,14 @@ for (let i = 0; i < 4; i++) {
   })));
 }
 const seenIds = seenTracks.map((t) => t.mode).join(',');
-check('T rota por los 4 circuitos', seenIds === 'interlagos,baja,stadium,monaco', seenIds);
-check('cada circuito trae su insignia',
-  seenTracks[0].badge.includes('Interlagos') && seenTracks[1].badge.includes('Baja') &&
-  seenTracks[2].badge.includes('Estadio') && seenTracks[3].badge.includes('Barranquilla'),
+const rotationStartIdx = oracleIds.indexOf(rotationStart);
+const expectedRotation = oracleIds.map((_, i) => oracleIds[(rotationStartIdx + 1 + i) % oracleIds.length]).join(',');
+check('T rota por los circuitos del oráculo', seenIds === expectedRotation,
+  `${seenIds} (esperado ${expectedRotation})`);
+check('cada circuito trae su insignia del oráculo',
+  seenTracks.every((t) => t.badge === oracleBadges.get(t.mode)),
   seenTracks.map((t) => t.badge).join(' | '));
-// Ninguna salida en un vacío: la de Barranquilla (recta oeste, junto al
-// borde) es la más rala por diseño; el mínimo lo marca ella.
+// Ninguna salida en un vacío: el trazado más ralo por diseño marca el mínimo.
 const minNear = Math.min(...seenTracks.map((t) => t.near));
 check('puntos de referencia en cada salida', minNear > 8,
   seenTracks.map((t) => `${t.mode}=${t.near}`).join(' '));
@@ -411,29 +417,60 @@ const menuState = await page.evaluate(() => ({
   cams: document.querySelectorAll('#menu-cams .menu-card').length,
 }));
 check('M abre el menú', menuState.open, JSON.stringify(menuState));
+// Conteos derivados del estado vivo (R13): asfalto/tierra del `tracks()`
+// (reutiliza el oráculo de la rotación T), coches de `roster()` (E3-S3) y
+// cámaras de los `cameraRig.mode` distintos observados al pulsar C.
 const rosterLength = await page.evaluate(() => window.__sim.roster().length);
-const EXPECTED_ROAD = 2;
-const EXPECTED_DIRT = 2;
-const EXPECTED_CAMS = 3;
-check('el menú ofrece 3 coches y 4 circuitos',
-  menuState.cars === rosterLength && menuState.road === EXPECTED_ROAD && menuState.dirt === EXPECTED_DIRT && menuState.cams === EXPECTED_CAMS,
+const expectedRoad = trackOracle.filter((t) => t.surface === 'asfalto').length;
+const expectedDirt = trackOracle.filter((t) => t.surface === 'tierra').length;
+const startCamMode = await page.evaluate(() => window.__sim.cameraRig.mode);
+const observedCamModes = [startCamMode];
+for (let i = 0; i < 6; i++) {
+  await page.keyboard.press('c');
+  try {
+    await page.waitForFunction((p) => window.__sim.cameraRig.mode !== p,
+      observedCamModes[observedCamModes.length - 1], { timeout: 3000 });
+  } catch {
+    // se deja que el check falle con el estado real
+  }
+  const camMode = await page.evaluate(() => window.__sim.cameraRig.mode);
+  if (camMode === startCamMode) break;
+  if (!observedCamModes.includes(camMode)) observedCamModes.push(camMode);
+}
+check(`el menú ofrece ${rosterLength} coches y ${trackOracle.length} circuitos`,
+  menuState.cars === rosterLength && menuState.road === expectedRoad &&
+  menuState.dirt === expectedDirt && menuState.cams === observedCamModes.length,
   `${menuState.cars} coches · ${menuState.road + menuState.dirt} circuitos · ${menuState.cams} cámaras`);
+// Contra-oráculo del DOM: los títulos de las tarjetas deben igualar las
+// insignias del `tracks()` por superficie (dos lecturas vivas de acuerdo).
+const menuTitles = await page.evaluate(() => ({
+  road: [...document.querySelectorAll('#menu-road .menu-card-title')].map((el) => el.textContent ?? ''),
+  dirt: [...document.querySelectorAll('#menu-dirt .menu-card-title')].map((el) => el.textContent ?? ''),
+}));
+const oracleRoadBadges = trackOracle.filter((t) => t.surface === 'asfalto').map((t) => t.badge);
+const oracleDirtBadges = trackOracle.filter((t) => t.surface === 'tierra').map((t) => t.badge);
+check('el menú lista los circuitos del oráculo',
+  JSON.stringify(menuTitles.road) === JSON.stringify(oracleRoadBadges) &&
+  JSON.stringify(menuTitles.dirt) === JSON.stringify(oracleDirtBadges),
+  `${menuTitles.road.join(' | ')} / ${menuTitles.dirt.join(' | ')}`);
 await page.screenshot({ path: `${OUT}/05c-menu.png` });
-// Pick the second roster entry + Baja from the menu (track stays literal: E3-S4).
+// Se elige el segundo coche de la lista + el primer tierra del oráculo.
 const menuTargetCar = roster[1];
+const menuTargetTrack = trackOracle.find((t) => t.surface === 'tierra')?.id ?? trackOracle[0].id;
 await page.evaluate((id) => {
   document.querySelector(`#menu-cars [data-car="${id}"]`)?.click();
 }, menuTargetCar);
 await page.waitForTimeout(300);
-await page.evaluate(() => {
-  document.querySelector('#menu-dirt [data-track="baja"]')?.click();
-});
+await page.evaluate((id) => {
+  document.querySelector(`#menu-dirt [data-track="${id}"]`)?.click();
+}, menuTargetTrack);
 await page.waitForTimeout(400);
 const menuPick = await page.evaluate(() => ({
   car: window.__sim.carId(),
   track: window.__sim.trackId(),
 }));
-check('el menú cambia coche y circuito', menuPick.car === menuTargetCar && menuPick.track === 'baja',
+check('el menú cambia coche y circuito',
+  menuPick.car === menuTargetCar && menuPick.track === menuTargetTrack,
   JSON.stringify(menuPick));
 await page.keyboard.press('m');
 // Como en la apertura: a 3-5 fps por software 300 ms fijos no bastan para
@@ -449,7 +486,7 @@ try {
 const menuClosed = await page.evaluate(() =>
   document.getElementById('menu')?.classList.contains('hidden') ?? false);
 check('M cierra el menú', menuClosed);
-// Se deja el Tesla en Barranquilla para el resto de comprobaciones
+// Se deja el coche siguiente en el circuito inicial para el resto de comprobaciones
 await page.keyboard.press('v');
 await page.waitForTimeout(300);
 await page.keyboard.press('t');

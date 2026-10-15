@@ -718,7 +718,7 @@ function buildCurbs(
   const n = grid.stations.length;
   const spots: Array<{ x: number; z: number; y: number; yaw: number; red: boolean }> = [];
   let dist = 0;
-  let prevDist = 0;
+  let prevDist: number;
   for (let i = 0; i < n; i += 8) {
     const p0 = grid.stations[(i - 8 + n) % n];
     const p1 = grid.stations[i];
