@@ -1,6 +1,6 @@
 """Ruedas del Kwid: `kwid.blend` -> `kwid_wheels.glb` (lo que carga el juego).
 
-Fuente unica: `public/assets/cars/kwid.blend` (ver texto `LEEME` dentro del
+Fuente unica: `modeling/cars/kwid.blend` (ver texto `LEEME` dentro del
 archivo). Toma `Wheel_FL/FR/RL/RR` (neumatico) y `Hub_FL/FR/RL/RR` (rin, 1 o
 2 materiales) modelados en su sitio del coche y genera mallas frescas
 centradas en su propia caja (rin y neumatico quedan concentricos), con
@@ -31,7 +31,7 @@ import bpy
 from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "public" / "assets" / "cars" / "kwid.blend"
+SRC = ROOT / "modeling" / "cars" / "kwid.blend"
 OUT = ROOT / "public" / "assets" / "cars" / "kwid_wheels.glb"
 BODY_OUT = ROOT / "public" / "assets" / "cars" / "kwid_body.glb"
 WANT_BODY = "--body" in sys.argv
