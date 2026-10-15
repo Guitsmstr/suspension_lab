@@ -215,7 +215,7 @@ function prevChar(body: string, index: number): string {
 function prevWord(body: string, index: number): string {
   let i = index - 1;
   while (i >= 0 && (body[i] === ' ' || body[i] === '\t' || body[i] === '\n' || body[i] === '\r')) i--;
-  let end = i;
+  const end = i;
   while (i >= 0 && /[A-Za-z0-9_$]/.test(body[i])) i--;
   return body.slice(i + 1, end + 1);
 }
@@ -299,7 +299,7 @@ function checkBody(
     const c = body[i];
     if (c === '[') {
       const p = body[i - 1] ?? ';';
-      if (!/[A-Za-z0-9_$\]\)\.\?!'`]/.test(p)) {
+      if (!/[A-Za-z0-9_$\]).?!'`]/.test(p)) {
         failures.push(`${at(i)}: literal de array o destructuring de tupla`);
       }
     } else if (c === '{') {
@@ -322,8 +322,8 @@ function checkBody(
 function checkFmtTimePosition(files: Map<string, string>): string[] {
   const failures: string[] = [];
   const race = files.get('src/world/race.ts') as string;
-  const paint = extractBody(race, /^  private paint\(/m, 'RaceDirector.paint');
-  const update = extractBody(race, /^  update\(/m, 'RaceDirector.update');
+  const paint = extractBody(race, /^ {2}private paint\(/m, 'RaceDirector.paint');
+  const update = extractBody(race, /^ {2}update\(/m, 'RaceDirector.update');
   const fmtInPaint = paint.body.indexOf('fmtTime(');
   const fmtInUpdate = update.body.indexOf('fmtTime(');
   if (fmtInPaint < 0) {

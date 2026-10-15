@@ -301,7 +301,6 @@ function evLoop({ dur = 2, seed = 301 } = {}) {
   ];
   const phase = new Float64Array(tones.length);
   for (let i = 0; i < n; i++) {
-    const t = i / SR;
     for (let k = 0; k < tones.length; k++) {
       const [f, a] = tones[k];
       const vib = 1 + 0.0015 * Math.sin((TAU * (2 + k) * i) / n);
@@ -487,7 +486,6 @@ function modeBank(n, f0, modes, rand) {
 function bodyModes(f0, decayS, spread = 1) {
   const RATIOS = [1, 1.5, 2.31, 3.12, 4.4, 5.7, 7.2, 9.1];
   return RATIOS.map((ratio, i) => {
-    const f = f0 * ratio;
     const amp = Math.pow(ratio, 0.5) * Math.pow(0.92, i);
     const decay = Math.max(0.012, (decayS / (1 + 0.55 * ratio * ratio)) * spread);
     return [ratio, amp, Math.max(0.012, decay)];

@@ -436,6 +436,7 @@ scenario('Aparición sobre la meseta sin enterrarse', (_p, terrain, v) => {
 
 // ------------------------------------------------ 5c. obstáculos sólidos
 scenario('Las rocas y troncos son sólidos', (p, terrain, _v) => {
+  void _v;
   const field = new ObstacleField();
   field.add({ x: 0, z: 14, radius: 1.3, top: terrain.heightAt(0, 14) + 2.5 });
   const solid = new Vehicle(p, terrain, field);
@@ -478,6 +479,7 @@ scenario('El mapa está cerrado (muro invisible)', (_p, _t, v) => {
 });
 
 scenario('Las calzadas ciñen el terreno y caben en el mapa', (_p, terrain, _v) => {
+  void _v;
   for (const id of TRACK_ORDER) {
     const def = TRACKS[id];
     const handle = buildTrack(def, terrain);
@@ -574,6 +576,7 @@ function meshSurfaceAt(carve: (x: number, z: number) => number, x: number, z: nu
 }
 
 scenario('El terreno esculpido nunca asoma por las calzadas', (p, terrain, _v) => {
+  void _v;
   // La pista y la hierba son dos interpolaciones distintas de la misma función
   // de altura: sin esculpir el terreno bajo el corredor, la cuerda de la
   // hierba (paso 1 m) se cuela por encima de la cinta en valles y curvas —
@@ -659,7 +662,7 @@ scenario('El terreno esculpido nunca asoma por las calzadas', (p, terrain, _v) =
 });
 
 // --------------------------------------- 5e. la cámara no tiembla a velocidad
-scenario('La cámara de persecución no mete tirones a 25 m/s', (_p, _t, _v) => {
+scenario('La cámara de persecución no mete tirones a 25 m/s', () => {
   const rig = new CameraRig();
   const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 1200);
   const fake = {
@@ -678,7 +681,7 @@ scenario('La cámara de persecución no mete tirones a 25 m/s', (_p, _t, _v) => 
   const internals = rig as unknown as { smoothPos: THREE.Vector3 };
   const dt = 1 / 60;
   let maxJump = 0;
-  let prev = new THREE.Vector3();
+  const prev = new THREE.Vector3();
   let first = true;
   for (let i = 0; i < 300; i++) {
     fake.position.z += 25 * dt; // el coche avanza a 90 km/h
@@ -813,6 +816,7 @@ scenario('Sin ringing del giro de rueda al rodar con freno motor', (p, _t, v) =>
 
 // --------------------------------------- 5f. el todoterreno también funciona
 scenario('Todoterreno 4x4: se estabiliza con su altura', (p, terrain, _v) => {
+  void _v;
   const spec = CARS.offroad;
   p.applyPreset(spec.preset);
   const v = new Vehicle(p, terrain, undefined, 'offroad');
@@ -829,6 +833,7 @@ scenario('Todoterreno 4x4: se estabiliza con su altura', (p, terrain, _v) => {
 });
 
 scenario('Todoterreno: la tracción total acelera sin patinar', (p, terrain, _v) => {
+  void _v;
   const spec = CARS.offroad;
   p.applyPreset(spec.preset);
   const v = new Vehicle(p, terrain, undefined, 'offroad');
@@ -844,6 +849,7 @@ scenario('Todoterreno: la tracción total acelera sin patinar', (p, terrain, _v)
 });
 
 scenario('Todoterreno: sin hundimiento en los badenes', (p, terrain, _v) => {
+  void _v;
   const spec = CARS.offroad;
   p.applyPreset(spec.preset);
   const v = new Vehicle(p, terrain, undefined, 'offroad');
@@ -925,7 +931,7 @@ scenario('Visual del coche sincronizado con la física', (_p, _t, v) => {
 });
 
 // --------------------------------------- 6c. ley de carga potencial
-scenario('Ley de carga potencial del neumático', (_p, _t, _v) => {
+scenario('Ley de carga potencial del neumático', () => {
   // Milliken & Milliken (RCVD fig. 2.9): al duplicar la carga el μ cae
   // ~12 % (1.10 → 0.97), es decir F ∝ Fz^0.85, no lineal.
   const fz0 = 4000;
@@ -943,6 +949,7 @@ scenario('Ley de carga potencial del neumático', (_p, _t, _v) => {
 
 // --------------------------------------- 6d. mapa de superficies
 scenario('El agarre depende de la superficie', (_p, terrain, _v) => {
+  void _v;
   const muAt = (x: number, z: number): number =>
     terrain.surfaceMuAt ? terrain.surfaceMuAt(x, z) : 1;
   const meta = trackSpawn(TRACKS.monaco);
@@ -994,6 +1001,8 @@ scenario('El pico de G lateral iguala al agarre (asfalto vs hierba)', (p, terrai
 
 // -------------------------------------------- 7. métricas de puesta a punto
 scenario('Métricas de puesta a punto', (p, _t, _v) => {
+  void _t;
+  void _v;
   const base = rideMetrics(p.get('fSpring') * 1000, p.get('fBump'), p.get('fRebound'), FRONT_KINEMATICS, SPRUNG_MASS_FRONT);
   const stiff = rideMetrics(60_000, p.get('fBump'), p.get('fRebound'), FRONT_KINEMATICS, SPRUNG_MASS_FRONT);
   const rear = rideMetrics(p.get('rSpring') * 1000, p.get('rBump'), p.get('rRebound'), REAR_KINEMATICS, SPRUNG_MASS_REAR);
@@ -1109,6 +1118,7 @@ scenario('Los cambios cortan el par', () => {
 });
 
 scenario('Balance en curva: subviraje en régimen medio', (p, _t, _v) => {
+  void _v;
   // En la recta de Barranquilla a 12 m/s con volante fijo (demanda ≈0,7 g), los
   // tres coches deben ir de morro (alpha delantero > trasero) y sin
   // insinuar el trompo: es el balance seguro de un turismo de calle.
@@ -1250,7 +1260,7 @@ scenario('El suelo blando frena y hunde', (p, _t, v) => {
 });
 
 // --------------------------------------- 9. Nürburgring Nordschleife 1:1
-scenario('Nordschleife 1:1: geometría, cotas y calzada', (_p, _t, _v) => {
+scenario('Nordschleife 1:1: geometría, cotas y calzada', () => {
   // Longitud oficial del bucle sin GP: 20832 m (traza Touristenfahrten).
   check('longitud 1:1 (≈20,8 km)', Math.abs(LOOP_LENGTH - 20758) < 400, `${LOOP_LENGTH.toFixed(0)} m`);
   // Desnivel oficial: ~320 m (Breidscheid) a ~627 m (Hohe Acht).
@@ -1344,7 +1354,7 @@ scenario('Nordschleife 1:1: geometría, cotas y calzada', (_p, _t, _v) => {
  * hierba interpolada supera la cinta >3 mm el píxel se ve verde: el barrido
  * informa `s` (distancia recorrida) para teletransportarse al punto y verlo.
  */
-scenario('Nordschleife 1:1: barrido anti-hierba por interpolación exacta', (_p, _t, _v) => {
+scenario('Nordschleife 1:1: barrido anti-hierba por interpolación exacta', () => {
   const rt = new RingTerrain();
   // Superficie GPU en (x, z) sobre una rejilla de paso `step` con esquina
   // (ox, ozTop) = mundo del vértice (ix=0, iy=0). `yAt` = altura de vértice.
@@ -1414,6 +1424,8 @@ scenario('Nordschleife 1:1: barrido anti-hierba por interpolación exacta', (_p,
 });
 
 scenario('Nordschleife 1:1: el coche se asienta y rueda en la pista real', (p, _t, _v) => {
+  void _t;
+  void _v;
   const rt = new RingTerrain();
   rt.setRoughness(p.get('roughness'));
   const v = new Vehicle(p, rt, undefined, 'sport');
@@ -1438,7 +1450,7 @@ scenario('Nordschleife 1:1: el coche se asienta y rueda en la pista real', (p, _
 // P2/P3; solo el nivel fuente es hermético (ver scripts/zero-alloc-scan.ts).
 console.log('\n▶ Barrido estático de asignaciones en la vía caliente (Layer A)');
 {
-  let scanRoot = '';
+  let scanRoot: string;
   try {
     // .smoke/physics-smoke.js → raíz del repo (independiente del cwd).
     scanRoot = decodeURIComponent(new URL('.', import.meta.url).pathname).replace(/\/\.smoke\/?$/, '');

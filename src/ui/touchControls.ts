@@ -149,7 +149,8 @@ export class TouchControls {
     const on = (e: Event): void => {
       e.preventDefault();
       try {
-        (e as PointerEvent).pointerId !== undefined && el.setPointerCapture?.((e as PointerEvent).pointerId);
+        const pointerId = (e as PointerEvent).pointerId;
+        if (pointerId !== undefined) el.setPointerCapture?.(pointerId);
       } catch {
         /* captura no disponible: no pasa nada */
       }

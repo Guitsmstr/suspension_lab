@@ -73,7 +73,7 @@ check('sin error durante la carga', !bootState.errorShown, bootState.errorMsg);
 
 await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 
-let loadingHidden = false;
+let loadingHidden;
 try {
   await page.waitForFunction(
     () => document.getElementById('loading')?.classList.contains('done') === true,
@@ -130,12 +130,10 @@ if (cam) {
 await page.keyboard.down('w');
 // Bajo render por software la entrega de la tecla puede tardar: esperar a
 // que la simulación la vea en vez de muestrear a tiempo fijo.
-let throttleSeen = false;
 try {
   await page.waitForFunction(() => window.__sim?.input.state.throttle === 1, { timeout: 3000 });
-  throttleSeen = true;
 } catch {
-  throttleSeen = false;
+  // Si expira, la aserción posterior sobre `inputState` lo detecta.
 }
 const inputState = await page.evaluate(() => window.__sim?.input.state ?? null);
 check('el acelerador llega a la simulación', inputState?.throttle === 1, JSON.stringify(inputState));
