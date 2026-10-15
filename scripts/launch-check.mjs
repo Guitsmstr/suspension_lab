@@ -86,6 +86,44 @@ try {
 check('la pantalla de carga desaparece', loadingHidden);
 await page.screenshot({ path: `${OUT}/02-loaded.png` });
 
+// E3-S5 R9/R10: fixture coche → URLs de modelo — mapa loader→URL en
+// `src/render/sportBody.ts:14-20`, cadenas por coche en `src/vehicle/cars.ts`
+// (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster fijo en 3 por D10;
+// la comprobación de cobertura falla en cerrado si aparece un id nuevo.
+const CAR_MODEL_URLS = {
+  sport: ['/assets/cars/tesla.glb', '/assets/cars/sport.glb'],
+  offroad: [],
+  kwid: ['/assets/cars/kwid_tripo.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
+};
+
+// --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---
+// `finish()` conserva el texto de la última etapa mientras `.done` funde la
+// pantalla: la aserción de desaparición de arriba queda intacta.
+const finalStatus = await page.evaluate(() => document.getElementById('loader-status')?.textContent ?? '?');
+check('el cargador termina en audio ambiente (R11)', finalStatus === 'Cargando audio ambiente…',
+  JSON.stringify(finalStatus));
+
+// --- 1c. E3-S5 R9 spot: al primer fotograma, ningún modelo inactivo traído ---
+// Las cáscaras viven bajo /assets/cars/ (la naturaleza va en /assets/nature/);
+// las entradas persisten, así que leer tras `.done` refleja el primer fotograma.
+const firstFrameRes = await page.evaluate(() => ({
+  car: window.__sim.carId(),
+  roster: window.__sim.roster(),
+  glbs: performance.getEntriesByType('resource')
+    .map((e) => e.name)
+    .filter((u) => u.includes('/assets/cars/') && u.includes('.glb')),
+}));
+check('la fixture de modelos cubre el roster (R9)',
+  firstFrameRes.roster.every((id) => id in CAR_MODEL_URLS), firstFrameRes.roster.join(','));
+const firstFrameNonActive = firstFrameRes.roster
+  .filter((id) => id !== firstFrameRes.car)
+  .flatMap((id) => CAR_MODEL_URLS[id] ?? []);
+const firstFrameLeaked = firstFrameRes.glbs
+  .filter((u) => firstFrameNonActive.some((frag) => u.includes(frag)));
+check('al primer fotograma ningún modelo inactivo se ha traído (R9)', firstFrameLeaked.length === 0,
+  `${firstFrameRes.car}: ${firstFrameRes.glbs.length} .glb de coche` +
+  `${firstFrameLeaked.length ? ` · filtrado ${firstFrameLeaked.join(' ')}` : ''}`);
+
 // --- 2. el bucle de render debe avanzar ---
 const fps = await page.evaluate(async () => {
   let frames = 0;
@@ -103,6 +141,24 @@ const fps = await page.evaluate(async () => {
 // Umbral >= 3 (no > 3): con SwiftShader por software y la máquina cargada
 // el bucle avanza igual a 3 fps; lo que se valida es que avanza, no el rendimiento.
 check('el bucle de render avanza', fps >= 3, `${fps} fps (render por software)`);
+
+// --- 2b. E3-S5 R5/R6: orden de audio por etapas desde el oráculo __sim.audio ---
+// El diferido arranca en fire-and-forget tras el fotograma 1: se espera a que
+// termine (espera de estado, no aserción de tiempo) para probar valores finales.
+try {
+  await page.waitForFunction(() => window.__sim?.audio().deferredDone === true, { timeout: 20000 });
+} catch {
+  // se deja que las aserciones fallen con el estado real
+}
+const audioState = await page.evaluate(() => window.__sim.audio());
+check('el motor está listo en el primer fotograma (R5)',
+  audioState.engineReady === true && audioState.firstFrameAt > 0,
+  `motor=${audioState.engineReady} primerFotograma=${Math.round(audioState.firstFrameAt)} ms`);
+const deferredAts = Object.values(audioState.deferredLoadedAt);
+check('todo el ambiente se trae tras el primer fotograma (R6)',
+  audioState.deferredStarted === true && deferredAts.length > 0 &&
+  deferredAts.every((t) => t > audioState.firstFrameAt),
+  `${deferredAts.length} capas tras t=${Math.round(audioState.firstFrameAt)} ms`);
 
 // --- 3. la cámara de persecución debe quedar DETRÁS del coche ---
 const cam = await page.evaluate(() => {
@@ -396,6 +452,32 @@ const bodyDrop = await page.evaluate(() => {
   return ext ? ext.position.y : 99;
 });
 check('la cáscara no cuelga bajo el chasis', Math.abs(bodyDrop) < 0.05, `${(bodyDrop * 100).toFixed(0)} cm`);
+
+// --- 5g-bis. E3-S5 R10: volver al coche reutiliza la instancia sin re-traer ---
+// El bucle 5g termina en el coche inicial con todas las cáscaras en caché:
+// salir y volver debe devolver el mismo objeto y cero fetches nuevos.
+const retainedHandle = await page.evaluateHandle(() => window.__sim.carVisual);
+const glbsBefore = await page.evaluate(() => performance.getEntriesByType('resource')
+  .map((e) => e.name)
+  .filter((u) => u.includes('/assets/cars/') && u.includes('.glb')));
+const awayId = roster[(startIdx + 1) % roster.length];
+await page.keyboard.press('v');
+await waitCarId(awayId);
+await page.waitForTimeout(800);
+for (let k = 2; k <= roster.length; k++) {
+  await page.keyboard.press('v');
+  await waitCarId(roster[(startIdx + k) % roster.length]);
+}
+await page.waitForTimeout(800);
+const sameShell = await page.evaluate((prev) => window.__sim.carVisual === prev, retainedHandle);
+check('volver al coche reutiliza la misma instancia (R10)', sameShell === true);
+await retainedHandle.dispose();
+const glbsAfter = await page.evaluate(() => performance.getEntriesByType('resource')
+  .map((e) => e.name)
+  .filter((u) => u.includes('/assets/cars/') && u.includes('.glb')));
+const refetched = glbsAfter.filter((u) => !glbsBefore.includes(u));
+check('volver al coche no re-trae ningún .glb (R10)', refetched.length === 0,
+  `${glbsAfter.length} .glb en total${refetched.length ? ` · nuevos ${refetched.join(' ')}` : ''}`);
 
 // --- 5h. menú con M: garaje, circuitos y cámara ---
 await page.keyboard.press('m');
