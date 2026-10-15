@@ -215,6 +215,26 @@ export class CarVisual {
     });
   }
 
+  /** Per-car shell promise cache (cold path only): boot/switch `create()` calls share one flight per car. */
+  private static shells = new Map<CarId, Promise<CarVisual>>();
+
+  /**
+   * Cold-only: runs on boot/switch tasks only. Returns the retained shell
+   * for `carId`, sharing one in-flight build across concurrent callers.
+   * Rejected flights are evicted so a later retry can re-flight; callers
+   * awaiting the returned promise still observe the rejection (never hang).
+   */
+  static create(carId: CarId = 'sport'): Promise<CarVisual> {
+    const cached = this.shells.get(carId);
+    if (cached) return cached;
+    const flight = this.buildVisual(carId);
+    this.shells.set(carId, flight);
+    flight.catch(() => {
+      if (this.shells.get(carId) === flight) this.shells.delete(carId);
+    });
+    return flight;
+  }
+
   /**
    * Data-driven external-shell walk over `spec.visual.shellChain`: first
    * success wins with order preserved (kwid's two-stage body fallback is two
@@ -222,7 +242,7 @@ export class CarVisual {
    * exhausted chain → the procedural body stands: the game never ends up
    * without a car.
    */
-  static async create(carId: CarId = 'sport'): Promise<CarVisual> {
+  private static async buildVisual(carId: CarId): Promise<CarVisual> {
     const visual = new CarVisual(carId);
     const spec = CARS[carId];
     for (const step of spec.visual.shellChain) {

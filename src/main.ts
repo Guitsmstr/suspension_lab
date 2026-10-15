@@ -75,6 +75,18 @@ export interface SimDebug {
    * Assigned after the touch controls are constructed; never read per frame.
    */
   touch?: () => { keys: string[]; hasSensor: boolean; tiltOn: boolean };
+  /**
+   * Cold audio-boot oracle for E2E only (`page.evaluate`), never per frame
+   * (E3-S4 `tracks()` precedent: allocates per call). `firstFrameAt` uses
+   * `performance.now()`, the same clock as `GameAudio` decode timestamps.
+   */
+  audio: () => {
+    engineReady: boolean;
+    deferredStarted: boolean;
+    deferredDone: boolean;
+    firstFrameAt: number;
+    deferredLoadedAt: Record<string, number>;
+  };
   paused: () => boolean;
   race: RaceDirector;
 }
@@ -102,6 +114,7 @@ async function boot(): Promise<void> {
   try {
     // ---------------- Renderer ----------------
     loader.setProgress(0.06, 'Creando renderizador WebGL');
+    loader.setStage('world');
     await nextPaint();
 
     const container = document.getElementById('view');
@@ -122,6 +135,7 @@ async function boot(): Promise<void> {
 
     // ---------------- Mundo ----------------
     loader.setProgress(0.2, 'Generando terreno');
+    loader.setStage('world');
     await nextPaint();
 
     const params = new ParamStore();
@@ -132,6 +146,7 @@ async function boot(): Promise<void> {
     scene.add(terrainMesh);
 
     loader.setProgress(0.28, 'Cargando vegetación y rocas');
+    loader.setStage('world');
     await nextPaint();
 
     const keepOut = routeKeepOut();
@@ -141,6 +156,7 @@ async function boot(): Promise<void> {
     scene.add(scenery.group);
 
     loader.setProgress(0.44, 'Trazando circuitos y barreras');
+    loader.setStage('world');
     await nextPaint();
 
     const tracks = new Map<TrackMode, TrackHandle>();
@@ -154,6 +170,7 @@ async function boot(): Promise<void> {
     scene.add(boundary.group);
 
     loader.setProgress(0.455, 'Trazando el Nordschleife 1:1');
+    loader.setStage('world');
     await nextPaint();
 
     const ring = new RingWorld((done, total) => {
@@ -195,12 +212,14 @@ async function boot(): Promise<void> {
     });
 
     loader.setProgress(0.48, 'Compilando cielo, sol y sombras');
+    loader.setStage('world');
     await nextPaint();
 
     const env = buildEnvironment(scene, renderer);
 
     // ---------------- Vehículo ----------------
     loader.setProgress(0.64, 'Construyendo coche y suspensión');
+    loader.setStage('car');
     await nextPaint();
 
     let carId: CarId = 'sport';
@@ -240,10 +259,12 @@ async function boot(): Promise<void> {
     let paused = false;
 
     // ---------------- Audio ----------------
-    // El audio solo lee estado (telemetría): la física no depende de él. La
-    // carga es asíncrona y degrada en silencio si algo falla.
+    // El audio solo lee estado (telemetría): la física no depende de él.
+    // Essential engine loop loads pre-frame inside boot's try (failure stays
+    // visible via loader.fail); the rest degrades silently post-frame.
     const audio = new GameAudio();
-    void audio.load().catch(() => undefined);
+    loader.setStage('engine-audio');
+    await audio.loadEssential(carId);
     const unlockAudio = (): void => audio.unlock();
     window.addEventListener('keydown', unlockAudio, { once: true });
     window.addEventListener('pointerdown', unlockAudio, { once: true });
@@ -385,7 +406,11 @@ async function boot(): Promise<void> {
     {
       // applyCar reaparece el coche; se deja sobre la salida del circuito inicial
       spawnOnTrack();
-    }    window.__sim = {
+    }
+    // Cold E2E timestamp (same `performance.now()` clock as the audio decode
+    // stamps): written once at `finish()`, read only by `__sim.audio`.
+    let firstFrameAt = 0;
+    window.__sim = {
       vehicle,
       carVisual: car,
       camera,
@@ -401,6 +426,14 @@ async function boot(): Promise<void> {
       roster: () => CAR_ORDER,
       // Frío: una matriz pequeña por llamada, solo para `page.evaluate` en E2E.
       tracks: () => TRACK_ORDER.map((id) => ({ id, badge: TRACKS[id].badge, surface: TRACKS[id].surface })),
+      // Cold audio-boot oracle (E2E only, allocates per call — never per frame).
+      audio: () => ({
+        engineReady: audio.isEngineReady(carId),
+        deferredStarted: audio.deferredStarted,
+        deferredDone: audio.deferredDone,
+        firstFrameAt,
+        deferredLoadedAt: audio.snapshotLoadedAt(),
+      }),
       paused: () => paused,
       race,
     };
@@ -599,7 +632,12 @@ async function boot(): Promise<void> {
 
         if (firstFrame) {
           firstFrame = false;
+          firstFrameAt = performance.now();
+          loader.setStage('deferred-audio');
           loader.finish();
+          // Deferred fetch starts strictly after frame 1 renders:
+          // fire-and-forget — never blocks driving, never fails visibly.
+          requestAnimationFrame(() => void audio.loadDeferred());
         }
       } catch (err) {
         running = false;

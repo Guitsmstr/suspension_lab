@@ -102,6 +102,18 @@ export class GameAudio {
   private carId: CarId = 'sport';
   /** Motor del coche activo, resuelto una vez en `setCar` (vía fría); null = EV en silencio. */
   private activeEngine: LoopName | null = null;
+  /**
+   * Cold-only: per-layer decode timestamps (same clock as `performance.now()`)
+   * for the post-first-frame ordering oracle (`__sim.audio`, wired in T7).
+   * Written only by `loadDeferred`; never read on the frame path.
+   */
+  private readonly loadedAt = new Map<string, number>();
+  /**
+   * Cold-only: deferred-phase lifecycle for the `__sim.audio` oracle (E2E).
+   * Set once each inside `loadDeferred`; never read on the frame path.
+   */
+  private deferredStartedFlag = false;
+  private deferredDoneFlag = false;
 
   // Estado derivado para detectar eventos (sin asignaciones por frame)
   private prevVx = 0;
@@ -140,42 +152,141 @@ export class GameAudio {
     }
   }
 
-  /** Carga todos los buffers y arranca los bucles en silencio. Nunca lanza. */
-  async load(): Promise<void> {
+  /**
+   * Cold-only: fetch+decode one layer, Opus primary with same-basename MP3
+   * fallback. Returns null on any failure; never throws, never logs.
+   */
+  private async fetchDecode(name: LoopName | OneShotName): Promise<AudioBuffer | null> {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+    for (const ext of ['opus', 'mp3'] as const) {
+      try {
+        const res = await fetch(`${SFX_DIR}/${name}.${ext}`);
+        if (!res.ok) continue;
+        return await ctx.decodeAudioData(await res.arrayBuffer());
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Cold-only: create gain+source for an already-decoded loop buffer.
+   * Extracted from `load()` (loop-start body): same nodes, same silence-first gain.
+   */
+  private startLoop(name: LoopName): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
-    const names = [...ALL_LOOPS, ...ALL_ONESHOTS];
+    const buffer = this.buffers.get(name);
+    if (!buffer) return;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.connect(this.master);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.connect(gain);
+    src.start();
+    this.loops.set(name, { src, gain, rate: 1 });
+  }
+
+  /**
+   * Cold-only (boot, pre-first-frame): load+start the active car's engine loop.
+   * Silent EVs (`engineLoop === null`) resolve immediately. Essential failure
+   * throws outward so boot's try → `loader.fail` stays the visible path (FR-07).
+   */
+  async loadEssential(carId: CarId): Promise<void> {
+    const loop: LoopName | null = CARS[carId].engineLoop;
+    if (loop === null) return;
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const buf = await this.fetchDecode(loop);
+    if (!buf) throw new Error(`GameAudio: essential engine loop "${loop}" failed to load`);
+    this.buffers.set(loop, buf);
+    this.startLoop(loop);
+    this.ready = true;
+  }
+
+  /**
+   * Cold-only (post-first-frame fire-and-forget): load every layer not already
+   * decoded. Never throws and never touches the loader — per-layer catch with
+   * silent degrade; records `loadedAt` per decoded layer.
+   */
+  async loadDeferred(): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    this.deferredStartedFlag = true;
+    const pending: (LoopName | OneShotName)[] = [...ALL_LOOPS, ...ALL_ONESHOTS].filter(
+      (name) => !this.buffers.has(name),
+    );
     await Promise.all(
-      names.map(async (name) => {
+      pending.map(async (name) => {
         try {
-          const res = await fetch(`${SFX_DIR}/${name}.wav`);
-          if (!res.ok) return;
-          const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+          const buf = await this.fetchDecode(name);
+          if (!buf) return;
           this.buffers.set(name, buf);
+          this.loadedAt.set(name, performance.now());
+          if ((ALL_LOOPS as readonly string[]).includes(name)) this.startLoop(name as LoopName);
         } catch {
-          // audio no esencial: degradar en silencio
+          // deferred audio never blocks driving: silent degrade
         }
       }),
     );
-    for (const name of ALL_LOOPS) {
-      const buffer = this.buffers.get(name);
-      if (!buffer) continue;
-      const gain = ctx.createGain();
-      gain.gain.value = 0;
-      gain.connect(this.master);
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.loop = true;
-      src.connect(gain);
-      src.start();
-      this.loops.set(name, { src, gain, rate: 1 });
-    }
+    this.deferredDoneFlag = true;
     this.ready = true;
+  }
+
+  /**
+   * Cold-only (car switch): lazily fetch+decode+start an engine loop that was
+   * never loaded. Never throws — the switch-time path must not break driving.
+   */
+  async ensureEngineLoop(carId: CarId): Promise<void> {
+    const loop: LoopName | null = CARS[carId].engineLoop;
+    if (loop === null || this.buffers.has(loop)) return;
+    try {
+      const buf = await this.fetchDecode(loop);
+      if (!buf) return;
+      this.buffers.set(loop, buf);
+      this.startLoop(loop);
+    } catch {
+      // lazy switch-time path: silent degrade
+    }
   }
 
   /** Reanuda el contexto tras el primer gesto del usuario (política de autoplay). */
   unlock(): void {
     void this.ctx?.resume().catch(() => undefined);
+  }
+
+  /**
+   * Cold-only oracle accessors for the E2E `__sim.audio` snapshot (wired in
+   * `src/main.ts`): derived from `buffers`/`loadedAt`/phase flags, never read
+   * on the frame path. Each call allocates (E2E-only, same precedent as
+   * `tracks()`).
+   */
+  get deferredStarted(): boolean {
+    return this.deferredStartedFlag;
+  }
+
+  get deferredDone(): boolean {
+    return this.deferredDoneFlag;
+  }
+
+  /** Cold-only: copy of the per-layer decode timestamps (allocates per call). */
+  snapshotLoadedAt(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [name, at] of this.loadedAt) out[name] = at;
+    return out;
+  }
+
+  /**
+   * Cold-only: true once the given car's engine loop is decoded (silent EVs
+   * with `engineLoop === null` are trivially ready).
+   */
+  isEngineReady(carId: CarId): boolean {
+    const loop: LoopName | null = CARS[carId].engineLoop;
+    return loop === null || this.buffers.has(loop);
   }
 
   setCar(id: CarId): void {
@@ -187,6 +298,7 @@ export class GameAudio {
     for (const name of ENGINE_LOOPS) {
       if (name !== this.activeEngine) this.setLoop(name, 0, this.loops.get(name)?.rate ?? 1);
     }
+    void this.ensureEngineLoop(id);
   }
 
   setMuted(muted: boolean): void {
