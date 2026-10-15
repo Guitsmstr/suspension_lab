@@ -24,6 +24,7 @@ import {
   type TrackHandle,
   type TrackId,
   type TrackMode,
+  type TrackSurface,
 } from './world/track';
 import { RING_BOUND, RingWorld, SwitchableObstacles, SwitchableTerrain } from './world/ring/ringWorld';
 import { ringSpawn } from './world/ring/ringDef';
@@ -62,6 +63,12 @@ export interface SimDebug {
   trackId: () => TrackId;
   carId: () => CarId;
   roster: () => CarId[];
+  /**
+   * Instantánea fría de los 4 circuitos pequeños en orden de rotación T:
+   * solo para E2E (`page.evaluate`), nunca por fotograma. El anillo
+   * (`RING_TRACK_ID`) queda fuera: la tecla T solo rota TRACK_ORDER.
+   */
+  tracks: () => Array<{ id: TrackId; badge: string; surface: TrackSurface }>;
   paused: () => boolean;
   race: RaceDirector;
 }
@@ -386,6 +393,8 @@ async function boot(): Promise<void> {
       trackId: () => trackId,
       carId: () => carId,
       roster: () => CAR_ORDER,
+      // Frío: una matriz pequeña por llamada, solo para `page.evaluate` en E2E.
+      tracks: () => TRACK_ORDER.map((id) => ({ id, badge: TRACKS[id].badge, surface: TRACKS[id].surface })),
       paused: () => paused,
       race,
     };
