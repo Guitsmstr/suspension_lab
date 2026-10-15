@@ -3,6 +3,15 @@
  * visible (con desplegable de detalles técnicos) si algo falla al arrancar o
  * durante la simulación.
  */
+export type BootStage = 'world' | 'car' | 'engine-audio' | 'deferred-audio';
+
+export const STAGE_LABEL: Record<BootStage, string> = {
+  'world': 'Generando mundo…',
+  'car': 'Construyendo coche…',
+  'engine-audio': 'Cargando sonido del motor…',
+  'deferred-audio': 'Cargando audio ambiente…',
+};
+
 export class Loader {
   private readonly root: HTMLElement;
   private readonly fill: HTMLElement;
@@ -11,6 +20,7 @@ export class Loader {
   private readonly errorMsg: HTMLElement;
   private readonly errorStack: HTMLElement;
   private finished = false;
+  private lastStage: BootStage | null = null;
 
   constructor() {
     const get = (id: string): HTMLElement => {
@@ -33,11 +43,22 @@ export class Loader {
     this.status.textContent = status;
   }
 
-  /** Oculta la pantalla de carga con un fundido. */
+  /** Informa de la etapa de arranque (una escritura DOM por etapa, nunca por fotograma). */
+  setStage(stage: BootStage): void {
+    this.lastStage = stage;
+    this.status.textContent = STAGE_LABEL[stage];
+  }
+
+  /** Última etapa informada (null antes de la primera). */
+  get stage(): BootStage | null {
+    return this.lastStage;
+  }
+
+  /** Oculta la pantalla de carga con un fundido (conserva la etiqueta de la última etapa). */
   finish(): void {
     if (this.finished) return;
     this.finished = true;
-    this.setProgress(1, 'Listo');
+    this.fill.style.width = '100%';
     this.root.classList.add('done');
   }
 
