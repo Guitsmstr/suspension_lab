@@ -14,6 +14,7 @@
     "check:launch": "node scripts/launch-check.mjs",
     "check:touch": "node scripts/touch-check.mjs",
     "lint": "eslint src scripts --max-warnings=0",
+    "sfx:encode": "node scripts/encode-sfx.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
