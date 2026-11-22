@@ -11,7 +11,7 @@
  * Ficheros: `public/sfx/` (generados por scripts/gen-sounds.mjs, ver
  * `manifest.json` para ganancias y frecuencia base de cada bucle).
  */
-import { CAR_ORDER, CARS, type CarId } from '../vehicle/cars';
+import { CAR_ORDER, CARS, type CarId, type EngineAudioSpec } from '../vehicle/cars';
 import type { Vehicle } from '../vehicle/vehicle';
 
 const SFX_DIR = '/sfx';
@@ -80,6 +80,16 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+/** Normalised engine rpm for the per-car audio map (pure, allocation-free). */
+export function engineRpmN(ea: EngineAudioSpec, rpm: number): number {
+  return clamp((rpm - ea.rpmIdle) / (ea.rpmMax - ea.rpmIdle), -0.1, 1.15);
+}
+
+/** Engine loop playbackRate for a given rpm (pure, allocation-free). */
+export function engineRate(ea: EngineAudioSpec, rpm: number): number {
+  return ea.rateMin + ea.rateSpan * Math.max(0, engineRpmN(ea, rpm));
+}
+
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
@@ -100,6 +110,8 @@ export class GameAudio {
   private readonly loops = new Map<LoopName, LoopLayer>();
   private ready = false;
   private carId: CarId = 'sport';
+  /** Per-car engine audio data, cached on the cold path (`setCar` / `loadEssential`). */
+  private ea: EngineAudioSpec = CARS.sport.engineAudio;
   /** Motor del coche activo, resuelto una vez en `setCar` (vía fría); null = EV en silencio. */
   private activeEngine: LoopName | null = null;
   /**
@@ -197,6 +209,7 @@ export class GameAudio {
    * throws outward so boot's try → `loader.fail` stays the visible path (FR-07).
    */
   async loadEssential(carId: CarId): Promise<void> {
+    this.ea = CARS[carId].engineAudio;
     const loop: LoopName | null = CARS[carId].engineLoop;
     if (loop === null) return;
     const ctx = this.ctx;
@@ -292,6 +305,7 @@ export class GameAudio {
   setCar(id: CarId): void {
     if (id === this.carId) return;
     this.carId = id;
+    this.ea = CARS[id].engineAudio;
     this.activeEngine = CARS[id].engineLoop;
     // Los bucles de motor de los demás coches se apagan YA: no deben quedar
     // congelados con la última ganancia que tuvieron (se superponían).
@@ -386,8 +400,8 @@ export class GameAudio {
     // ---- Motor: tono por rpm (buclado por encendido) + carga ----
     // Solo el bucle del coche activo recibe ganancia; los otros dos se escriben
     // a 0 cada frame (si no, conservan la última ganancia y se superponen).
-    const rpmN = clamp((t.rpm - 900) / (6800 - 900), -0.1, 1.15);
-    const rate = 0.55 + 1.75 * Math.max(0, rpmN);
+    const rpmN = engineRpmN(this.ea, t.rpm);
+    const rate = this.ea.rateMin + this.ea.rateSpan * Math.max(0, rpmN);
     const engineTarget = paused ? 0 : MIX.engine * (0.42 + 0.58 * smoothstep(-0.1, 0.55, rpmN));
     const activeEngine = this.activeEngine;
     for (const name of ENGINE_LOOPS) {

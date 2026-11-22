@@ -1,2 +1,3 @@
 import './race.test.ts';
 import './switchable.test.ts';
+import './engineRate.test.ts';
