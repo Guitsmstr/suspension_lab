@@ -65,11 +65,20 @@
   - Covers: R40, R41 (foundation). Evidence: K21 (T1 hashes bit-exact, including the unchanged Kwid metrics), D8 GOLDEN in `zero-alloc-workload.ts` unchanged, `pnpm test`.
   - Commit: `refactor(vehicle): per-car engine, gearbox, brake, tire and kinematics data with legacy constants`
 
-- [ ] **T13 [P] — Blender: fit the Tripo shell** `[opus]`
+- [x] **T13 [P] — Blender: fit the Tripo shell** `[opus]`
   - Files: `modeling/cars/kwid_outsider.blend` (new, from `kwid_tripo.glb`); no `src/` change.
   - Work: design §6 steps 1–2. Non-uniform fit to 3.731 × 1.579 × 1.481 m, wheelbase 2.423, overhangs 0.704/0.604, origin at CoM, ground y = −0.557, +Z forward; split material regions (Paint, Glass, Lamps, PlasticBlack, Grille); flatten the grille centre and any logo/text. Arches at least `wheelRadius + 0.12`.
   - Covers: R30, R31 (shell), R32 (paint region). Evidence: `look` screenshots from 4 angles; dimension read-back via `execute_blender_code` quoted; `scripts/shot_car.mjs` frames saved.
   - Commit: `feat(assets): fit Kwid Tripo shell to OEM dimensions and split material regions`
+  - Evidence (2026-11-22):
+    - Blend frame: X width, −Y forward, Z up, origin at CoM; glTF export with +Y up and no extra transform gives the game frame. A trial export (`export_yup`, `export_texcoords=False`, scratchpad only) has an identity node with POSITION bounds x ±0.9206, y −0.372…0.924, z −2.082…+1.649 (front = +Z). 20 608 tris, 603 KB, no images, NORMAL+POSITION only.
+    - Background read-back of the saved file: `READBACK L 3.7310 W(no mirrors) 1.5790 W(mirrors) 1.8412 H 1.4810` · `front tip y -1.6490 rear tip y 2.0820 -> OH front 0.7040 rear 0.6040; ground clearance 0.1850` · `tris 20608`. The wheelbase is 2.423, with axles at −0.945/+1.478 (game z +0.945/−1.478) and hubs at z −0.277.
+    - Fit: x ×1.0295; z ×0.8944, anchored at the Tripo hub and the roof; y ×1.00124 between the axles, plus a smooth quadratic ramp in the overhangs (end slope 1.237 front, 1.289 rear), because the Tripo overhangs were 0.629/0.528.
+    - Arches: a radial remap around each hub, with topology unchanged. Face-sampled minimum radius in the tyre band: FL 0.4261, FR 0.4168, RL 0.4295, RR 0.4295 (≥ 0.413; tyre top at full bump is 0.388).
+    - Removed: the 4 baked Tripo wheels, 8 baked hub/brake fragments, the roof antenna rod, the rear tailgate emblem disc and 3 tailgate studs. The grille-centre emblem (ring + triangle) is flattened onto the grille plane and capped by a plain plate. No badges, logos or text remain.
+    - Materials (faces): Paint, Glass (backlight only), LampClear (headlamp cavities + fog lamps), LampRed, PlasticBlack (wheel wells, sills, lower bumpers, underbody, mirrors, rails, wipers), Grille, Interior (seats and cabin-side surfaces). The `LEEME` and `kwid_fit.py` texts in the blend document the frame and rebuild the file.
+    - Screenshots: `look` material-preview from front, side, rear and 3/4, plus close-ups of the grille, headlamp and backlight. `shot_car.mjs` frames were not produced: the game still loads `kwid_tripo.glb` until T16 wires `kwid_body.glb`.
+    - For T14/T16: the windscreen and side windows are open in the Tripo shell, so T14 must add `Glass` panes. Paint shows Tripo surface waviness under a metallic finish. `kwid_wheels_export.py --body` assumes the old `kwid.blend` frame; export `Body` as-is.
 
 - [ ] **T15 [P] — Blender: wheels 165/70 R14 with Flex Wheel covers** `[opus]`
   - Files: `modeling/cars/kwid_wheels.blend`.
