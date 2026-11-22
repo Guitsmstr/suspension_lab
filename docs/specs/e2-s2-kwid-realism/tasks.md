@@ -171,11 +171,93 @@
 
 ### W8
 
-- [ ] **T17 — Calibration against the K bands** `[opus]`
+- [x] **T17 — Calibration against the K bands** `[opus]`
   - Files: `src/vehicle/cars.ts` (Kwid numbers only), `docs/specs/e2-s2-kwid-realism/design.md` §4 note only if a derivation changes (coordinator-approved).
   - Work: design §4.7/§13 order: `tireMu` against K12, then `muLongScale` against K14, then engine/inertia against K3/K6/K7, then aid thresholds against K15–K17, K11. Record final values and measured results. No change to shared code.
   - Covers: R9–R12, R17–R19, R22–R25, R47. Evidence: full Kwid K1–K19 output quoted verbatim in the task notes; K9 and K10 values reported for stakeholder review; Tesla/4x4 hashes still bit-exact.
   - Commit: `tune(kwid): calibrate grip, power, brakes and aid thresholds to verification bands`
+  - Notes: final values (before → after), all Kwid data in `cars.ts`:
+
+    | Lever | Before | After | Oracle |
+    |---|---|---|---|
+    | `preset.tireMu` | 0.70 | 0.74 | K12 0.715 → 0.752 g |
+    | `tire.muLongScale` | 1.20 | 1.15 | K14 39.64 → 40.91 m (press 41.5) |
+    | `dragArea` (CdA) | 0.74 | 0.80 | K6 162.3 → 155.2 km/h |
+    | `gearbox.efficiency` | 0.90 | 0.88 | K6/K7 |
+    | torque curve 850–4000 rpm [N·m] | 58/66/72/77/82/86.5/90.5 | 55/61/66/71/76.5/83/89.5 | K7 17.3 → 21.4 s; K2 unchanged |
+    | `aids.esp.muRef` | 1.0 | 0.75 | K15 (see below), K17 |
+    | `engine.inertia` | 0.15 | 0.15 (unchanged) | K3 14.35 s |
+
+    Root cause behind the drag and curve changes: the shared rolling-resistance term (`vehicle.ts:1027-1031`) is subtracted from the tire `fx`, and the wheel spin balance (`vehicle.ts:1050-1051`) feeds `fx·R` back, so on a rolling wheel the slip absorbs it and it dissipates no energy. At vmax the drive force is 918 N against 923 N of drag, with nothing for the 112 N of rolling resistance. Inside the §4.7 ranges (CdA ≤ 0.75, efficiency ≥ 0.88), K6 stays ≥ 159.8 km/h and K7 stays ≤ 18.3 s. A shared-code fix (rolling resistance as a wheel torque) is a follow-up. It would let CdA return to about 0.74 and the curve to the §2.3 shape. Design §4.7 has a T17 note. ESP `muRef` 1.0 asked for more yaw than the tires give (rCap above the K12 limit). On grass with `tireMu` 0.74, understeer braking on the inner rear, which ABS does not modulate (`aids.ts:365`), locked it for 690 ms (K15 FAIL). At `muRef` 0.75 (the measured K12 limit), the K17 ESP-on peak β falls from 7.0° to 4.1°, against 12.0° with ESP off. ABS, TCS and HSA thresholds needed no change. Spawn height: `Vehicle.reset` (`vehicle.ts:599-604`) takes `ground = max(heightAt − p.y)` over the chassis contacts and then adds `comHeight + 0.02`, so the contact depth (0.37 m for the Kwid sills) is counted on top of the CoM height. Shared code, and it is not derivable from Kwid data without breaking R13 clearance. Follow-up.
+    K9 for stakeholder review: wheel inertia 0.55 / 0.50 kg·m², post-upshift settle 0.303 s, rpm rise in 1st 0 rpm/s in the first 0.25 s (the car is still in the spawn drop). K10: ride 1.31 / 1.50 Hz, roll 3.32° at 0.519 g (×1.55 the Tesla).
+    `pnpm test:physics` (Tesla/4x4 parity: `[PASS] all 24 sequences hash bit-exactly — 132 checkpoints, mismatches: none`; D8 `paridad dorada — peorΔpos=0.00e+0 m`, `heap delta cero — Δ=0 B` ×3), Kwid block verbatim:
+
+    ```
+    ▶ E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9)
+      [PASS] K1 Kwid has its own engine and gearbox (not the legacy objects)
+      [PASS] K1 5 forward ratios, reverse 3.090, final 4.214 (exact data)
+      [PASS] K1 read-back: rpm / wheel rpm = ratio · final in every gear (± 1e-9) — max error 4.44e-16
+      [PASS] K2 peak power 47.5–52.5 kW at 5250–5750 rpm — 49.99 kW @ 5500 rpm
+      [PASS] K2 peak torque 87.4–96.6 N·m at 4000–4500 rpm — 92.00 N·m @ 4250 rpm
+      [PASS] K2 torque nearly flat 4000–5500 (min/max ≥ 0.94) — 0.9435
+      [PASS] K2 P(5500) ≤ 52.5 kW — 49.99 kW
+      [PASS] K2 idle 750–1000 rpm, limiter in (5500, 6500] — idle 850, limiter 6200
+      gears 1→2→3→4→5, upshifts at 39.8 / 73.9 / 118.1 / 150.8 km/h
+      [IN  ] K3 0–100 km/h: 14.35 s (band 12.5–15.5)
+      [PASS] K3 max rpm below the limiter up to 100 km/h, ≥ 2 upshifts — 5903 rpm, 2 upshifts
+      [PASS] K3 ESP/TCS never active on the wheels over the 180 s full-throttle run (R24, R25) — 0 active substeps after settling at 1.21 s (spawn drop: 335 TCS substeps), ESP idle Infinity
+      [PASS] R6 full throttle climbs 1→2→3→4→5 with no downshift — 1→2→3→4→5, 0 downshift(s)
+      [PASS] K4 each upshift cut (driveCut < 0.5) within 0.25 ± 0.03 s — 0.253 / 0.253 / 0.253 / 0.253 s
+      [PASS] K4 rpm ≤ limiter + overrev during cuts — 5903 rpm
+      [IN  ] K6 terminal speed (Δv < 0.05 km/h over 5 s): 155.17 km/h (band 145–160)
+      [PASS] K6 terminal speed in 5th, below the limiter — gear 5, 4738 rpm at the end, max 5903
+      [PASS] K9 wheel inertia lighter than pre-story (0.70 / 0.65 kg·m²) — 0.55 / 0.5
+      [PASS] K9 post-upshift rpm settle ≤ cut + ramp + 0.05 = 0.35 s — 0.303 / 0.303 / 0.303 / 0.303 s
+      [info] K9 rpm rise in 1st (0–0.25 s): 0 rpm/s (pre-story 20279); wheel ω @0.5 s 1.09/1.08/1.27/1.27 (pre-story 8.23/8.26/2.00/1.98); 0–100 pre-story 9.25 s
+      [PASS] K5 no hunting at 30 km/h: ≤ 1 gear change after 10 s — gear 2, 0 change(s), 32.1 km/h
+      [PASS] K5 no hunting at 60 km/h: ≤ 1 gear change after 10 s — gear 4, 0 change(s), 61.1 km/h
+      [PASS] K5 no hunting at 90 km/h: ≤ 1 gear change after 10 s — gear 5, 0 change(s), 89.0 km/h
+      [PASS] K7 gear held in 5th — gear 5
+      [IN  ] K7 80–120 km/h in 5th: 21.40 s (band 20–32)
+      [PASS] K8 reverse: rpm / wheel rpm = 3.090 · 4.214 (± 1e-9) — 742 samples, max error 3.55e-15, 18.3 km/h back
+      [PASS] K8 reverse: gear telemetry 0 (HUD "R") and driveCut dips on the direction change — min driveCut 0
+    ▶ E2-S2 T7: Kwid chassis (K1 OEM read-back, K10–K13)
+      [PASS] K1 mass 825 ±3 %, wheelbase 2.423 ±1 %, track within ±3 % of 1.387 / 1.382 — 825 kg, L 2.423 m, t 1.385 m
+      [PASS] K1 contacts inside the 704 / 604 mm overhangs — z -1.95…1.55 in [-2.082, 1.649]
+      [PASS] K1 front axle load 58–63 % (settled tire loads) — 61.6 % (2494/2494/1555/1555 N)
+      [PASS] K1 settled ground clearance 0.185 ± 0.005 m — 0.1849 m
+      [PASS] K1 loaded radius 0.27–0.29 m, unloaded 0.293 ± 0.005 m — loaded 0.2795 m (front deflection 13.5 mm), unloaded 0.293
+      [PASS] K1 Kwid kinematics, hardpoints, brakes and tire are its own data (not the Tesla objects)
+      [PASS] K1 brakes: front bias > 60 % (R21) — 77.0 % front, 3600 N·m, handbrake 1500 N·m
+      [PASS] K10 ride frequency front 1.0–1.6 Hz, rear 1.1–1.8 Hz — 1.31 / 1.50 Hz; ζ bump 0.35/0.35, rebound 0.55/0.54
+      [PASS] K10 steady 0.5 g roll > 1.4 × the Tesla’s — Kwid 3.30° @ 0.516 g, Tesla 2.14° @ 0.534 g (×1.54)
+      [PASS] K11 turning circle (kerb-to-kerb) 10 ± 0.5 m — 10.04 m at 2.26 m/s, steerLock 34°
+      [PASS] K12 skidpad max lateral 0.70–0.90 g (30 m radius) — 0.752 g at 14.93 m/s, ran wide (+6 m) at 134.9 s
+      [PASS] K13 Kwid balance: understeer (aF − aR > 0.15°) and stable (β < 0.17 rad) — Δ=0.239°, β=4.2°
+      [PASS] K13 Kwid balance with aids ON: ESP stays idle (R25) — aidEsp 1, ESP idle
+    ▶ E2-S2 T8: driver aids (K14 ABS 100–0, K15 ABS on grass, K18 hill start, K19 no aids on others)
+      [PASS] K14 Kwid ships aids data; the Tesla and the 4x4 have none (R29)
+      [PASS] K14 ABS on: 100–0 km/h in 38–45 m (R22) — 40.91 m in 2.91 s, max |κ| 0.157, longest |κ|>0.3 0 ms, min front κ -0.157
+      [PASS] K14 ABS on: no 50 ms window with |κ| > 0.30 above 5 km/h, ABS active (R23) — 40.91 m in 2.91 s, max |κ| 0.157, longest |κ|>0.3 0 ms, min front κ -0.157, active true
+      [PASS] K14 / R25: ESP and TCS stay idle through the straight 100–0 stop — ESP/TCS idle
+      [PASS] K14 teeth: ABS off locks the fronts (κ < −0.9) for > 50 ms and stops longer — 54.33 m in 3.93 s, max |κ| 1.000, longest |κ|>0.3 3760 ms, min front κ -1.000
+      [PASS] K15 ABS on (grass + steer): no sustained lock, ABS active, car turns (|r| > 0.05 rad/s) — 55.90 m in 5.80 s, max |κ| 0.402, longest |κ|>0.3 7 ms, min front κ -0.342, mean |r| 0.206 rad/s
+      [PASS] K15 teeth: ABS off locks the fronts on grass (κ < −0.9, > 50 ms) — 59.64 m in 6.17 s, max |κ| 1.000, longest |κ|>0.3 5840 ms, min front κ -1.000, mean |r| 0.197 rad/s
+      [PASS] K18 8 % grade: held 1.9 s after release (displacement < 15 mm, hold active) — -5.9 mm at 1.9 s
+      [PASS] K18 8 % grade: hold ends by 2.3 s and the car rolls back (rate > 3× the held creep) — held creep -3.1 mm/s, roll-back -23.8 mm/s after release
+      [PASS] K18 3 % grade: no hold (below minGrade 5 %) — -6.3 mm at 1.9 s
+      [PASS] K18 teeth: holdTime 0 clone rolls back > 3× further by 1.9 s — no HSA -43.3 mm vs HSA -5.9 mm
+      [PASS] K18 throttle (0.5 at 0.5 s) releases the hold without roll-back and climbs — min -1.9 mm, +3.13 m at 4 s
+      [PASS] K19 sport: aids null, aid telemetry stays Infinity, toggles change nothing — 100–0 47.0 m, hash 969080767b9310c2 / 969080767b9310c2
+      [PASS] K19 offroad: aids null, aid telemetry stays Infinity, toggles change nothing — 100–0 46.9 m, hash 2fff167f6de53c0b / 2fff167f6de53c0b
+    ▶ E2-S2 T9: driver aids (K16 traction control, K17 ESP)
+      [PASS] K16 dry, TCS on: excess ≤ 0.15 except windows < 0.5 s (R24) — max excess 0.067, longest > 0.15 0.00 s, TCS idle, 124.1 m in 10 s
+      [PASS] K16 grass, TCS on: excess ≤ 0.15 except windows < 0.5 s, TCS active (R24) — max excess 0.126, longest > 0.15 0.00 s, TCS active, 97.3 m in 10 s
+      [PASS] K16 teeth: grass, TCS off exceeds 0.15 for ≥ 0.5 s and covers less ground — max excess 3.088, longest > 0.15 2.11 s, TCS idle, 63.9 m in 10 s
+      [PASS] K17 ESP on: peak |β| > 3° below ESP off, |r| 1 s after < 35 % of peak, ESP active (R25) — peak |β| 4.1°, peak |r| 0.573 rad/s, |r| 1 s after 0.000 rad/s (0 %), ESP active
+      [PASS] K17 teeth: ESP off still yaws ≥ 35 % of peak 1 s after the input — peak |β| 12.0°, peak |r| 0.704 rad/s, |r| 1 s after 0.286 rad/s (41 %), ESP idle
+      [PASS] K17 gentle 0.3 g corner (40/60/80/100 km/h): ESP and TCS stay idle (R25) — lateral 0.31–0.33 g, active at none
+    ```
 
 ### W9
 

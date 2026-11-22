@@ -330,6 +330,8 @@ Calibration procedure, applied in this order with the scenario of §5 as the ora
 
 Without reflected inertia the envelope gives 10.4 s (R10 fails). That is why the inertia term is in the design.
 
+**T17 calibration note.** The envelope's rolling-resistance term (113 N) does not exist in the running model: `vehicle.ts` subtracts it from the tire `fx`, and the wheel spin balance feeds `fx·R` back, so on a rolling wheel the slip adjusts and the term dissipates no energy (measured at vmax: drive force 918 N against drag 923 N, nothing for rolling resistance). Kwid-only data absorbs it: CdA 0.80 (Cd ≈ 0.40 × 2.0 m², above the 0.70–0.75 range of step 4), `efficiency` 0.88, and the torque curve below 4000 rpm lowered by about 7 % (§2.3 points 850–4000 rpm: 55 / 61 / 66 / 71 / 76.5 / 83 / 89.5 N·m; the peak and K2 are unchanged). `tireMu` 0.74 and `muLongScale` 1.15 replace §4.6's 0.70 and 1.20 (K12, K14), and ESP `muRef` 0.75 follows the measured K12 limit. Final values and measurements are in `tasks.md` T17.
+
 ## 5. Driver aids (`src/vehicle/aids.ts`, `src/vehicle/vehicle.ts`)
 
 ### 5.1 Structure and hooks

@@ -328,12 +328,12 @@ export const KWID_BRAKES: BrakeSpec = {
 };
 
 /** Economy 165/70 R14: braking peaks above steady cornering (design §4.6, R19/R22). */
-export const KWID_TIRE: TireSpec = { muLongScale: 1.2 };
+export const KWID_TIRE: TireSpec = { muLongScale: 1.15 };
 
 /**
  * Kwid driver aids (design §5): ABS and hill-start assist are standard on the
- * real car; TCS and ESP values are the design starting points (wired in T9,
- * calibrated in T17).
+ * real car; TCS and ESP values are the design starting points (wired in T9),
+ * calibrated in T17 (ESP `muRef` tied to the measured K12 limit).
  */
 export const KWID_AIDS: AidsSpec = {
   // Two-threshold pressure modulator around the Pacejka peak (KAPPA_PEAK 0.115).
@@ -343,7 +343,10 @@ export const KWID_AIDS: AidsSpec = {
     // Measured (T9): ESP-off ramp-steer at 60 km/h, 0.26–0.39 g → 0.00089–0.00096
     // rad/(m/s²); the design's 0.0015 estimate read the near-neutral car as oversteer.
     understeerGradient: 0.0009,
-    muRef: 1.0,
+    // T17: the model's measured dry limit (K12 0.75 g at tireMu 0.74). At 1.0 the
+    // reference asked for more yaw than the tires give, so understeer braking
+    // on the inner rear (not ABS-modulated) locked it on grass (K15).
+    muRef: 0.75,
     minSpeed: 4.17,
     osThr: 0.06,
     osThrRel: 0.12,
@@ -364,16 +367,18 @@ export const KWID_AIDS: AidsSpec = {
  * Kwid 1.0 SCe (B4D, 3-cyl, gasoline) full-load curve [rpm, N·m] (design §2.3):
  * peak 92 N·m at 4250 rpm, 86.8 N·m at 5500 rpm → 49.99 kW peak power (R2/R3);
  * 4000–5500 rpm stays within 0.94 of the peak. Absolute N·m: `enginePower` 1.0.
+ * Below 4000 rpm the curve is a port-injected NA 3-cyl shape (≈ 77 % of peak
+ * at 2500, 83 % at 3000; T17 calibration against K7, R12).
  */
 export const KWID_ENGINE: EngineSpec = {
   torqueCurve: [
-    [850, 58],
-    [1500, 66],
-    [2000, 72],
-    [2500, 77],
-    [3000, 82],
-    [3500, 86.5],
-    [4000, 90.5],
+    [850, 55],
+    [1500, 61],
+    [2000, 66],
+    [2500, 71],
+    [3000, 76.5],
+    [3500, 83],
+    [4000, 89.5],
     [4250, 92],
     [4500, 91.5],
     [5000, 89.5],
@@ -403,7 +408,7 @@ export const KWID_GEARBOX: GearboxSpec = {
   ratios: [3.769, 2.048, 1.29, 0.949, 0.791],
   reverseRatio: 3.09,
   finalDrive: 4.214,
-  efficiency: 0.9, // FWD manual transaxle + CV joints (calibration lever, §4.7)
+  efficiency: 0.88, // FWD manual transaxle + CV joints (T17: §4.7 range floor)
   shiftUpRpm: [2400, 5900],
   shiftDownRpm: [1300, 2600],
   hysteresisRpm: 500,
@@ -569,7 +574,10 @@ export const CARS: Record<CarId, CarSpec> = {
     wheelInertiaFront: 0.55, // R9: 165/70 R14 on steel + cover, disc (design §4.1)
     wheelInertiaRear: 0.5, // drum
     inertia: [850, 1000, 270], // pitch / yaw / roll scaled from the Tesla (design §4.2)
-    dragArea: 0.74, // Cd ≈ 0.37 × ≈ 2.0 m² (R11)
+    // Cd ≈ 0.40 × ≈ 2.0 m² (R11, T17). Above the 0.74 estimate because the
+    // shared rolling-resistance term dissipates nothing on rolling wheels, so
+    // drag alone sets vmax (K6).
+    dragArea: 0.8,
     liftArea: -0.1, // tall body, no flat floor: slight lift
     chassisContacts: KWID_CONTACTS,
     hoodY: 1.17,
@@ -585,7 +593,7 @@ export const CARS: Record<CarId, CarSpec> = {
       rRebound: 1850,
       rArb: 2.5, // twist-beam torsion
       rPreload: 0,
-      tireMu: 0.7, // economy 165 tire: 0.70–0.90 g lateral limit (R19)
+      tireMu: 0.74, // economy 165 tire: 0.70–0.90 g lateral limit (R19)
       tireVertStiff: 185,
       tireVertDamp: 600,
       tireLoadSens: 0.15,
