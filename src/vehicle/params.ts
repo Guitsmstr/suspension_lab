@@ -11,6 +11,8 @@ export interface ParamSpec {
   step: number;
   def: number;
   group: string;
+  /** UI control: 'range' slider (default) or 0/1 'toggle' checkbox. */
+  kind?: 'range' | 'toggle';
 }
 
 export type ParamValues = Record<string, number>;
@@ -227,6 +229,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 1,
     def: 0,
     group: 'Ayudas a la conducción',
+    kind: 'toggle',
   },
   {
     key: 'aidTcs',
@@ -237,6 +240,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 1,
     def: 0,
     group: 'Ayudas a la conducción',
+    kind: 'toggle',
   },
   {
     key: 'aidEsp',
@@ -247,6 +251,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 1,
     def: 0,
     group: 'Ayudas a la conducción',
+    kind: 'toggle',
   },
 ];
 

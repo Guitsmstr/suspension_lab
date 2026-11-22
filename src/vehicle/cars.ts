@@ -635,7 +635,7 @@ export const CARS: Record<CarId, CarSpec> = {
       cutDuck: 0.55,
       synth: { order: 1.5, halfOrderMix: 0.35, rockDepthIdle: 0.5, gain: 0.5 },
     },
-    hud: LEGACY_HUD,
+    hud: { tachMinRpm: 850, tachMaxRpm: 6200, redZoneRpm: 5600 },
   },
 };
 

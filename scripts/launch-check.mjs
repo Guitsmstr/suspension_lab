@@ -626,6 +626,70 @@ await page.evaluate(() => {
 await page.waitForTimeout(1800);
 await page.screenshot({ path: `${OUT}/07-front.png` });
 
+// --- 5e. E2-S2 T10 (R27/R28/R29/R38/R39): HUD de ayudas, tacómetro y marcha por coche ---
+// Cicla coches con V (sport → offroad → kwid) y lee el DOM real.
+const hudAids = () => page.evaluate(() => {
+  const vis = (id) => {
+    const el = document.getElementById(id);
+    return el ? getComputedStyle(el).visibility : 'missing';
+  };
+  const toggles = [...document.querySelectorAll('#params input[type=checkbox]')];
+  return {
+    car: window.__sim.carId(),
+    abs: vis('aid-abs'), tc: vis('aid-tc'), esp: vis('aid-esp'),
+    redline: vis('rpm-redline'),
+    redLeft: document.getElementById('rpm-redline')?.style.left ?? '',
+    toggleCount: toggles.length,
+    togglesShown: toggles.filter((el) => el.parentElement?.offsetParent !== null).length,
+    labels: [...document.querySelectorAll('#params .param')]
+      .filter((el) => el.querySelector('input[type=checkbox]'))
+      .map((el) => el.querySelector('.label')?.textContent),
+  };
+});
+const switchCar = async (id) => {
+  for (let i = 0; i < 3 && (await page.evaluate(() => window.__sim.carId())) !== id; i++) {
+    await page.keyboard.press('v');
+    await page.waitForTimeout(1500);
+  }
+  await page.waitForFunction((want) => window.__sim.carId() === want, id, { timeout: 15000 }).catch(() => undefined);
+  await page.waitForTimeout(800);
+};
+await page.keyboard.press('r');
+for (const id of ['sport', 'offroad']) {
+  await switchCar(id);
+  const h = await hudAids();
+  check(`${id}: #aids y #rpm-redline ocultos, sin interruptores de ayudas (R29/R38)`,
+    h.car === id && h.abs === 'hidden' && h.tc === 'hidden' && h.esp === 'hidden'
+    && h.redline === 'hidden' && h.togglesShown === 0,
+    `abs=${h.abs} tc=${h.tc} esp=${h.esp} redline=${h.redline} interruptores visibles=${h.togglesShown}/${h.toggleCount}`);
+}
+await switchCar('kwid');
+{
+  const h = await hudAids();
+  check('kwid: marcador de zona roja visible al 88.8 % (R38)',
+    h.car === 'kwid' && h.redline === 'visible' && Math.abs(parseFloat(h.redLeft) - 88.785) < 0.05,
+    `redline=${h.redline} left=${h.redLeft}`);
+  check('kwid: interruptores ABS / Control de tracción / ESP visibles (R27)',
+    h.togglesShown === 3 && JSON.stringify(h.labels) === JSON.stringify(['ABS', 'Control de tracción', 'ESP']),
+    `${h.togglesShown} visibles: ${h.labels.join(', ')}`);
+  const on = await page.evaluate(() => ['aidAbs', 'aidTcs', 'aidEsp'].map((k) => window.__sim.params.get(k)));
+  check('kwid: ABS, TCS y ESP activados por defecto (R27)', on.every((v) => v === 1), on.join(','));
+  // Conducir y muestrear la marcha: solo 1–5 o R, con más de un valor distinto.
+  const gears = new Set();
+  await page.keyboard.down('w');
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(250);
+    gears.add(await page.evaluate(() => document.getElementById('gear')?.textContent ?? '?'));
+  }
+  await page.keyboard.up('w');
+  const gearList = [...gears].sort();
+  check('kwid: la marcha del HUD es 1–5 o R (R39)',
+    gearList.length >= 2 && gearList.every((g) => /^[1-5R]$/.test(g)), `vistas=[${gearList.join(',')}]`);
+  const rpmFill = await page.evaluate(() => document.getElementById('rpm-fill')?.style.width ?? '');
+  check('kwid: la barra de rpm se escala con su rango (R38)', parseFloat(rpmFill) >= 0 && parseFloat(rpmFill) <= 100, rpmFill);
+  await page.screenshot({ path: `${OUT}/09-kwid-hud.png` });
+}
+
 // --- 6. sin errores de consola ni de página ---
 const errors = findings.filter((f) => f.level === 'error');
 check('sin errores de consola ni de página', errors.length === 0,

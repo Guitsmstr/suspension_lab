@@ -146,6 +146,23 @@ const browser = await chromium.launch({
     layout.miniRight <= 16 && layout.miniTop < 140 && layout.miniBottom < 400,
     `der=${layout.miniRight} sup=${layout.miniTop} inf=${layout.miniBottom}`);
 
+  // E2-S2 R28 (RNF-05): el indicador de ayudas (ABS/TC/ESP, medible aunque
+  // esté oculto con visibility) no se solapa con ningún control táctil.
+  const aidsRects = await page.evaluate(() => {
+    const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+    const aids = ['aids', 'aid-abs', 'aid-tc', 'aid-esp']
+      .map((id) => document.getElementById(id)).filter(Boolean).map(r);
+    const controls = [...document.querySelectorAll('#touch-controls [data-tc]')]
+      .filter((el) => el.offsetParent !== null).map(r);
+    return { aids, controls };
+  });
+  const overlaps = aidsRects.aids.flatMap((a) => aidsRects.controls.filter(
+    (c) => a.l < c.r && a.r > c.l && a.t < c.b && a.b > c.t));
+  const aidsBox = aidsRects.aids[0];
+  check('móvil: el indicador de ayudas no cubre los controles táctiles (R28)',
+    aidsRects.aids.length === 4 && aidsRects.controls.length > 0 && aidsBox.b - aidsBox.t > 0 && overlaps.length === 0,
+    `#aids=[${aidsBox.l.toFixed(0)},${aidsBox.t.toFixed(0)},${aidsBox.r.toFixed(0)},${aidsBox.b.toFixed(0)}] controles=${aidsRects.controls.length} solapes=${overlaps.length}`);
+
   // GAS táctil → throttle 1 en la sim
   await page.evaluate(() => window.__sim?.input.update?.(0.016));
   const gas = await page.locator('[data-tc="gas"]');

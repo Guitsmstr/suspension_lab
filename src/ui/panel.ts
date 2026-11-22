@@ -4,8 +4,10 @@
  * (frecuencia de balanceo y amortiguamiento crítico).
  */
 import { PARAM_SPECS, ParamStore, type ParamSpec } from '../vehicle/params';
-import { rideMetrics, FRONT_KINEMATICS, REAR_KINEMATICS } from '../vehicle/suspension';
+import { rideMetrics, FRONT_KINEMATICS, REAR_KINEMATICS, type AxleKinematics } from '../vehicle/suspension';
 import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR, type VehicleTelemetry } from '../vehicle/vehicle';
+import { LEGACY_HUD, type CarSpec, type HudSpec } from '../vehicle/cars';
+import { AID_LATCH_S, redlinePercent, tachFill } from './tach';
 
 function digitsFor(step: number): number {
   return step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
@@ -39,6 +41,13 @@ export class Panel {
   private readonly specByKey = new Map<string, ParamSpec>();
   private sprungFront = SPRUNG_MASS_FRONT;
   private sprungRear = SPRUNG_MASS_REAR;
+  private kinFront: AxleKinematics = FRONT_KINEMATICS;
+  private kinRear: AxleKinematics = REAR_KINEMATICS;
+  private hud: HudSpec = LEGACY_HUD;
+  /** Panel group header + toggles of the driver aids; hidden for cars without aids (R29). */
+  private readonly aidPanelEls: HTMLElement[] = [];
+  private readonly aidHudEls: Array<{ el: HTMLElement; key: 'aidAbs' | 'aidTcs' | 'aidEsp'; on: boolean }> = [];
+  private hudRedline: HTMLElement | null = null;
   private readonly wheelBars: Array<{ fill: HTMLElement; num: HTMLElement }> = [];
   private readonly statEls = new Map<string, HTMLElement>();
   private readonly tuneEls = new Map<string, HTMLElement>();
@@ -64,8 +73,11 @@ export class Panel {
         g.className = 'group';
         g.innerHTML = `<h2>${spec.group}</h2>`;
         container.appendChild(g);
+        if (spec.kind === 'toggle') this.aidPanelEls.push(g);
       }
-      container.appendChild(this.buildParam(spec));
+      const paramEl = this.buildParam(spec);
+      if (spec.kind === 'toggle') this.aidPanelEls.push(paramEl);
+      container.appendChild(paramEl);
     }
 
     this.buildTelemetry();
@@ -77,6 +89,16 @@ export class Panel {
     this.hudRpm = document.getElementById('rpm');
     this.hudRpmFill = document.getElementById('rpm-fill');
     this.hudSurface = document.getElementById('surface');
+    this.hudRedline = document.getElementById('rpm-redline');
+    const aidHud: Array<[string, 'aidAbs' | 'aidTcs' | 'aidEsp']> = [
+      ['aid-abs', 'aidAbs'],
+      ['aid-tc', 'aidTcs'],
+      ['aid-esp', 'aidEsp'],
+    ];
+    for (const [id, key] of aidHud) {
+      const el = document.getElementById(id);
+      if (el) this.aidHudEls.push({ el, key, on: false });
+    }
 
     document.getElementById('btn-reset')?.addEventListener('click', actions.onReset);
     document.getElementById('btn-pause')?.addEventListener('click', actions.onPause);
@@ -109,6 +131,23 @@ export class Panel {
 
     row.append(label, value);
 
+    if (spec.kind === 'toggle') {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = spec.def >= 0.5;
+      const text = (on: boolean): string => (on ? 'Activado' : 'Desactivado');
+      value.textContent = text(box.checked);
+      box.addEventListener('change', () => {
+        this.params.set(spec.key, box.checked ? 1 : 0);
+        value.textContent = text(box.checked);
+      });
+      wrap.append(row, box);
+      this.valueEls.set(spec.key, value);
+      this.inputEls.set(spec.key, box);
+      this.specByKey.set(spec.key, spec);
+      return wrap;
+    }
+
     const input = document.createElement('input');
     input.type = 'range';
     input.min = String(spec.min);
@@ -134,17 +173,47 @@ export class Panel {
       const spec = this.specByKey.get(key);
       if (!spec) continue;
       const v = this.params.get(key);
-      input.value = String(v);
       const value = this.valueEls.get(key);
+      if (spec.kind === 'toggle') {
+        input.checked = v >= 0.5;
+        if (value) value.textContent = input.checked ? 'Activado' : 'Desactivado';
+        continue;
+      }
+      input.value = String(v);
       if (value) value.textContent = `${fmt(v, digitsFor(spec.step))} ${spec.unit}`;
     }
     this.updateTuneSummary();
   }
 
-  /** Masas suspendidas del coche activo (métricas de balanceo). */
-  setSprungMasses(front: number, rear: number): void {
-    this.sprungFront = front;
-    this.sprungRear = rear;
+  /**
+   * Cold, once per car switch: shows the aid toggles only for cars with aids
+   * (R29), stores the tach range and positions the red-zone marker (R38).
+   */
+  setCar(spec: CarSpec): void {
+    for (const el of this.aidPanelEls) el.classList.toggle('hidden', spec.aids === null);
+    this.hud = spec.hud;
+    const red = redlinePercent(spec.hud);
+    if (this.hudRedline) {
+      if (red === null) {
+        this.hudRedline.style.visibility = 'hidden';
+      } else {
+        this.hudRedline.style.left = `${red}%`;
+        this.hudRedline.style.visibility = 'visible';
+      }
+    }
+    // Aid indicators belong to the previous car until telemetry says otherwise.
+    for (const a of this.aidHudEls) {
+      a.on = false;
+      a.el.style.visibility = 'hidden';
+    }
+  }
+
+  /** Masas suspendidas y cinemática del coche activo (métricas de balanceo). */
+  setRideModel(sprungF: number, sprungR: number, kinF: AxleKinematics, kinR: AxleKinematics): void {
+    this.sprungFront = sprungF;
+    this.sprungRear = sprungR;
+    this.kinFront = kinF;
+    this.kinRear = kinR;
     this.updateTuneSummary();
   }
 
@@ -206,8 +275,8 @@ export class Panel {
 
   private updateTuneSummary(): void {
     const p = this.params.values;
-    const front = rideMetrics(p.fSpring * 1000, p.fBump, p.fRebound, FRONT_KINEMATICS, this.sprungFront);
-    const rear = rideMetrics(p.rSpring * 1000, p.rBump, p.rRebound, REAR_KINEMATICS, this.sprungRear);
+    const front = rideMetrics(p.fSpring * 1000, p.fBump, p.fRebound, this.kinFront, this.sprungFront);
+    const rear = rideMetrics(p.rSpring * 1000, p.rBump, p.rRebound, this.kinRear, this.sprungRear);
 
     const write = (key: string, title: string, m: typeof front) => {
       const el = this.tuneEls.get(key);
@@ -275,7 +344,15 @@ export class Panel {
     if (this.hudGear) this.hudGear.textContent = t.gear <= 0 ? 'R' : String(t.gear);
     if (this.hudRpm) this.hudRpm.textContent = String(Math.round(t.rpm));
     if (this.hudRpmFill) {
-      this.hudRpmFill.style.width = `${Math.max(0, Math.min(100, (t.rpm / 6800) * 100))}%`;
+      this.hudRpmFill.style.width = `${tachFill(this.hud, t.rpm)}%`;
+    }
+    // Aid indicators: written only on state change (no per-frame style churn).
+    for (const a of this.aidHudEls) {
+      const on = t[a.key] < AID_LATCH_S;
+      if (on !== a.on) {
+        a.on = on;
+        a.el.style.visibility = on ? 'visible' : 'hidden';
+      }
     }
     if (this.hudSurface) this.hudSurface.textContent = SURFACE_BADGE[t.surface] ?? t.surface;
 
