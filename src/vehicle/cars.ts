@@ -396,7 +396,10 @@ export const CARS: Record<CarId, CarSpec> = {
       tireVertDamp: 700,
       tireLoadSens: 0.15,
       enginePower: 1.65,
-      driveBias: 0.5,
+      // D13 retune: 0.5 → 0.57. With the rotation term counted once the
+      // big grass power drift recovered only by artificial yaw damping; a
+      // touch more front drive keeps the counter-steer recovery (T7a).
+      driveBias: 0.57,
       brakeStrength: 1.15,
       steerLock: 32,
     },
@@ -452,12 +455,12 @@ export const CARS: Record<CarId, CarSpec> = {
       fSpring: 24,
       fBump: 2800,
       fRebound: 4300,
-      fArb: 8,
+      fArb: 6, // D13 retune (T7a): 8 → 6, total roll stiffness kept (6 + 10)
       fPreload: 12,
       rSpring: 27,
       rBump: 2700,
       rRebound: 4100,
-      rArb: 8,
+      rArb: 10, // D13 retune (T7a): 8 → 10, restores mid-corner understeer
       rPreload: 12,
       tireMu: 0.95,
       tireVertStiff: 170,
@@ -466,7 +469,8 @@ export const CARS: Record<CarId, CarSpec> = {
       enginePower: 1.15,
       driveBias: 0.5,
       brakeStrength: 1.1,
-      steerLock: 38,
+      steerLock: 30, // D13 retune (T7a): 38 → 30, pickup-like lock; was 38 to
+      // compensate the doubled turning slip
     },
     suspension: {
       front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },

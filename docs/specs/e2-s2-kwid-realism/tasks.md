@@ -133,7 +133,7 @@
 
 ### W5
 
-- [ ] **T7a — Fix double-counted rotation in wheel velocity (all cars), retune Tesla/4x4, re-baseline parity** `[opus]`
+- [x] **T7a — Fix double-counted rotation in wheel velocity (all cars), retune Tesla/4x4, re-baseline parity** `[opus]`
   - Files: `src/vehicle/vehicle.ts` (wheel-centre velocity starts from `this.velocity`, not `vAttach`), `src/vehicle/cars.ts` (Tesla/4x4 presets only if a behavioural scenario needs it), `scripts/fixtures/e2s2-parity.ts` and the `GOLDEN_*` arrays in `scripts/zero-alloc-workload.ts` (re-captured once, with provenance comments).
   - Work: amended R41 and ADR D13. Apply the one-line fix. Retune the Tesla/4x4 presets minimally until every pre-existing behavioural scenario passes again (balance understeer, counter-steer recovery, etc.), keeping their character. Then re-capture the fixtures on the corrected tree. Done on a tree WITHOUT the uncommitted T7 Kwid changes (stash them first, restore after).
   - Covers: R41 (amended), R42, R43. Evidence: before/after Tesla and 4x4 turning radius at full lock and 2 m/s; every pre-existing scenario PASS; new parity `mismatches: none`; D8 golden PASS; heap Δ = 0 B.

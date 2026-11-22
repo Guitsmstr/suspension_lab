@@ -894,8 +894,11 @@ export class Vehicle {
       st.arbForce = fArb;
 
       // --- velocidad del centro de la rueda ---
+      // Starts from the chassis velocity: vAttach already contains
+      // ω × (pAttach − pos), so starting from it double-counted the body
+      // rotation and roughly doubled turning slip (D13).
       this.vWheel
-        .copy(this.vAttach)
+        .copy(this.velocity)
         .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
         .addScaledVector(this.upWorld, st.sdot);
 
