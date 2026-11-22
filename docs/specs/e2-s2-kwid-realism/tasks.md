@@ -261,7 +261,7 @@
 
 ### W9
 
-- [ ] **T18 — Determinism, allocation tripwire and final parity** `[sonnet]`
+- [x] **T18 — Determinism, allocation tripwire and final parity** `[sonnet]`
   - Files: `scripts/physics-smoke.ts` (K20, K21 final), `scripts/zero-alloc-workload.ts` (`runKwidAidsWorkload`), `scripts/zero-alloc-scan.ts` if regions are missing.
   - Work: design §8.5 and K20–K22: gauntlet twice with equal hashes; N = 9000 Kwid substeps with all aids and shifts active, zero `heapUsed` delta over 3 reps under `--expose-gc`. The D8 Tesla workload and GOLDEN stay untouched.
   - Covers: R41, R42, R43, R44, R45. Evidence: `pnpm test` quoted; `pnpm check:launch` and `pnpm check:touch` quoted; `./scripts/validate.sh` output quoted.

@@ -43,7 +43,7 @@ import { SmallSurfaceIndex, sharedSurfaceIndex } from '../src/world/surfaceIndex
 import { SURFACE_MU, surfaceAtLegacy, surfaceInfoAt, type SurfaceInfo } from '../src/world/surface';
 import { runZeroAllocScan, ZERO_ALLOC_REGION_COUNT } from './zero-alloc-scan';
 import { ENGINE_LOOPS } from '../src/audio/gameAudio';
-import { runZeroAllocWorkload } from './zero-alloc-workload';
+import { runZeroAllocWorkload, runKwidAidsWorkload, runKwidGauntlet, makeKwidVehicle, newKwidCov } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
 
 // El script se ejecuta con node, fuera del navegador
@@ -1634,6 +1634,26 @@ console.log('\n▶ Barrido estático de asignaciones en la vía caliente (Layer 
 // Requiere `node --predictable --expose-gc --allow-natives-syntax` (ver `pnpm test`).
 console.log('\n▶ Carga N/M con trampa de asignaciones + paridad (Layer B)');
 runZeroAllocWorkload((name, ok, detail) => check(name, ok, detail));
+
+// ---------------- E2-S2 T18: Kwid determinism (K20) + aids allocation tripwire (K22) ----------------
+// K20 (R42): the Kwid aids gauntlet (0-100 shifts, ABS stop, grass launch, sine-with-dwell
+// ESP, hill hold) run twice on fresh vehicles gives identical per-second state hashes.
+// K22 (R43): the same gauntlet as a 9000-substep zero-heapUsed workload (needs --expose-gc).
+console.log('\n▶ E2-S2 T18: Kwid determinism (K20) and aids allocation tripwire (K22)');
+{
+  const gauntletHashes = (): string[] => {
+    const out: string[] = [];
+    runKwidGauntlet(makeKwidVehicle(), newKwidCov(), (veh) => { out.push(stateHash(veh)); });
+    return out;
+  };
+  const a = gauntletHashes();
+  const b = gauntletHashes();
+  const same = a.length === 30 && a.length === b.length && a.every((h, i) => h === b[i]);
+  check('K20 Kwid aids gauntlet twice: 30 per-second state hashes identical (R42)', same,
+    `${a.length} hashes, final ${a[a.length - 1]} / ${b[b.length - 1]}`);
+  check('K20 teeth: hashes differ along the run (not a constant)', new Set(a).size > 20, `${new Set(a).size} distinct`);
+}
+runKwidAidsWorkload((name, ok, detail) => check(name, ok, detail));
 
 // ---------------- E3-S1 · GAP-3: historial con sobrescritura de la más antigua ----------------
 // El run M=360 retiene ~181 muestras vivas (evicción a 3 s) y nunca ejecuta
