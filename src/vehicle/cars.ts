@@ -565,7 +565,14 @@ export const CARS: Record<CarId, CarSpec> = {
     brakes: LEGACY_BRAKES,
     tire: LEGACY_TIRE,
     aids: null,
-    engineAudio: LEGACY_ENGINE_AUDIO,
+    engineAudio: {
+      rpmIdle: 850,
+      rpmMax: 6200,
+      rateMin: 850 / 2400,
+      rateSpan: 5350 / 2400,
+      cutDuck: 0.55,
+      synth: { order: 1.5, halfOrderMix: 0.35, rockDepthIdle: 0.5, gain: 0.5 },
+    },
     hud: LEGACY_HUD,
   },
 };
