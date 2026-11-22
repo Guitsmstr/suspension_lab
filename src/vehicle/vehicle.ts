@@ -518,6 +518,7 @@ export class Vehicle {
     this.brakeShareRear = spec.brakes.shareRear;
     this.handbrakeTorque = spec.brakes.handbrakeTorque;
     this.tireMuLongScale = spec.tire.muLongScale;
+    this.drivetrain.configure(spec.engine, spec.gearbox);
 
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
 

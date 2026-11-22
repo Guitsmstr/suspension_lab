@@ -79,7 +79,7 @@
 
 ### W2
 
-- [ ] **T3 — Data-driven drivetrain core (legacy path)** `[opus]`
+- [x] **T3 — Data-driven drivetrain core (legacy path)** `[opus]`
   - Files: `src/vehicle/drivetrain.ts`, `src/vehicle/vehicle.ts` (call `configure` in `setCar`).
   - Work: `Drivetrain.configure(engine, gearbox)` on the cold path; torque curve, ratios, idle, redline, shift thresholds, cooldown, engine-brake coefficient all read from data. Behavior for legacy data is the exact legacy expression order (design §3.1, §8.3). No new mechanics yet.
   - Covers: R1, R5, R40, R41. Evidence: K21 bit-exact; D8 GOLDEN; `pnpm test`.
