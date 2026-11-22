@@ -115,11 +115,21 @@
   - Covers: R37 (map), R40, R41. Evidence: unit output quoted; `pnpm test`.
   - Commit: `refactor(audio): drive engine rate from per-car engine audio data`
 
-- [ ] **T14 [P] — Blender: Outsider add-ons and materials** `[opus]`
+- [x] **T14 [P] — Blender: Outsider add-ons and materials** `[opus]`
   - Files: `modeling/cars/kwid_outsider.blend`.
   - Work: design §6 step 3 and parts table: `Cladding`, `SkiFront/Rear`, `RoofBars` (+ Citron accents), `Glass`, lamps, `Grille`/`Mirrors`/`Handles`; Vermelho Fogo `Paint`; flat materials, no textures, no badges/text; at most 50 k triangles.
   - Covers: R31, R32, R35. Evidence: `look` screenshots; node and material name list quoted (no brand strings); triangle count quoted.
   - Commit: `feat(assets): add Outsider cladding, skis, roof bars and materials to Kwid body`
+  - Evidence (2026-11-22):
+    - Rebuild: the embedded text `kwid_outsider_t14.py` runs once on the T13 state (right after `kwid_fit.py`). `LEEME` has a T14 section. All parts are separate objects at the origin with identity transforms, in the T13 frame.
+    - Objects (tris) and materials: `Body` 9 560 (`Paint`, `Interior`, `PlasticBlack` for the wipers) · `Cladding` 10 340 (`PlasticBlack`) · `Glass` 2 837 (`GlassTint`) · `Grille` 809 (`Grille`) · `Handles` 952 · `Mirrors` 830 (both `PlasticBlack`) · `LightsFront` 1 984 (`LampClear`, `LampDRL`) · `LightsRear` 1 411 (`LampRed`) · `RoofBars` 798 (`SkiSilver`, `AccentCitron`) · `SkiFront` 408 · `SkiRear` 180 (both `SkiSilver`). `Proxy_*` are not exported.
+    - Background read-back of the saved file: `READBACK L 3.7310 W(no mirrors) 1.5790 W(mirrors) 1.8412 H 1.4810` · `READBACK OH front 0.7040 rear 0.6040; ground clearance 0.1850` · `READBACK arch min radius (tyre band) FL 0.4300 FR 0.4300 RL 0.4296 RR 0.4296` (vertices and face centres with |x| 0.61–0.775 above the hub; ≥ 0.413) · `READBACK tris 30109` · `READBACK images 0 brand hits []` · `READBACK tex nodes [] nodes ['BSDF_PRINCIPLED', 'OUTPUT_MATERIAL']`.
+    - Materials (Principled only, no textures): `Paint` #A8161C in a satin finish (metallic 0.25, roughness 0.38, coat 0.25 with coat roughness 0.18), `GlassTint` (alpha 0.65, blended), `LampDRL` (emission 2.5), `LampRed` (faint emission), `SkiSilver`, `AccentCitron` #C8D400, `PlasticBlack` (roughness 0.8), `Grille`, `LampClear`, `Interior`.
+    - Glass: the windscreen and the four side windows get new panes. Rays cast along each window normal find the enclosed openings; a quadratic sheet is fitted to the surrounding frame and tucked 6–8 mm behind the frame skin. The panes are then merged at 3° and triangulated. The Tripo backlight is kept.
+    - Waviness: two measures, and the geometry is not touched. The paint finish is satin, and the `Paint` corners carry bilateral-smoothed custom normals (radius 0.28 m, 24° crease guard). The dimensions above are unchanged.
+    - Outsider parts: the Tripo roof rails were recoloured silver, with a Citron insert on the straight outer face. The Tripo lower front guard became `SkiFront`. `SkiRear` is a conforming silver insert on the rear bumper bar, kept inside the rear tip. `Cladding` collects the black wells, sills, bumpers and underbody, and adds modelled arch flares (65 mm, clamped to the 1.579 width), door protectors, and arch liners with inboard walls. Wrongly tagged roof, wheel-well and handle-recess faces were re-tagged. The asymmetric Tripo rear-door ovals were removed and their holes filled. The handles are symmetric copies of the front pull handle. No badges, logos or text.
+    - Screenshots (`look`, material preview, with the T15 wheels linked temporarily and not saved): 4 angles, an oblique set, and close-ups of the front, the roof bars and the glass.
+    - For T16: export every mesh object except `Proxy_*`, with `export_yup`, `export_texcoords=False` and normals on, so that the custom normals carry the paint smoothing. A trial export (scratchpad only) is 834 368 B (≤ 900 KB) with nodes `Body,Glass,LightsFront,LightsRear,Grille,Mirrors,Handles,RoofBars,SkiFront,Cladding,SkiRear`. It uses `KHR_materials_clearcoat` (Paint) and `KHR_materials_emissive_strength` (LampDRL), `GlassTint` is `BLEND`, and there are no images.
 
 ### W3
 
