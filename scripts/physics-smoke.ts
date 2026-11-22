@@ -10,8 +10,9 @@
  */
 import * as THREE from 'three';
 import { ParamStore } from '../src/vehicle/params';
-import { CAR_ORDER, CARS, type CarSpec } from '../src/vehicle/cars';
-import { Vehicle, buildCornerDefs } from '../src/vehicle/vehicle';
+import { CAR_ORDER, CARS, type CarSpec, type CarId } from '../src/vehicle/cars';
+import { E2S2_PARITY } from './fixtures/e2s2-parity';
+import { Vehicle, buildCornerDefs, type TerrainSampler } from '../src/vehicle/vehicle';
 import { Terrain } from '../src/world/terrain';
 import { ObstacleField } from '../src/world/obstacles';
 import {
@@ -46,7 +47,7 @@ import { runZeroAllocWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
 
 // El script se ejecuta con node, fuera del navegador
-declare const process: { exit(code: number): never; cwd(): string };
+declare const process: { exit(code: number): never; cwd(): string; argv: string[] };
 
 const DT = 1 / 300;
 const NO_INPUT = { throttle: 0, brake: 0, steer: 0, handbrake: false };
@@ -124,6 +125,160 @@ function scenario(name: string, fn: (params: ParamStore, terrain: Terrain, v: Ve
   v.setSpawn(0, 0);
   fn(params, terrain, v);
 }
+
+// ---------------------------------------------------------------- E2-S2 T1: parity baseline (R41/R42)
+// stateHash: FNV-1a over the raw IEEE-754 bits of the sim state, as two
+// independent 32-bit lanes (Math.imul) printed as 16 hex digits. Runs outside
+// Vehicle.step, so it is not subject to the zero-allocation rule.
+const PARITY_F64 = new Float64Array(1);
+const PARITY_U32 = new Uint32Array(PARITY_F64.buffer);
+
+export function stateHash(v: Vehicle): string {
+  let a = 0x811c9dc5 | 0;
+  let b = 0x9e3779b1 | 0;
+  const mix = (x: number): void => {
+    PARITY_F64[0] = x;
+    for (let k = 0; k < 2; k++) {
+      const w = PARITY_U32[k];
+      a = Math.imul(a ^ w, 0x01000193);
+      b = Math.imul(b ^ w, 0x01000193);
+    }
+  };
+  mix(v.position.x); mix(v.position.y); mix(v.position.z);
+  mix(v.quaternion.x); mix(v.quaternion.y); mix(v.quaternion.z); mix(v.quaternion.w);
+  mix(v.velocity.x); mix(v.velocity.y); mix(v.velocity.z);
+  mix(v.omega.x); mix(v.omega.y); mix(v.omega.z);
+  for (const st of v.cornerStates) {
+    mix(st.s); mix(st.sdot); mix(st.wheelOmega); mix(st.kappa); mix(st.alpha); mix(st.tireLoad);
+  }
+  mix(v.telemetry.rpm);
+  mix(v.telemetry.gear);
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+}
+
+type ParityTerrainId = 'flat' | 'world';
+const PARITY_SEQS = ['accel', 'brake', 'corner', 'balance', 'reverse', 'handbrake'] as const;
+type ParitySeq = (typeof PARITY_SEQS)[number];
+const PARITY_CARS = ['sport', 'offroad'] as const;
+
+const FLAT_TERRAIN: TerrainSampler = { heightAt: () => 0 };
+
+function parityRun(car: CarId, terr: ParityTerrainId, seq: ParitySeq): string[] {
+  const params = new ParamStore();
+  params.applyPreset(CARS[car].preset);
+  const terrain: TerrainSampler = terr === 'flat' ? FLAT_TERRAIN : new Terrain(params);
+  const v = new Vehicle(params, terrain, undefined, car);
+  let yaw = 0;
+  if (terr === 'flat') {
+    v.setSpawn(0, 0, 0);
+  } else {
+    const s = trackSpawn(TRACKS.monaco);
+    yaw = s.yaw;
+    v.setSpawn(s.x, s.z, yaw);
+  }
+  const fx = Math.sin(yaw);
+  const fz = Math.cos(yaw);
+  const launch = (speed: number): void => {
+    v.velocity.set(fx * speed, 0, fz * speed);
+  };
+  const out: string[] = [];
+  const seconds = (n: number, inp: Input | ((t: number) => Input)): void => {
+    const steps = Math.round(n / DT);
+    for (let i = 0; i < steps; i++) {
+      v.step(DT, typeof inp === 'function' ? inp(i * DT) : inp);
+      if ((i + 1) % 300 === 0) out.push(stateHash(v));
+    }
+  };
+  switch (seq) {
+    case 'accel':
+      seconds(12, { ...NO_INPUT, throttle: 1 });
+      break;
+    case 'brake':
+      launch(30);
+      seconds(8, { ...NO_INPUT, brake: 1 });
+      break;
+    case 'corner':
+      launch(15);
+      seconds(4, { throttle: 0.3, brake: 0, steer: 0.3, handbrake: false });
+      break;
+    case 'balance':
+      launch(12);
+      seconds(2, (t) => ({ throttle: 0.25, brake: 0, steer: t < 0.5 ? 0 : 0.25, handbrake: false }));
+      break;
+    case 'reverse':
+      seconds(1, NO_INPUT);
+      seconds(3, { ...NO_INPUT, brake: 1 });
+      break;
+    case 'handbrake':
+      launch(15);
+      seconds(3, (t) => ({ throttle: 0.5, brake: 0, steer: t < 0.5 ? 0 : 0.5, handbrake: t >= 0.5 && t < 1.5 }));
+      break;
+  }
+  return out;
+}
+
+/** Pre-story Kwid metrics (flat ground, full throttle) — the R9 comparison baseline. */
+function kwidBaseline(): { zeroTo100: number; rpmRiseFirst: number; wheelSpinUp: number[] } {
+  const params = new ParamStore();
+  params.applyPreset(CARS.kwid.preset);
+  const v = new Vehicle(params, FLAT_TERRAIN, undefined, 'kwid');
+  v.setSpawn(0, 0, 0);
+  const inp = { ...NO_INPUT, throttle: 1 };
+  const rpm0 = v.telemetry.rpm;
+  let rpmAt: number | null = null;
+  let spin: number[] = [];
+  let zeroTo100 = -1;
+  const steps = Math.round(60 / DT);
+  for (let i = 0; i < steps; i++) {
+    v.step(DT, inp);
+    const t = (i + 1) * DT;
+    if (rpmAt === null && i + 1 === Math.round(0.25 / DT)) rpmAt = v.telemetry.rpm;
+    if (spin.length === 0 && i + 1 === Math.round(0.5 / DT)) spin = v.cornerStates.map((s) => s.wheelOmega);
+    if (zeroTo100 < 0 && v.telemetry.speedKph >= 100) { zeroTo100 = t; break; }
+  }
+  return { zeroTo100, rpmRiseFirst: ((rpmAt ?? rpm0) - rpm0) / 0.25, wheelSpinUp: spin };
+}
+
+if (process.argv.includes('--capture-parity')) {
+  const lines: string[] = [];
+  lines.push('// GENERATED by `node --predictable ... .smoke/physics-smoke.js --capture-parity` on the');
+  lines.push('// UNMODIFIED pre-E2-S2 tree (T1). Do not hand-edit. Keys: car/terrain/sequence; one hash per 1 s.');
+  lines.push('export const E2S2_PARITY: Record<string, readonly string[]> = {');
+  for (const car of PARITY_CARS) {
+    for (const terr of ['flat', 'world'] as const) {
+      for (const seq of PARITY_SEQS) {
+        lines.push(`  '${car}/${terr}/${seq}': ${JSON.stringify(parityRun(car, terr, seq))},`);
+      }
+    }
+  }
+  lines.push('};');
+  const kb = kwidBaseline();
+  lines.push('');
+  lines.push('/** Pre-story Kwid metrics (flat, full throttle): R9 baseline, informational (not asserted). */');
+  lines.push(`export const E2S2_KWID_BASELINE = ${JSON.stringify(kb)};`);
+  console.log(lines.join('\n'));
+  process.exit(0);
+}
+
+scenario('E2-S2 parity: Tesla/4x4 state hashes match the pre-story golden (R41)', () => {
+  let total = 0;
+  let bad = 0;
+  const firstBad: string[] = [];
+  for (const car of PARITY_CARS) {
+    for (const terr of ['flat', 'world'] as const) {
+      for (const seq of PARITY_SEQS) {
+        const key = `${car}/${terr}/${seq}`;
+        const got = parityRun(car, terr, seq);
+        const want = E2S2_PARITY[key] ?? [];
+        total += want.length;
+        let ok = got.length === want.length;
+        for (let i = 0; ok && i < want.length; i++) ok = got[i] === want[i];
+        if (!ok) { bad++; firstBad.push(key); }
+      }
+    }
+  }
+  check('all 24 sequences hash bit-exactly', bad === 0 && total > 0, `${total} checkpoints, mismatches: ${firstBad.join(', ') || 'none'}`);
+});
 
 // ---------------------------------------------------------------- 1. reposo
 scenario('Estabilización en reposo', (_p, terrain, v) => {

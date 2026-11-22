@@ -24,7 +24,9 @@
 | W9 | T18 | Determinism, alloc, final parity |
 | W10 | T19 | ADRs, backlog, evidence |
 
-`[P]` tasks in one wave touch disjoint file sets. Where two share `scripts/physics-smoke.ts`, each adds its own clearly delimited section; rebase conflicts are mechanical.
+`[P]` tasks in one wave touch disjoint file sets.
+
+**Blender tasks (T13–T15) and git.** `.blend`/`.blend1` are gitignored by design (D12: authoring sources live untracked in the main checkout's `modeling/cars/`). T13–T15 therefore run in the main checkout, never in a worktree, using the user's live Blender through the MCP. Each one commits only its `tasks.md` tick and the evidence it quotes (dimension read-backs, triangle counts, material lists). The shipped artifacts (`kwid_body.glb`, `kwid_wheels.glb`) are committed by T16. The Blender tasks run one at a time (T13 → T15 → T14), because they share one Blender instance. Where two share `scripts/physics-smoke.ts`, each adds its own clearly delimited section; rebase conflicts are mechanical.
 
 ## Coverage mapping (R → tasks)
 
@@ -49,7 +51,7 @@
 
 ### W0
 
-- [ ] **T1 — Parity baseline: `stateHash` + golden fixture** `[sonnet]`
+- [x] **T1 — Parity baseline: `stateHash` + golden fixture** `[sonnet]`
   - Files: `scripts/physics-smoke.ts` (add exported-in-file `stateHash`, six scripted sequences, a `--capture-parity` mode), `scripts/fixtures/e2s2-parity.ts` (new, generated).
   - Work: FNV-1a 64 over IEEE-754 bits per design §8.1; Tesla and 4x4, flat and small-world terrain, 1 s checkpoints; also record pre-story Kwid metrics (0–100, rpm rise rate in 1st, wheel spin-up) as the R9 baseline. Capture on the unmodified tree; a smoke assertion compares against the fixture.
   - Covers: R41, R42 (basis). Evidence: capture-mode output quoted; `pnpm test` shows the new parity block green on the unmodified `src/`; `git diff --stat` shows no `src/` change.
@@ -64,7 +66,7 @@
   - Commit: `refactor(vehicle): per-car engine, gearbox, brake, tire and kinematics data with legacy constants`
 
 - [ ] **T13 [P] — Blender: fit the Tripo shell** `[opus]`
-  - Files: `modeling/cars/kwid_body.blend` (new, from `kwid_tripo.glb`); no `src/` change.
+  - Files: `modeling/cars/kwid_outsider.blend` (new, from `kwid_tripo.glb`); no `src/` change.
   - Work: design §6 steps 1–2. Non-uniform fit to 3.731 × 1.579 × 1.481 m, wheelbase 2.423, overhangs 0.704/0.604, origin at CoM, ground y = −0.557, +Z forward; split material regions (Paint, Glass, Lamps, PlasticBlack, Grille); flatten the grille centre and any logo/text. Arches at least `wheelRadius + 0.12`.
   - Covers: R30, R31 (shell), R32 (paint region). Evidence: `look` screenshots from 4 angles; dimension read-back via `execute_blender_code` quoted; `scripts/shot_car.mjs` frames saved.
   - Commit: `feat(assets): fit Kwid Tripo shell to OEM dimensions and split material regions`
@@ -96,7 +98,7 @@
   - Commit: `refactor(audio): drive engine rate from per-car engine audio data`
 
 - [ ] **T14 [P] — Blender: Outsider add-ons and materials** `[opus]`
-  - Files: `modeling/cars/kwid_body.blend`.
+  - Files: `modeling/cars/kwid_outsider.blend`.
   - Work: design §6 step 3 and parts table: `Cladding`, `SkiFront/Rear`, `RoofBars` (+ Citron accents), `Glass`, lamps, `Grille`/`Mirrors`/`Handles`; Vermelho Fogo `Paint`; flat materials, no textures, no badges/text; at most 50 k triangles.
   - Covers: R31, R32, R35. Evidence: `look` screenshots; node and material name list quoted (no brand strings); triangle count quoted.
   - Commit: `feat(assets): add Outsider cladding, skis, roof bars and materials to Kwid body`
