@@ -340,7 +340,9 @@ export const KWID_AIDS: AidsSpec = {
   abs: { lockSlip: 0.14, reapplySlip: 0.07, releaseRate: 60, applyRate: 3, minSpeed: 1.39 },
   tcs: { slip: 0.1, torqueGain: 4, torqueDownRate: 20, torqueUpRate: 2.5, brakeGain: 4000, brakeMax: 600 },
   esp: {
-    understeerGradient: 0.0015,
+    // Measured (T9): ESP-off ramp-steer at 60 km/h, 0.26–0.39 g → 0.00089–0.00096
+    // rad/(m/s²); the design's 0.0015 estimate read the near-neutral car as oversteer.
+    understeerGradient: 0.0009,
     muRef: 1.0,
     minSpeed: 4.17,
     osThr: 0.06,

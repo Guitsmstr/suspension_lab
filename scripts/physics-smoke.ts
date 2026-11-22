@@ -1275,9 +1275,10 @@ scenario('Los cambios cortan el par', () => {
 /**
  * Balance run shared by the per-car balance scenario and K13 (E2-S2): on the
  * Barranquilla straight at 12 m/s with a fixed 0.25 steer, returns the mean
- * front-minus-rear slip angle [°] over the last 0.5 s and the peak body slip β [rad].
+ * front-minus-rear slip angle [°] over the last 0.5 s, the peak body slip β [rad]
+ * and whether ESP intervened at any point (always false for cars without aids).
  */
-function balanceRun(p: ParamStore, terrain: Terrain, car: CarId): { meanDiff: number; peakBeta: number } {
+function balanceRun(p: ParamStore, terrain: Terrain, car: CarId): { meanDiff: number; peakBeta: number; espActive: boolean } {
   const s = trackSpawn(TRACKS.monaco);
   const fwdX = Math.sin(s.yaw);
   const fwdZ = Math.cos(s.yaw);
@@ -1291,8 +1292,10 @@ function balanceRun(p: ParamStore, terrain: Terrain, car: CarId): { meanDiff: nu
   let dSum = 0;
   let n = 0;
   let peakBeta = 0;
+  let espActive = v.telemetry.aidEsp === 0;
   for (let i = 0; i < Math.round(1.5 / DT); i++) {
     v.step(DT, { throttle: 0.25, brake: 0, steer: 0.25, handbrake: false });
+    if (v.telemetry.aidEsp === 0) espActive = true;
     if (i > Math.round(1 / DT)) {
       const aF = (Math.abs(v.cornerStates[0].alpha) + Math.abs(v.cornerStates[1].alpha)) / 2;
       const aR = (Math.abs(v.cornerStates[2].alpha) + Math.abs(v.cornerStates[3].alpha)) / 2;
@@ -1310,7 +1313,7 @@ function balanceRun(p: ParamStore, terrain: Terrain, car: CarId): { meanDiff: nu
       }
     }
   }
-  return { meanDiff: (dSum / Math.max(1, n)) * 180 / Math.PI, peakBeta };
+  return { meanDiff: (dSum / Math.max(1, n)) * 180 / Math.PI, peakBeta, espActive };
 }
 
 scenario('Balance en curva: subviraje en régimen medio', (p, _t, _v) => {
@@ -2350,10 +2353,26 @@ console.log('\n▶ E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9)');
     const speeds: number[] = [];
     let rpm025 = 0;
     let spin05: number[] = [];
+    // R24/R25: TCS and ESP must stay idle once the car is on its wheels. The
+    // run starts from the spawn drop (the car lands and bounces for ≈ 1 s with
+    // the driven wheels unloaded); that phase ends at the first 0.5 s with all
+    // four tires loaded, and activity before it is reported, not asserted.
+    let aidHits = 0;
+    let dropHits = 0;
+    let groundRun = 0;
+    let settledAt = -1;
     for (let i = 0; i < steps; i++) {
       const prevGear = v.telemetry.gear;
       v.step(DT, FULL);
       const tm = v.telemetry;
+      if (settledAt < 0) {
+        groundRun = v.cornerStates.every((st) => st.tireLoad > 0) ? groundRun + DT : 0;
+        if (groundRun >= 0.5) settledAt = (i + 1) * DT;
+      }
+      if (tm.aidTcs === 0 || tm.aidEsp === 0) {
+        if (settledAt < 0) dropHits++;
+        else aidHits++;
+      }
       const t = (i + 1) * DT;
       maxRpm = Math.max(maxRpm, tm.rpm);
       if (t100 < 0) maxRpmTo100 = Math.max(maxRpmTo100, tm.rpm);
@@ -2387,6 +2406,10 @@ console.log('\n▶ E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9)');
     band('K3 0–100 km/h', t100 < 0 ? Infinity : t100, 12.5, 15.5, 's');
     check('K3 max rpm below the limiter up to 100 km/h, ≥ 2 upshifts',
       maxRpmTo100 < ENG.limiterRpm && upshiftsTo100 >= 2, `${maxRpmTo100.toFixed(0)} rpm, ${upshiftsTo100} upshifts`);
+    check('K3 ESP/TCS never active on the wheels over the 180 s full-throttle run (R24, R25)',
+      settledAt > 0 && aidHits === 0 && v.telemetry.aidEsp === Infinity,
+      `${aidHits} active substeps after settling at ${settledAt.toFixed(2)} s ` +
+        `(spawn drop: ${dropHits} TCS substeps), ESP idle ${v.telemetry.aidEsp}`);
     check('R6 full throttle climbs 1→2→3→4→5 with no downshift',
       gears.join('') === '12345' && downshifts === 0, `${gears.join('→')}, ${downshifts} downshift(s)`);
     check('K4 each upshift cut (driveCut < 0.5) within 0.25 ± 0.03 s',
@@ -2649,13 +2672,16 @@ console.log('\n▶ E2-S2 T7: Kwid chassis (K1 OEM read-back, K10–K13)');
       `${best.toFixed(3)} g at ${bestV.toFixed(2)} m/s${wide ? `, ran wide (+6 m) at ${wide.toFixed(1)} s` : ''}`);
   }
 
-  // K13 (R20): the per-car balance run, Kwid default preset (aids land in T8).
+  // K13 (R20, R25): the per-car balance run, Kwid default preset (aids ON).
+  // ESP must leave the Kwid's mild limit understeer alone (front-saturation gate).
   {
     const params = new ParamStore();
     const terrain = new Terrain(params);
-    const { meanDiff, peakBeta } = balanceRun(params, terrain, 'kwid');
+    const { meanDiff, peakBeta, espActive } = balanceRun(params, terrain, 'kwid');
     check('K13 Kwid balance: understeer (aF − aR > 0.15°) and stable (β < 0.17 rad)',
       meanDiff > 0.15 && peakBeta < 0.17, `Δ=${meanDiff.toFixed(3)}°, β=${(peakBeta * 180 / Math.PI).toFixed(1)}°`);
+    check('K13 Kwid balance with aids ON: ESP stays idle (R25)', params.values.aidEsp === 1 && !espActive,
+      `aidEsp ${params.values.aidEsp}, ESP ${espActive ? 'intervened' : 'idle'}`);
   }
 }
 
@@ -2674,7 +2700,7 @@ console.log('\n▶ E2-S2 T8: driver aids (K14 ABS 100–0, K15 ABS on grass, K18
 
   interface BrakeStop {
     dist: number; time: number; longestLock: number; maxKappa: number; minFrontKappa: number;
-    absActive: boolean; meanYaw: number; aidsInf: boolean;
+    absActive: boolean; meanYaw: number; aidsInf: boolean; espTcsActive: boolean;
   }
   // Straight full-brake stop from v0 (optionally steering after 0.5 s).
   const brakeStop = (car: CarId, terrain: TerrainSampler, v0: number, abs: number, steer: number): BrakeStop => {
@@ -2691,6 +2717,7 @@ console.log('\n▶ E2-S2 T8: driver aids (K14 ABS 100–0, K15 ABS on grass, K18
     let t = 0, lockRun = 0, longestLock = 0, maxKappa = 0, minFrontKappa = 0, yawSum = 0, yawN = 0;
     let absActive = false;
     let aidsInf = true;
+    let espTcsActive = false;
     while (t < 12) {
       v.step(DT, { throttle: 0, brake: 1, steer: t < 0.5 ? 0 : steer, handbrake: false });
       t += DT;
@@ -2706,13 +2733,14 @@ console.log('\n▶ E2-S2 T8: driver aids (K14 ABS 100–0, K15 ABS on grass, K18
       }
       if (v.telemetry.aidAbs === 0) absActive = true;
       const tel = v.telemetry;
+      if (tel.aidEsp === 0 || tel.aidTcs === 0) espTcsActive = true;
       if (tel.aidAbs !== Infinity || tel.aidTcs !== Infinity || tel.aidEsp !== Infinity || tel.aidHsa !== Infinity) aidsInf = false;
       // Stopped (or the auto selector took R): the stop is over.
       if (sp < 0.05 || v.reversing) break;
     }
     return {
       dist: Math.hypot(v.position.x - x0, v.position.z - z0), time: t, longestLock, maxKappa, minFrontKappa,
-      absActive, meanYaw: yawN > 0 ? yawSum / yawN : 0, aidsInf,
+      absActive, meanYaw: yawN > 0 ? yawSum / yawN : 0, aidsInf, espTcsActive,
     };
   };
   const fmtStop = (r: BrakeStop): string =>
@@ -2730,6 +2758,8 @@ console.log('\n▶ E2-S2 T8: driver aids (K14 ABS 100–0, K15 ABS on grass, K18
     check('K14 ABS on: 100–0 km/h in 38–45 m (R22)', on.dist >= 38 && on.dist <= 45, fmtStop(on));
     check('K14 ABS on: no 50 ms window with |κ| > 0.30 above 5 km/h, ABS active (R23)',
       on.longestLock < LOCK_WINDOW && on.absActive, `${fmtStop(on)}, active ${on.absActive}`);
+    check('K14 / R25: ESP and TCS stay idle through the straight 100–0 stop', !on.espTcsActive,
+      `ESP/TCS ${on.espTcsActive ? 'intervened' : 'idle'}`);
     check('K14 teeth: ABS off locks the fronts (κ < −0.9) for > 50 ms and stops longer',
       off.minFrontKappa < -0.9 && off.longestLock > LOCK_WINDOW && off.dist > on.dist && !off.absActive,
       fmtStop(off));
@@ -2831,6 +2861,144 @@ console.log('\n▶ E2-S2 T8: driver aids (K14 ABS 100–0, K15 ABS on grass, K18
         CARS[car].aids === null && r.aidsInf && g.aidsInf && !r.absActive && h0 === h1,
         `100–0 ${r.dist.toFixed(1)} m, hash ${h0} / ${h1}`);
     }
+  }
+}
+
+// ---------------- E2-S2 T9: driver aids — traction control and ESP (K16, K17) ----------------
+// Design §5.3–5.4, §9. Kwid default preset (aids ON); each aid is also run
+// switched off and must show the failure it prevents ("teeth").
+console.log('\n▶ E2-S2 T9: driver aids (K16 traction control, K17 ESP)');
+{
+  const KW = CARS.kwid;
+  const GRASS_FLAT: TerrainSampler = { heightAt: () => 0, surfaceMuAt: () => 0.4, surfaceKindAt: () => 'grass' };
+  const kwidWith = (terrain: TerrainSampler, tcs: number, esp: number): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(KW.preset);
+    params.set('aidTcs', tcs);
+    params.set('aidEsp', esp);
+    const v = new Vehicle(params, terrain, undefined, 'kwid');
+    v.setSpawn(0, 0, 0);
+    return v;
+  };
+  /** Sets body and wheel speeds to `mps` straight ahead (+z), keeping the settled vertical state. */
+  const launchAt = (v: Vehicle, mps: number): void => {
+    v.velocity.z = mps;
+    for (const st of v.cornerStates) st.wheelOmega = mps / KW.wheelRadius;
+  };
+
+  // K16 (R24): full throttle from rest for 10 s. Excess wheel speed of the
+  // driven (front) wheels: (ωR − v) / max(v, 1.2); R24 allows ≤ 0.15 except
+  // for windows shorter than 0.5 s.
+  interface Launch { maxExcess: number; longest: number; tcsActive: boolean; dist: number }
+  const launch = (terrain: TerrainSampler, tcs: number): Launch => {
+    const v = kwidWith(terrain, tcs, 1);
+    run(v, 1, NO_INPUT);
+    const z0 = v.position.z;
+    let maxExcess = 0, overRun = 0, longest = 0, tcsActive = false;
+    for (let i = 0; i < Math.round(10 / DT); i++) {
+      v.step(DT, { throttle: 1, brake: 0, steer: 0, handbrake: false });
+      const sp = v.velocity.length();
+      let ex = 0;
+      for (let w = 0; w < 2; w++) ex = Math.max(ex, (v.cornerStates[w].wheelOmega * KW.wheelRadius - sp) / Math.max(sp, 1.2));
+      maxExcess = Math.max(maxExcess, ex);
+      overRun = ex > 0.15 ? overRun + DT : 0;
+      longest = Math.max(longest, overRun);
+      if (v.telemetry.aidTcs === 0) tcsActive = true;
+    }
+    return { maxExcess, longest, tcsActive, dist: v.position.z - z0 };
+  };
+  const fmtLaunch = (r: Launch): string =>
+    `max excess ${r.maxExcess.toFixed(3)}, longest > 0.15 ${r.longest.toFixed(2)} s, ` +
+    `TCS ${r.tcsActive ? 'active' : 'idle'}, ${r.dist.toFixed(1)} m in 10 s`;
+  {
+    const dry = launch(FLAT_TERRAIN, 1);
+    const grassOn = launch(GRASS_FLAT, 1);
+    const grassOff = launch(GRASS_FLAT, 0);
+    check('K16 dry, TCS on: excess ≤ 0.15 except windows < 0.5 s (R24)', dry.longest < 0.5, fmtLaunch(dry));
+    check('K16 grass, TCS on: excess ≤ 0.15 except windows < 0.5 s, TCS active (R24)',
+      grassOn.longest < 0.5 && grassOn.tcsActive, fmtLaunch(grassOn));
+    check('K16 teeth: grass, TCS off exceeds 0.15 for ≥ 0.5 s and covers less ground',
+      grassOff.longest >= 0.5 && !grassOff.tcsActive && grassOff.dist < grassOn.dist, fmtLaunch(grassOff));
+  }
+
+  // K17 (R25): sine with dwell (FMVSS 126 shape) at 80 km/h, no throttle:
+  // 0.7 Hz sine of amplitude 0.8, dwell 0.5 s at the second peak, then back
+  // to centre. ESP on must cut the peak |β| by > 3° against ESP off and bring
+  // |r| under 35 % of its peak (taken after the first reversal) 1 s after the
+  // steer input ends; ESP off must miss that (teeth). The design's handbrake
+  // yank does not provoke oversteer in this model (locked wheels keep their
+  // lateral force), so the stability test uses the regulatory manoeuvre.
+  interface Swd { peakBeta: number; peakR: number; rAfter: number; espActive: boolean; espBefore: boolean }
+  const sineWithDwell = (esp: number): Swd => {
+    const v = kwidWith(FLAT_TERRAIN, 1, esp);
+    run(v, 1, NO_INPUT); // settle the spawn drop first
+    launchAt(v, 80 / 3.6);
+    const A = 0.8, f = 0.7, w = 2 * Math.PI * f, t0 = 0.5, t34 = 0.75 / f, dwell = 0.5;
+    const tEnd = t0 + 1 / f + dwell;
+    let peakBeta = 0, peakR = 0, rAfter = NaN, espActive = false, espBefore = false;
+    const n = Math.round((tEnd + 1.5) / DT);
+    for (let i = 0; i < n; i++) {
+      const t = i * DT;
+      const tt = t - t0;
+      let steer = 0;
+      if (tt > 0 && tt < t34) steer = A * Math.sin(w * tt);
+      else if (tt >= t34 && tt < t34 + dwell) steer = -A;
+      else if (tt >= t34 + dwell && tt < 1 / f + dwell) steer = A * Math.sin(w * (tt - dwell));
+      v.step(DT, { throttle: 0, brake: 0, steer, handbrake: false });
+      const q = v.quaternion;
+      const fx = 2 * (q.x * q.z + q.w * q.y);
+      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+      const sp = Math.hypot(v.velocity.x, v.velocity.z);
+      if (sp > 0.5) peakBeta = Math.max(peakBeta, Math.acos(Math.max(-1, Math.min(1, (v.velocity.x * fx + v.velocity.z * fz) / sp))));
+      if (t > t0 + 0.5 / f) peakR = Math.max(peakR, Math.abs(v.omega.y));
+      if (i === Math.round((tEnd + 1) / DT)) rAfter = Math.abs(v.omega.y);
+      if (v.telemetry.aidEsp === 0) { espActive = true; if (t < t0) espBefore = true; }
+    }
+    return { peakBeta, peakR, rAfter, espActive, espBefore };
+  };
+  const deg = (r: number): string => `${(r * 180 / Math.PI).toFixed(1)}°`;
+  const fmtSwd = (r: Swd): string =>
+    `peak |β| ${deg(r.peakBeta)}, peak |r| ${r.peakR.toFixed(3)} rad/s, |r| 1 s after ${r.rAfter.toFixed(3)} rad/s ` +
+    `(${(r.rAfter / r.peakR * 100).toFixed(0)} %), ESP ${r.espActive ? 'active' : 'idle'}`;
+  {
+    const on = sineWithDwell(1);
+    const off = sineWithDwell(0);
+    check('K17 ESP on: peak |β| > 3° below ESP off, |r| 1 s after < 35 % of peak, ESP active (R25)',
+      on.peakBeta < off.peakBeta - (3 * Math.PI) / 180 && on.rAfter < 0.35 * on.peakR && on.espActive && !on.espBefore,
+      fmtSwd(on));
+    check('K17 teeth: ESP off still yaws ≥ 35 % of peak 1 s after the input', off.rAfter >= 0.35 * off.peakR && !off.espActive,
+      fmtSwd(off));
+  }
+
+  // K17 (R25): no intervention in a gentle 0.3 g corner at 40–100 km/h
+  // (steer stepped in after 0.5 s and held 5.5 s, P speed control on throttle).
+  {
+    const P0 = new ParamStore();
+    P0.applyPreset(KW.preset);
+    const lock = (P0.values.steerLock * Math.PI) / 180;
+    const Kus = KW.aids !== null ? KW.aids.esp.understeerGradient : 0;
+    const hits: string[] = [];
+    let latMin = Infinity, latMax = 0;
+    for (const kph of [40, 60, 80, 100]) {
+      const v0 = kph / 3.6;
+      const steer = ((KW.wheelbase + Kus * v0 * v0) * 0.3 * 9.81) / (v0 * v0) / lock;
+      const v = kwidWith(FLAT_TERRAIN, 1, 1);
+      run(v, 1, NO_INPUT);
+      launchAt(v, v0);
+      let active = false;
+      for (let i = 0; i < Math.round(6 / DT); i++) {
+        const sp = v.velocity.length();
+        v.step(DT, { throttle: Math.max(0, Math.min(1, 0.3 + 0.5 * (v0 - sp))), brake: 0, steer: i * DT >= 0.5 ? steer : 0, handbrake: false });
+        if (v.telemetry.aidEsp === 0 || v.telemetry.aidTcs === 0) active = true;
+      }
+      const lat = (v.telemetry.speed * Math.abs(v.omega.y)) / 9.81;
+      latMin = Math.min(latMin, lat);
+      latMax = Math.max(latMax, lat);
+      if (active) hits.push(`${kph} km/h`);
+    }
+    check('K17 gentle 0.3 g corner (40/60/80/100 km/h): ESP and TCS stay idle (R25)',
+      hits.length === 0 && latMin > 0.25 && latMax < 0.35,
+      `lateral ${latMin.toFixed(2)}–${latMax.toFixed(2)} g, active at ${hits.join(', ') || 'none'}`);
   }
 }
 

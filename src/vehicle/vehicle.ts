@@ -560,9 +560,10 @@ export class Vehicle {
     this.tireMuLongScale = spec.tire.muLongScale;
     this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius);
     for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
-    this.aids = spec.aids !== null ? new DriverAids(spec.aids, spec.mass, spec.wheelRadius) : null;
-
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
+    this.aids = spec.aids !== null
+      ? new DriverAids(spec.aids, spec.mass, spec.wheelRadius, spec.wheelbase, defs.map((d) => d.x))
+      : null;
 
     this.corners.length = 0;
     this.cornerStates.length = 0;
@@ -816,17 +817,26 @@ export class Vehicle {
     this.drivetrain.updateInto(dt, this.reversing ? reverseThrottle : input.throttle, drivenOmega, this.drivetrainCfg, this.drivetrainState);
     const dtv = this.drivetrainState;
     const aids = this.aids;
-    if (aids !== null) aids.preDrive(dt, P, input.brake, vMag, dtv.driveTorque, this.fwdWorld.y);
+    // TCS / ESP engine-torque reduction (design §5.1 hook 1). Cars without
+    // aids keep the raw drive torque (bit-exact legacy path).
+    let driveTorque = dtv.driveTorque;
+    if (aids !== null) {
+      aids.preDrive(
+        dt, P, input.brake, vMag, dtv.driveTorque, this.fwdWorld.y,
+        fwdSpeed, sigma, this.omega.y, steerInput, P.tireMu > 0 ? muEst / P.tireMu : 1, frontShare,
+      );
+      driveTorque *= aids.torqueFactor;
+    }
 
     splitAxleTorqueInto(
-      dtv.driveTorque * frontShare,
+      driveTorque * frontShare,
       this.cornerStates[0].wheelOmega,
       this.cornerStates[1].wheelOmega,
       this.driveTorques,
       0,
     );
     splitAxleTorqueInto(
-      dtv.driveTorque * (1 - frontShare),
+      driveTorque * (1 - frontShare),
       this.cornerStates[2].wheelOmega,
       this.cornerStates[3].wheelOmega,
       this.driveTorques,
@@ -1047,10 +1057,10 @@ export class Vehicle {
       }
       let brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
       if (aids !== null) {
-        // ABS pressure on the pedal part plus hill-hold torque (design §5.1 hook 2).
+        // ABS pressure on the pedal part plus hill-hold, TCS and ESP torque (design §5.1 hook 2).
         brakeTorque = i < 2
-          ? aids.wheelBrake(i, dt, brakeFL, kappaTarget, vLong)
-          : aids.wheelBrake(i, dt, pedalRear, kappaTarget, vLong) + handbrakeRear;
+          ? aids.wheelBrake(i, dt, brakeFL, kappaTarget, vLong, st.alpha, fTz)
+          : aids.wheelBrake(i, dt, pedalRear, kappaTarget, vLong, st.alpha, fTz) + handbrakeRear;
       }
       if (brakeTorque > 0) {
         const dOmega = (brakeTorque * dt) / iw;

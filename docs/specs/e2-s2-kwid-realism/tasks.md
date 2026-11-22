@@ -156,11 +156,12 @@
 
 ### W7
 
-- [ ] **T9 [P] — DriverAids: traction control and ESP** `[opus]`
+- [x] **T9 [P] — DriverAids: traction control and ESP** `[opus]`
   - Files: `src/vehicle/aids.ts`, `src/vehicle/vehicle.ts` (`preDrive` wiring), `scripts/physics-smoke.ts` (K16, K17; K13 ESP-idle assertion).
   - Work: design §5.3–5.4 (torque plus brake TCS; bicycle-model yaw reference, outer-front/inner-rear braking, front-saturation gate).
   - Covers: R24, R25, R20, R43. Evidence: K16, K17 with teeth, K13, K3 (`ESP/TCS never active`) pass; K21 bit-exact.
   - Commit: `feat(aids): traction control and ESP`
+  - Notes: TCS torque path integrates (falls at `torqueDownRate·min(1, torqueGain·Δκ)`, restores at `torqueUpRate`); the design's proportional target settled at ≈ 0.16 excess on grass, past R24's 0.15. `understeerGradient` measured 0.0009 (ESP-off ramp steer at 60 km/h, 0.26–0.39 g), not the 0.0015 estimate. ESP normalises yaw to the commanded turn direction and arms only after all four tires have been loaded for 0.3 s (airborne/landing suppression): the balance run (K13) starts inside the spawn drop, where the landing yaw kicks and the unloaded fronts' slip angles read as oversteer and understeer. K17 uses a sine with dwell (FMVSS 126 shape, 80 km/h, amplitude 0.8) instead of the handbrake yank: locked rears keep lateral force in this model, so the yank peaks at about 3.5° β with ESP off and has no teeth. K3 asserts TCS/ESP idle after the spawn drop settles (first 0.5 s with four loaded tires): `Vehicle.reset` spawns the Kwid about 0.44 m above its rest height (likely the chassis-contact ground term; pre-existing, out of scope), the driven wheels spin in the air and TCS cuts in, which moves K3 0–100 from 12.86 s to 13.68 s (still inside the band; T17 input). Layer A `REGIONS` gains `DriverAids.tractionControl` and `DriverAids.stability`.
 
 - [ ] **T10 [P] — Params, panel toggles, HUD aids/tach/gear** `[sonnet]`
   - Files: `src/vehicle/params.ts` (`kind`, group `'Ayudas a la conducción'`), `src/ui/panel.ts` (`buildParam` toggle, `setCar`, `setRideModel`, tach range, aids indicator, `setSprungMasses` removal), `index.html` (`#aids`, `#rpm-redline`), `src/main.ts:362-367`, `scripts/launch-check.mjs`, `scripts/touch-check.mjs`, pure `tachFill` + unit.
