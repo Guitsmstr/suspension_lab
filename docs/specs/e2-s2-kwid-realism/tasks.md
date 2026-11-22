@@ -17,7 +17,7 @@
 | W2 | T3 · T5 [P] · T11 [P] · T14 [P] | T14 follows T13 |
 | W3 | T4 · T16 [P] | T16 follows T14 + T15 |
 | W4 | T6 · T12 [P] | T12 follows T4 + T11 |
-| W5 | T7 | Same Kwid entry in `cars.ts` as T6, so sequential |
+| W5 | T7a → T7 | Same Kwid entry in `cars.ts` as T6, so sequential |
 | W6 | T8 | |
 | W7 | T9 · T10 [P] | T10 follows T8 |
 | W8 | T17 | Calibration |
@@ -125,13 +125,19 @@
   - Covers: R1–R9, R10–R12 (first pass). Evidence: K1 (ratios), K2, K4, K5, K8 pass; K3, K6, K7 printed and, if outside band, flagged for T17; K21 still bit-exact (Tesla/4x4 untouched).
   - Commit: `feat(kwid): OEM engine, 5-speed gearbox and drivetrain inertias`
 
-- [ ] **T12 [P] — Audio: synthesized firing-order layer and shift duck** `[sonnet]`
+- [x] **T12 [P] — Audio: synthesized firing-order layer and shift duck** `[sonnet]`
   - Files: `src/audio/gameAudio.ts`, `src/vehicle/cars.ts` (Kwid `engineAudio` values only, in a separate hunk from T6; coordinate by rebase).
   - Work: design §7: cold-built `ensureSynth()`, PeriodicWave at 1.5 order, 0.5 order sine, 1.0 order AM LFO, soft-clip + lowpass; `setTargetAtTime` only per frame; `cutDuck` loop ducking from `driveCut`; ramp to 0 on car switch.
   - Covers: R36, R37. Evidence: audio unit assertion that the 4x4 path is unchanged (`cutDuck` 0); `pnpm check:launch` clean console quoted; stakeholder listening review noted for T17/T19.
   - Commit: `feat(audio): Kwid three-cylinder synth layer and shift-cut duck`
 
 ### W5
+
+- [ ] **T7a — Fix double-counted rotation in wheel velocity (all cars), retune Tesla/4x4, re-baseline parity** `[opus]`
+  - Files: `src/vehicle/vehicle.ts` (wheel-centre velocity starts from `this.velocity`, not `vAttach`), `src/vehicle/cars.ts` (Tesla/4x4 presets only if a behavioural scenario needs it), `scripts/fixtures/e2s2-parity.ts` and the `GOLDEN_*` arrays in `scripts/zero-alloc-workload.ts` (re-captured once, with provenance comments).
+  - Work: amended R41 and ADR D13. Apply the one-line fix. Retune the Tesla/4x4 presets minimally until every pre-existing behavioural scenario passes again (balance understeer, counter-steer recovery, etc.), keeping their character. Then re-capture the fixtures on the corrected tree. Done on a tree WITHOUT the uncommitted T7 Kwid changes (stash them first, restore after).
+  - Covers: R41 (amended), R42, R43. Evidence: before/after Tesla and 4x4 turning radius at full lock and 2 m/s; every pre-existing scenario PASS; new parity `mismatches: none`; D8 golden PASS; heap Δ = 0 B.
+  - Commit: `fix(vehicle): stop double-counting body rotation in wheel-centre velocity`
 
 - [ ] **T7 — Kwid chassis, brakes, tires and suspension data** `[opus]`
   - Files: `src/vehicle/cars.ts` (mass, geometry, contacts, `wheelRadius` 0.293, inertias, MacPherson front and twist-beam rear kinematics, springs/dampers/ARB, steering lock, `BrakeSpec`, `TireSpec` incl. `tireMu`, `muLongScale`), `src/vehicle/suspension.ts` (per-axle kinematics objects only), `scripts/physics-smoke.ts` (K1 rest, K10, K11, K12, K13).

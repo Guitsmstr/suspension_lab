@@ -112,7 +112,7 @@ R39: THE SYSTEM SHALL show the current gear number (1–5 or R) in the HUD for t
 
 R40: THE SYSTEM SHALL keep all Kwid-specific values (engine, gearbox, mass, geometry, tire, brakes, aids, sound range, rev scale, visual flags) as car data, with no branching on car identity in shared code (D10).
 
-R41: THE SYSTEM SHALL leave the Tesla and the 4x4 behaving identically to before this story: their headless trajectories in the existing smoke scenarios (acceleration, braking, cornering, balance) match the pre-story results within the existing tolerances, and the Tesla/4x4 audio, HUD rev scale and gear display are unchanged.
+R41: THE SYSTEM SHALL correct the shared wheel-centre velocity defect (the body rotation term ω×r was added twice, roughly doubling turning slip for every car; found in T7, stakeholder decision 2026-11-22: fix for all cars in this story). After the fix, the Tesla and the 4x4 SHALL keep their character: every pre-existing behavioural smoke scenario (acceleration, braking, cornering, per-car understeer balance, counter-steer spin recovery, rest, landing, etc.) SHALL pass for them, with their presets retuned only where needed. Their audio, HUD rev scale and gear display SHALL stay unchanged. The pre-story parity fixtures (T1 hashes, E3-S1 D8 golden) SHALL be re-captured once on the corrected physics, with provenance noted, and SHALL hold bit-exactly for the rest of the story. The Tesla and the 4x4 are included in the stakeholder functional review.
 
 R42: THE SYSTEM SHALL keep the simulation deterministic: identical inputs produce identical Kwid trajectories (RNF-01), including through gear shifts and aid interventions.
 
