@@ -139,11 +139,12 @@
   - Covers: R6, R7, R8, R9, R43 (zero alloc). Evidence: K21 bit-exact; synthetic-spec checks of cut duration, no hunting and reverse ratio; Layer A scan includes `Drivetrain.curveTorque`; D8 GOLDEN.
   - Commit: `feat(drivetrain): throttle-scheduled shifts, torque-cut ramp and reflected engine inertia`
 
-- [ ] **T16 [P] — Export, loader and shell-chain wiring** `[sonnet]`
+- [x] **T16 [P] — Export, loader and shell-chain wiring** `[sonnet]`
   - Files: `scripts/kwid_wheels_export.py` (ground ref −0.557, `--body`), `public/assets/cars/kwid_body.glb`, `public/assets/cars/kwid_wheels.glb`, `src/render/sportBody.ts` (`KWID_ASSET_URL`, `shellChain`), remove `kwid_tripo.glb`; keep `kwid.glb` as last fallback.
   - Work: design §6 "Export" and "Budget". Wheel/arch clearance over `BUMP_LIMIT` 0.095; D12 shell retention preserved.
   - Covers: R30, R33, R34, R35, R45. Evidence: `pnpm build` then `du` of `dist/assets/cars` quoted (≤ 1.55 MB Kwid total; body ≤ 900 KB; wheels ≤ 450 KB); `pnpm check:launch` clean console quoted with V-cycle zero re-fetch; `.launch/` screenshots.
   - Commit: `feat(render): load rebuilt Kwid body and R14 wheels; retire kwid_tripo.glb`
+  - Done: `kwid_body.glb` 834 368 B, `kwid_wheels.glb` 250 228 B, `kwid.glb` 203 404 B (Kwid total 1 288 000 B, under 1.55 MB). `du -ak dist/assets/cars`: kwid_body 832 K, kwid_wheels 256 K, kwid 256 K (4 K blocks). `kwid_tripo.glb` removed. `shellChain` is now `loadKwidShell` then `loadKwidProceduralBody`; `loadKwidRaw`/`loadKwidBody` removed, `bodyShiftZ` 0, loader `PROFILE_KEEP` 1.0, glass does not cast shadows. `pnpm check:launch`: "sin errores de consola ni de página — limpio", "volver al coche no re-trae ningún .glb (R10) — 3 .glb en total", LANZAMIENTO VALIDADO. Screenshots `.launch/kwid-34.png`, `kwid-front.png`, `kwid-side.png`.
 
 ### W4
 

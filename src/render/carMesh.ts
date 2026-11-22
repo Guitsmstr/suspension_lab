@@ -5,13 +5,13 @@
  *
  * Tres carrocerías (`sport` / `offroad` / `kwid`, ver `cars.ts`): el deportivo
  * actual, un pick-up de rally-raid más alto y el Kwid Outsider (cáscara
- * Tripo `kwid_tripo.glb` + ruedas `kwid_wheels.glb`).
+ * `kwid_body.glb` + ruedas `kwid_wheels.glb`).
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { RenderCornerState, Vehicle } from '../vehicle/vehicle';
 import { CARS, type CarId, type CarSpec, type WheelStyle } from '../vehicle/cars';
-import { loadKwidBody, loadKwidProceduralBody, loadKwidRaw, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
+import { loadKwidProceduralBody, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
 import type { KwidWheelNode, KwidWheelPart } from './sportBody';
 
 const DARK_TRIM = 0x12161c;
@@ -36,19 +36,17 @@ export const REGISTRY = {
   loadTeslaBody,
   loadSportBody,
   loadKwidShell,
-  loadKwidRaw,
-  loadKwidBody,
   loadKwidProceduralBody,
 } as const;
 export type ShellLoaderName = keyof typeof REGISTRY;
-type RawShellLoader = 'loadTeslaBody' | 'loadKwidRaw';
-type BodyShellLoader = 'loadSportBody' | 'loadKwidBody' | 'loadKwidProceduralBody';
+type RawShellLoader = 'loadTeslaBody';
+type BodyShellLoader = 'loadSportBody' | 'loadKwidProceduralBody';
 
 /**
  * Attach registry: resolved-shell kind → how it replaces the procedural body
  * (cold path only). `kwid` applies the spec placement correction
- * (`bodyShiftZ`: the Tripo shell's arches sit 53 mm fore of the physical
- * hubs) before attaching.
+ * (`bodyShiftZ`, 0 for the fitted Kwid shell: its arches already sit on the
+ * physical hubs) before attaching.
  */
 export const ATTACH = {
   raw: (
@@ -362,7 +360,7 @@ export class CarVisual {
   }
 
   /**
-   * Kwid por piezas: la carrocería Tripo va al `bodyGroup` y cada rueda
+   * Kwid por piezas: la carrocería va al `bodyGroup` y cada rueda
    * (`Wheel_*` + `Hub_*` de `kwid_wheels.glb`, ya centradas en el buje) se
    * cuelga del
    * `spin` de su esquina: dirigen y giran con la física real. El vestido

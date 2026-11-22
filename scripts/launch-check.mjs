@@ -93,7 +93,7 @@ await page.screenshot({ path: `${OUT}/02-loaded.png` });
 const CAR_MODEL_URLS = {
   sport: ['/assets/cars/tesla.glb', '/assets/cars/sport.glb'],
   offroad: [],
-  kwid: ['/assets/cars/kwid_tripo.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
+  kwid: ['/assets/cars/kwid_body.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
 };
 
 // --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---

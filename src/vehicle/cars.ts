@@ -619,13 +619,9 @@ export const CARS: Record<CarId, CarSpec> = {
       rimColor: 0xb9c2cc,
       springLen: 0.36,
       suspHardY: 0.17,
-      bodyShiftZ: -0.053,
-      // The design §2.2 `kwidBody‖kwidProcedural→sport` pair is two
-      // consecutive same-attach steps so the exact fallback order holds.
+      bodyShiftZ: 0, // fitted body is aligned to the physics hubs
       shellChain: [
         { loader: 'loadKwidShell', attach: 'kwid' },
-        { loader: 'loadKwidRaw', attach: 'raw' },
-        { loader: 'loadKwidBody', attach: 'sport' },
         { loader: 'loadKwidProceduralBody', attach: 'sport' },
       ],
     },
