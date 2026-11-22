@@ -24,6 +24,10 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 
 - [ ] **E2-S1 · Next physics/model iteration** · `draft`
   - No scoped item yet. Candidates surface from driving sessions.
+- [ ] **E2-S2 · Realistic Renault Kwid** · `in progress`
+  - 2026-11-22: stakeholder asked to make the Kwid as realistic as possible. Branch `feat/e2-s2-kwid-realism`. Artifacts: `docs/specs/e2-s2-kwid-realism/`.
+  - Scope (stakeholder 2026-11-22): engine + gearbox, chassis + suspension + tires, brakes + driver aids, visual + sound. Reference: Kwid Outsider 1.0 SCe (Brazil/Colombia). Gearbox: real 5-speed manual ratios with automatic shifting by the game (manual-style torque cut).
+  - Known gaps: shared generic torque curve (340 N·m × 0.35) and 6-speed auto in `src/vehicle/drivetrain.ts`; wheel radius 0.31 m vs ~0.293 m real; inertias high; suspension hardpoints copied from the 1.6 m-track Tesla; shared brake split.
 
 ## E3 — Technical debt (from the 2026-10-14 technical diagnosis · prioritized)
 
