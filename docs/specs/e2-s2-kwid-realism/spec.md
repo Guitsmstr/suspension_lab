@@ -40,7 +40,7 @@ R7: WHEN the Kwid changes gear, THE SYSTEM SHALL interrupt drive torque to the w
 
 R8: WHEN the player selects reverse and drives backwards, THE SYSTEM SHALL use the reverse ratio of R5 and the same torque interruption behaviour on the change of direction.
 
-R9: THE SYSTEM SHALL scale the Kwid's driven-wheel inertia, engine inertia and drivetrain inertia to values plausible for a 1.0 L, 825 kg car, such that the engine rpm responds to throttle and shifts visibly more quickly than the current heavy values (qualitative target, stakeholder functional review).
+R9: THE SYSTEM SHALL give the Kwid driven-wheel, engine and drivetrain inertias that are physically plausible for a 1.0 L, 825 kg car (lighter wheels than the current values; quick rpm settle after each shift). In-gear rpm rise follows the real car's modest torque and may be slower than the current over-powered Kwid; realism takes precedence (stakeholder decision 2026-11-22; qualitative check at functional review).
 
 R10: WHEN driven by the standard 0–100 km/h scenario (flat, dry, full throttle from standstill, automatic shifting), THE SYSTEM SHALL reach 100 km/h in 12.5 to 15.5 s for the Kwid, centred on 14.0 s (OEM gasoline 14.0 s; press 13.1–14.9 s; research "Performance").
 
