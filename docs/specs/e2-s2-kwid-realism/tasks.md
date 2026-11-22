@@ -85,13 +85,13 @@
   - Covers: R1, R5, R40, R41. Evidence: K21 bit-exact; D8 GOLDEN; `pnpm test`.
   - Commit: `refactor(drivetrain): configure engine and gearbox from car data`
 
-- [ ] **T5 [P] — Tire anisotropic friction ellipse** `[opus]`
+- [x] **T5 [P] — Tire anisotropic friction ellipse** `[opus]`
   - Files: `src/vehicle/tire.ts`, `src/vehicle/cars.ts` (`TireSpec.muLongScale` already typed in T2; wiring only).
   - Work: design §4.6 / D15. At `muLongScale === 1` the legacy expression path runs; no allocation.
   - Covers: R19, R22 (lever), R41. Evidence: K21 bit-exact; unit assertion of identity at 1 and ellipse shape at 1.2; D8 GOLDEN.
   - Commit: `feat(tire): optional longitudinal friction scale with legacy identity path`
 
-- [ ] **T11 [P] — Audio: per-car rate map and pure functions** `[sonnet]`
+- [x] **T11 [P] — Audio: per-car rate map and pure functions** `[sonnet]`
   - Files: `src/audio/gameAudio.ts` (cache `ea`, extract exported `engineRate`; remove `:389` 900/6800 constants), new `test/` or `scripts` unit per D11 style; no `vehicle`/`physics` files.
   - Work: design §7 "Per-car mapping". `node:test` sweep rpm 0–8000 step 1 for Tesla and 4x4 asserting `Object.is` equality with the legacy formula.
   - Covers: R37 (map), R40, R41. Evidence: unit output quoted; `pnpm test`.
