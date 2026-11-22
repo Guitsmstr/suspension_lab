@@ -1904,6 +1904,7 @@ console.log('\n▶ Synthetic fourth car: one data entry suffices (T7)');
       front: { lateral: 0.99, height: 0.77, axleOffset: -0.07 },
       rear: { lateral: 0.98, height: 0.76, axleOffset: 0.07 },
       tireWidthFactor: 1.37,
+      kinematics: { front: FRONT_KINEMATICS, rear: REAR_KINEMATICS },
     },
     visual: {
       bodyBuilder: 'offroad',

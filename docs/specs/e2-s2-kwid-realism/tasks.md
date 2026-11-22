@@ -59,7 +59,7 @@
 
 ### W1
 
-- [ ] **T2 — Data model and legacy transcription** `[opus]`
+- [x] **T2 — Data model and legacy transcription** `[opus]`
   - Files: `src/vehicle/cars.ts` (types `EngineSpec`, `GearboxSpec`, `BrakeSpec`, `TireSpec`, `AidsSpec`, `EngineAudioSpec`, `HudSpec`; `suspension.kinematics`; exported `LEGACY_*`), `src/vehicle/vehicle.ts` (read brakes/tire/kinematics from spec, `buildCornerDefs`, `TireConfig`), `src/vehicle/suspension.ts` (export only if needed).
   - Work: design §2.1–2.2. All three cars, **including the Kwid**, reference the `LEGACY_*` values for now (Kwid numbers change only in T6/T7). `kinematics` are the same object references. `aids: null` everywhere.
   - Covers: R40, R41 (foundation). Evidence: K21 (T1 hashes bit-exact, including the unchanged Kwid metrics), D8 GOLDEN in `zero-alloc-workload.ts` unchanged, `pnpm test`.

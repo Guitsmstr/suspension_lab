@@ -17,14 +17,12 @@
  */
 import * as THREE from 'three';
 import type { ParamStore } from './params';
-import { CARS, chassisVectors, type CarId, type CarSpec } from './cars';
+import { CARS, LEGACY_BRAKES, LEGACY_TIRE, chassisVectors, type CarId, type CarSpec } from './cars';
 import { Drivetrain, splitAxleTorqueInto, type DrivetrainConfig, type WheelTorques } from './drivetrain';
 import { tireForces, type TireConfig, type TireForces } from './tire';
 import {
   BUMP_LIMIT,
   DROOP_LIMIT,
-  FRONT_KINEMATICS,
-  REAR_KINEMATICS,
   camberAt,
   damperForce,
   stopForce,
@@ -106,10 +104,8 @@ const STATIC_LOCK_SPEED = 0.5;
  * (τ ≈ 33 ms, imperceptible al volante) y amortigua el modo numérico.
  */
 const SLIP_RATE_MIN = 30;
-const MAX_BRAKE_TORQUE = 6400; // N·m totales
 /** Velocidad máxima marcha atrás [m/s] (~30 km/h, como una reversa real). */
 const MAX_REVERSE_SPEED = 8.5;
-const HANDBRAKE_TORQUE = 4200; // N·m en el eje trasero
 /**
  * Tope absoluto de demanda lateral que permite la asistencia de dirección [g].
  * NO es física: es la ayuda al conductor de teclado (equivalente al
@@ -292,8 +288,8 @@ function makeCornerState(): CornerState {
  * Builds the four suspension corner defs from CarSpec data (cold path only:
  * called from `setCar`, never from `step`). Hardpoint per design §2.1:
  * (±lateral / height / axleZ + axleOffset); `x = ±spec.track/2`;
- * `kin` by axle (front pair → FRONT_KINEMATICS, rear pair →
- * REAR_KINEMATICS — axle data, not car identity).
+ * `kin` by axle from `spec.suspension.kinematics` (front pair → `.front`,
+ * rear pair → `.rear` — axle data, not car identity).
  */
 export function buildCornerDefs(
   spec: CarSpec,
@@ -307,6 +303,8 @@ export function buildCornerDefs(
   const half = spec.track / 2;
   const f = spec.suspension.front;
   const r = spec.suspension.rear;
+  const kinF = spec.suspension.kinematics.front;
+  const kinR = spec.suspension.kinematics.rear;
   return [
     {
       index: 0,
@@ -318,7 +316,7 @@ export function buildCornerDefs(
       unsprungMass: spec.unsprungFront,
       wheelInertia: spec.wheelInertiaFront,
       staticLoad: loadF,
-      kin: FRONT_KINEMATICS,
+      kin: kinF,
     },
     {
       index: 1,
@@ -330,7 +328,7 @@ export function buildCornerDefs(
       unsprungMass: spec.unsprungFront,
       wheelInertia: spec.wheelInertiaFront,
       staticLoad: loadF,
-      kin: FRONT_KINEMATICS,
+      kin: kinF,
     },
     {
       index: 2,
@@ -342,7 +340,7 @@ export function buildCornerDefs(
       unsprungMass: spec.unsprungRear,
       wheelInertia: spec.wheelInertiaRear,
       staticLoad: loadR,
-      kin: REAR_KINEMATICS,
+      kin: kinR,
     },
     {
       index: 3,
@@ -354,7 +352,7 @@ export function buildCornerDefs(
       unsprungMass: spec.unsprungRear,
       wheelInertia: spec.wheelInertiaRear,
       staticLoad: loadR,
-      kin: REAR_KINEMATICS,
+      kin: kinR,
     },
   ];
 }
@@ -415,6 +413,13 @@ export class Vehicle {
   liftArea = DEFAULT_LIFT_AREA;
   /** Altura del ojo del conductor para la cámara del capó. */
   hoodY = 1.18;
+  /** Brake data of the active car (`CarSpec.brakes`), cached on the cold path. */
+  private brakeMaxTorque = LEGACY_BRAKES.maxTorque;
+  private brakeShareFront = LEGACY_BRAKES.shareFront;
+  private brakeShareRear = LEGACY_BRAKES.shareRear;
+  private handbrakeTorque = LEGACY_BRAKES.handbrakeTorque;
+  /** Longitudinal friction scale of the active car (`CarSpec.tire`); consumed by the tire model in T5. */
+  tireMuLongScale = LEGACY_TIRE.muLongScale;
 
   // --- acumuladores ---
   private readonly forceAccum = new THREE.Vector3();
@@ -508,6 +513,11 @@ export class Vehicle {
     this.liftArea = spec.liftArea;
     this.chassisContacts = chassisVectors(spec);
     this.hoodY = spec.hoodY;
+    this.brakeMaxTorque = spec.brakes.maxTorque;
+    this.brakeShareFront = spec.brakes.shareFront;
+    this.brakeShareRear = spec.brakes.shareRear;
+    this.handbrakeTorque = spec.brakes.handbrakeTorque;
+    this.tireMuLongScale = spec.tire.muLongScale;
 
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
 
@@ -792,11 +802,11 @@ export class Vehicle {
       2,
     );
 
-    const brakeBase = (this.reversing ? 0 : input.brake) * MAX_BRAKE_TORQUE * P.brakeStrength;
-    const brakeFL = brakeBase * 0.31;
-    const brakeFR = brakeBase * 0.31;
-    const brakeRL = brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0);
-    const brakeRR = brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0);
+    const brakeBase = (this.reversing ? 0 : input.brake) * this.brakeMaxTorque * P.brakeStrength;
+    const brakeFL = brakeBase * this.brakeShareFront;
+    const brakeFR = brakeBase * this.brakeShareFront;
+    const brakeRL = brakeBase * this.brakeShareRear + (input.handbrake ? this.handbrakeTorque : 0);
+    const brakeRR = brakeBase * this.brakeShareRear + (input.handbrake ? this.handbrakeTorque : 0);
 
     // Hoisted axle params (zero-alloc: no per-corner key strings).
     const fSpringRate = P.fSpring * 1000; // N/mm -> N/m

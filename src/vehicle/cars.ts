@@ -14,6 +14,7 @@
  *   testimonial: en curva tumba visiblemente más que el Tesla).
  */
 import * as THREE from 'three';
+import { FRONT_KINEMATICS, REAR_KINEMATICS, type AxleKinematics } from './suspension';
 
 export type CarId = 'sport' | 'offroad' | 'kwid';
 
@@ -27,6 +28,8 @@ export interface CarSuspensionData {
   rear: CornerHardpoints;
   /** Multiplier on the 0.1225 m base tire half-width. */
   tireWidthFactor: number;
+  /** Per-axle kinematics (motion ratio, camber, roll centre, anti-geometry). */
+  kinematics: { front: AxleKinematics; rear: AxleKinematics };
 }
 export type BodyBuilder = 'sport' | 'offroad';
 export type WheelStyle = 'spokes-lip' | 'steel-lugs';
@@ -46,6 +49,169 @@ export interface CarVisualData {
   shellChain: ShellStep[]; // external-asset attempts in order; [] = procedural-only
 }
 export type EngineLoop = 'engine_offroad_loop' | 'engine_kwid_loop';
+
+export interface EngineSpec {
+  /** Full-load torque curve, [rpm, N·m] ascending; linear interpolation, clamped at ends. */
+  torqueCurve: ReadonlyArray<readonly [number, number]>;
+  idleRpm: number;
+  /** Fuel cut: at/above it the throttle branch is skipped (legacy "redline"). */
+  limiterRpm: number;
+  /** Rpm clamp margin above the limiter (legacy 250). */
+  overrevRpm: number;
+  /** Closed-throttle drag, N·m per 1000 rpm (legacy 18). */
+  engineBrakePerKrpm: number;
+  /** Engine + flywheel + gearbox input [kg·m²], reflected through the gear (legacy 0). */
+  inertia: number;
+  /** brake > 0.3 && throttle < 0.05 → reflected inertia and engine brake off (legacy false). */
+  declutchOnBrake: boolean;
+}
+export interface GearboxSpec {
+  /** Forward gears, 1st first. */
+  ratios: readonly number[];
+  reverseRatio: number;
+  finalDrive: number;
+  /** Legacy 0.92. */
+  efficiency: number;
+  /** [throttle 0, throttle 1], linear in throttle. */
+  shiftUpRpm: readonly [number, number];
+  shiftDownRpm: readonly [number, number];
+  /** Predicted-rpm guard (legacy 0). */
+  hysteresisRpm: number;
+  /** [s] (legacy 0.45). */
+  cooldown: number;
+  /** [s] of residual torque (legacy 0.15). */
+  cutTime: number;
+  /** Legacy 0.12. */
+  cutResidual: number;
+  /** [s] linear restore after the cut (legacy 0). */
+  cutRamp: number;
+  /** Cut on change of direction (legacy false). */
+  reverseCut: boolean;
+  /** [m/s²]; 0 = off (legacy 0). */
+  cruiseUpshiftAccel: number;
+}
+export interface BrakeSpec {
+  /** N·m total at full pedal (legacy 6400, × P.brakeStrength). */
+  maxTorque: number;
+  /** Share per front wheel (legacy 0.31). */
+  shareFront: number;
+  /** Share per rear wheel (legacy 0.19). */
+  shareRear: number;
+  /** N·m per rear wheel (legacy 4200). */
+  handbrakeTorque: number;
+}
+export interface TireSpec {
+  /** Longitudinal/lateral friction ratio (legacy 1). */
+  muLongScale: number;
+}
+export interface AidsSpec {
+  abs: { lockSlip: number; reapplySlip: number; releaseRate: number; applyRate: number; minSpeed: number };
+  tcs: {
+    slip: number;
+    torqueGain: number;
+    torqueDownRate: number;
+    torqueUpRate: number;
+    brakeGain: number;
+    brakeMax: number;
+  };
+  esp: {
+    understeerGradient: number;
+    muRef: number;
+    minSpeed: number;
+    osThr: number;
+    osThrRel: number;
+    betaMax: number;
+    osGain: number;
+    osBrakeMax: number;
+    usThr: number;
+    usThrRel: number;
+    usGain: number;
+    usBrakeMax: number;
+    torqueFloor: number;
+  };
+  hsa: { minGrade: number; holdTime: number; holdTorque: number; releaseTime: number };
+}
+export interface EngineAudioSpec {
+  /** Legacy 900/6800/0.55/1.75. */
+  rpmIdle: number;
+  rpmMax: number;
+  rateMin: number;
+  rateSpan: number;
+  /** 0 = no duck (legacy). */
+  cutDuck: number;
+  synth: { order: number; halfOrderMix: number; rockDepthIdle: number; gain: number } | null;
+}
+export interface HudSpec {
+  tachMinRpm: number;
+  tachMaxRpm: number;
+  redZoneRpm: number | null;
+}
+
+// --- Legacy constants (design §2.2): exact transcription of the pre-E2-S2
+// globals in drivetrain.ts, vehicle.ts, gameAudio.ts and panel.ts. Shared by
+// reference wherever cars shared the globals. ---
+
+export const LEGACY_ENGINE: EngineSpec = {
+  torqueCurve: [
+    [700, 130],
+    [1200, 215],
+    [2000, 285],
+    [3000, 322],
+    [4300, 340],
+    [5200, 328],
+    [6000, 298],
+    [6800, 252],
+    [7400, 190],
+  ],
+  idleRpm: 900,
+  limiterRpm: 6800,
+  overrevRpm: 250,
+  engineBrakePerKrpm: 18,
+  inertia: 0,
+  declutchOnBrake: false,
+};
+
+export const LEGACY_GEARBOX: GearboxSpec = {
+  ratios: [3.55, 2.2, 1.6, 1.22, 1.0, 0.82],
+  reverseRatio: 3.9,
+  finalDrive: 3.62,
+  efficiency: 0.92,
+  shiftUpRpm: [6250, 6250],
+  shiftDownRpm: [2350, 2350],
+  hysteresisRpm: 0,
+  cooldown: 0.45,
+  cutTime: 0.15,
+  cutResidual: 0.12,
+  cutRamp: 0,
+  reverseCut: false,
+  cruiseUpshiftAccel: 0,
+};
+
+export const LEGACY_BRAKES: BrakeSpec = {
+  maxTorque: 6400,
+  shareFront: 0.31,
+  shareRear: 0.19,
+  handbrakeTorque: 4200,
+};
+
+export const LEGACY_TIRE: TireSpec = { muLongScale: 1 };
+
+export const LEGACY_ENGINE_AUDIO: EngineAudioSpec = {
+  rpmIdle: 900,
+  rpmMax: 6800,
+  rateMin: 0.55,
+  rateSpan: 1.75,
+  cutDuck: 0,
+  synth: null,
+};
+
+export const LEGACY_HUD: HudSpec = { tachMinRpm: 0, tachMaxRpm: 6800, redZoneRpm: null };
+
+/** The shared double-wishbone kinematics, referenced by identity. */
+export const LEGACY_KINEMATICS: { front: AxleKinematics; rear: AxleKinematics } = {
+  front: FRONT_KINEMATICS,
+  rear: REAR_KINEMATICS,
+};
 
 export interface CarSpec {
   id: CarId;
@@ -81,6 +247,14 @@ export interface CarSpec {
   suspension: CarSuspensionData;
   visual: CarVisualData;
   engineLoop: EngineLoop | null; // null = silent EV
+  engine: EngineSpec;
+  gearbox: GearboxSpec;
+  brakes: BrakeSpec;
+  tire: TireSpec;
+  /** Driver aids; null = none (every aid call site is skipped). */
+  aids: AidsSpec | null;
+  engineAudio: EngineAudioSpec;
+  hud: HudSpec;
 }
 
 export const SPORT_CONTACTS: Array<[number, number, number]> = [
@@ -175,6 +349,7 @@ export const CARS: Record<CarId, CarSpec> = {
       front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
       rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
       tireWidthFactor: 1.0,
+      kinematics: LEGACY_KINEMATICS,
     },
     visual: {
       bodyBuilder: 'sport',
@@ -190,6 +365,13 @@ export const CARS: Record<CarId, CarSpec> = {
       ],
     },
     engineLoop: null,
+    engine: LEGACY_ENGINE,
+    gearbox: LEGACY_GEARBOX,
+    brakes: LEGACY_BRAKES,
+    tire: LEGACY_TIRE,
+    aids: null,
+    engineAudio: LEGACY_ENGINE_AUDIO,
+    hud: LEGACY_HUD,
   },
   offroad: {
     id: 'offroad',
@@ -235,6 +417,7 @@ export const CARS: Record<CarId, CarSpec> = {
       front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
       rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
       tireWidthFactor: 1.22,
+      kinematics: LEGACY_KINEMATICS,
     },
     visual: {
       bodyBuilder: 'offroad',
@@ -247,6 +430,13 @@ export const CARS: Record<CarId, CarSpec> = {
       shellChain: [],
     },
     engineLoop: 'engine_offroad_loop',
+    engine: LEGACY_ENGINE,
+    gearbox: LEGACY_GEARBOX,
+    brakes: LEGACY_BRAKES,
+    tire: LEGACY_TIRE,
+    aids: null,
+    engineAudio: LEGACY_ENGINE_AUDIO,
+    hud: LEGACY_HUD,
   },
   kwid: {
     id: 'kwid',
@@ -295,6 +485,7 @@ export const CARS: Record<CarId, CarSpec> = {
       front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
       rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
       tireWidthFactor: 1.0,
+      kinematics: LEGACY_KINEMATICS,
     },
     visual: {
       bodyBuilder: 'sport',
@@ -314,6 +505,13 @@ export const CARS: Record<CarId, CarSpec> = {
       ],
     },
     engineLoop: 'engine_kwid_loop',
+    engine: LEGACY_ENGINE,
+    gearbox: LEGACY_GEARBOX,
+    brakes: LEGACY_BRAKES,
+    tire: LEGACY_TIRE,
+    aids: null,
+    engineAudio: LEGACY_ENGINE_AUDIO,
+    hud: LEGACY_HUD,
   },
 };
 
