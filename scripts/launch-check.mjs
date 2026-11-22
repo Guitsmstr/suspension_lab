@@ -256,26 +256,28 @@ check('la cámara no se aleja más del 5% al acelerar', camChase.sep <= (camChas
   `separación ${camChase.sep.toFixed(2)} m con distancia ${camChase.dist.toFixed(2)} m a ${camChase.speed.toFixed(1)} m/s`);
 
 // --- 5. maniobra: giro + frenada ---
-// Rumbo del morro (componente x del +Z rotado por el cuaternión): girar a la
-// derecha desde +Z lo hace negativo.
-const headingX = () => page.evaluate(() => {
+// Turn measured relative to the car's own starting heading, so it holds for
+// any spawn direction (the monaco spawn faces -Z; the old world-X check only
+// passed when the car spun past 180°, see E2-S2/D13). Forward vector is +Z
+// rotated by the quaternion; a right turn makes (f0 × f1).y negative.
+const forward = () => page.evaluate(() => {
   const q = window.__sim.vehicle.quaternion;
-  return 2 * (q.x * q.z + q.w * q.y);
+  return [2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)];
 });
+const turnY = (f0, f1) => f0[1] * f1[0] - f0[0] * f1[1];
 await page.keyboard.down('w');
-const headBefore = await headingX();
+const fwdBefore = await forward();
 await page.keyboard.down('d');
-// Bucle hasta ver el giro (máx ~6 s): con render por software a 3-5 fps el
-// tiempo simulado por segundo real varía mucho; se mantiene el mismo umbral,
-// solo se espera lo necesario en vez de un tiempo fijo.
-let headAfter = headBefore;
-for (let i = 0; i < 15 && !(headAfter < headBefore - 0.02); i++) {
+// Loop until the turn shows up (max ~6 s): with software rendering at 3-5 fps
+// simulated time per real second varies a lot; same threshold, wait only as needed.
+let turn = 0;
+for (let i = 0; i < 15 && !(turn < -0.02); i++) {
   await page.waitForTimeout(400);
-  headAfter = await headingX();
+  turn = turnY(fwdBefore, await forward());
 }
 await page.keyboard.up('d');
-check('D gira a la derecha en el navegador', headAfter < headBefore - 0.02,
-  `morro x: ${headBefore.toFixed(3)} → ${headAfter.toFixed(3)}`);
+check('D gira a la derecha en el navegador', turn < -0.02,
+  `giro relativo (f0×f1).y: ${turn.toFixed(3)}`);
 await page.keyboard.down(' ');
 await page.waitForTimeout(1200);
 await page.keyboard.up(' ');
