@@ -21,7 +21,7 @@ export interface TireConfig {
   loadSens: number;
   fzNominal: number; // carga de referencia [N]
   /**
-   * Longitudinal/lateral peak friction ratio (design §4.6, D15). The capacity
+   * Longitudinal/lateral peak friction ratio (design §4.6, D16). The capacity
    * becomes an ellipse with semi-axes `D·muLongScale` (x) and `D` (y).
    * Omitted or exactly 1 runs the legacy expression path bit-for-bit.
    */
@@ -106,7 +106,7 @@ export function tireForces(
     // solo se usa para estabilizar la integración del giro de rueda).
     out.slopeFx = ((D * CX * BX * Math.cos(CX * Math.atan(bx))) / (1 + bx * bx)) * scale;
   } else {
-    // Anisotropic ellipse (D15): longitudinal peak Dx = D·sx, lateral peak D.
+    // Anisotropic ellipse (D16): longitudinal peak Dx = D·sx, lateral peak D.
     // Normalising fx0 by sx maps the ellipse back onto the circle of radius D.
     const Dx = D * sx;
     const bx = BX * kappa;
