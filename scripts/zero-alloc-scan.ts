@@ -61,6 +61,10 @@ interface Region {
 /** Coverage-target list (design §4 / R13): every hot-path region in scope. */
 const REGIONS: Region[] = [
   { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.updateInto', pattern: /^  updateInto\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.curveTorque', pattern: /^  private curveTorque\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.cutFactor', pattern: /^  private cutFactor\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.stepGear', pattern: /^  private stepGear\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.reflected', pattern: /^  private reflected\(/m },
   { file: 'src/vehicle/drivetrain.ts', method: 'splitAxleTorqueInto', pattern: /^export function splitAxleTorqueInto\(/m },
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.step', pattern: /^  step\(/m },
   { file: 'src/render/cameraRig.ts', method: 'CameraRig.apply', pattern: /^  apply\(/m },

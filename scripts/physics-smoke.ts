@@ -10,7 +10,7 @@
  */
 import * as THREE from 'three';
 import { ParamStore } from '../src/vehicle/params';
-import { CAR_ORDER, CARS, type CarSpec, type CarId } from '../src/vehicle/cars';
+import { CAR_ORDER, CARS, type CarSpec, type CarId, type EngineSpec, type GearboxSpec } from '../src/vehicle/cars';
 import { E2S2_PARITY } from './fixtures/e2s2-parity';
 import { Vehicle, buildCornerDefs, type TerrainSampler } from '../src/vehicle/vehicle';
 import { Terrain } from '../src/world/terrain';
@@ -1986,6 +1986,260 @@ console.log('\n▶ Synthetic fourth car: one data entry suffices (T7)');
   check('extended roster counts 4 via the shared helper',
     countRoster(CAR_ORDER) === 3 && countRoster([...CAR_ORDER, SYNTH.id]) === 4,
     `3 → ${countRoster([...CAR_ORDER, SYNTH.id])}`);
+}
+
+// ---------------- E2-S2 T4: drivetrain mechanics on a cold synthetic spec ----------------
+// Design §3.2–3.4. The shipped cars still carry the legacy box (parity block
+// above), so the new mechanics are exercised here on a test-only Kwid-like
+// spec: throttle-scheduled shift map, predicted-rpm hysteresis, cruise
+// upshift, residual-plus-ramp cut, reverse-change cut, reflected inertia,
+// declutch on brake, per-car engine brake and the test-only gear hold.
+console.log('\n▶ E2-S2 T4: drivetrain mechanics (synthetic spec)');
+{
+  const T4_ENGINE: EngineSpec = {
+    torqueCurve: [[850, 58], [2000, 72], [3000, 82], [4250, 92], [5500, 86.8], [6200, 74], [6700, 55]],
+    idleRpm: 850,
+    limiterRpm: 6200,
+    overrevRpm: 150,
+    engineBrakePerKrpm: 3.5,
+    inertia: 0.15,
+    declutchOnBrake: true,
+  };
+  const T4_GEARBOX: GearboxSpec = {
+    ratios: [3.769, 2.048, 1.29, 0.949, 0.791],
+    reverseRatio: 3.09,
+    finalDrive: 4.214,
+    efficiency: 0.9,
+    shiftUpRpm: [2400, 5900],
+    // Kickdown 2600 (not design §2.3's 3000): with hysteresis 500 the guard
+    // needs the post-upshift rpm (5900 · 2.048/3.769 = 3206) above 3100.
+    shiftDownRpm: [1300, 2600],
+    hysteresisRpm: 500,
+    cooldown: 0.6,
+    cutTime: 0.2,
+    cutResidual: 0,
+    cutRamp: 0.1,
+    reverseCut: true,
+    cruiseUpshiftAccel: 0.25,
+  };
+  const R = 0.293;
+  const RPM_PER_OMEGA = 60 / (2 * Math.PI);
+  const omegaFor = (kph: number): number => kph / 3.6 / R;
+  const fwd = { frontTorqueShare: 1, powerScale: 1, reverse: false, brake: 0 };
+  const rev = { frontTorqueShare: 1, powerScale: 1, reverse: true, brake: 0 };
+  const out = new Drivetrain(T4_ENGINE, T4_GEARBOX, R).update(DT, 0, 0, fwd);
+
+  // (1) Cut duration (R7): full throttle, wheels accelerating at ~3 m/s².
+  {
+    const d = new Drivetrain(T4_ENGINE, T4_GEARBOX, R);
+    let omega = omegaFor(10);
+    let shifted = false;
+    let below = 0;
+    let restoreSteps = 0;
+    let maxRpm = 0;
+    let monotonic = true;
+    let prevK = 0;
+    for (let i = 0; i < 6000 && !shifted; i++) {
+      omega += (3 / R) * DT;
+      d.updateInto(DT, 1, omega, fwd, out);
+      if (out.gearIndex === 1) shifted = true;
+    }
+    for (let i = 0; i < 300; i++) {
+      omega += (3 / R) * DT;
+      d.updateInto(DT, 1, omega, fwd, out);
+      if (out.driveCut < 0.5) below++;
+      if (out.driveCut < 1) restoreSteps = i + 1;
+      if (out.driveCut < prevK - 1e-12) monotonic = false;
+      prevK = out.driveCut;
+      maxRpm = Math.max(maxRpm, out.rpm);
+    }
+    const tBelow = below * DT;
+    check('T4 cut: upshift 1→2 happened', shifted);
+    check('T4 cut: driveCut < 0.5 lasts 0.25 ± 0.01 s (cutTime + cutRamp/2)',
+      Math.abs(tBelow - 0.25) <= 0.01, `${tBelow.toFixed(4)} s`);
+    check('T4 cut: torque fully restored within cutTime + cutRamp + 1 step',
+      restoreSteps * DT <= 0.3 + DT + 1e-9, `${(restoreSteps * DT).toFixed(4)} s`);
+    check('T4 cut: restore is monotonic (no torque overshoot)', monotonic);
+    check('T4 cut: rpm never exceeds limiter + overrev', maxRpm <= 6350, `${maxRpm.toFixed(0)} rpm`);
+  }
+
+  // (2) Throttle-scheduled map (R6): upshift rpm follows the throttle.
+  const firstUpshiftRpm = (throttle: number): number => {
+    // From rest at 1 m/s²: the acceleration filter warms up long before
+    // the cruise rule could apply, so only the throttle map shifts.
+    const d = new Drivetrain(T4_ENGINE, T4_GEARBOX, R);
+    let omega = 0;
+    let prevRpm = 0;
+    for (let i = 0; i < 6000; i++) {
+      omega += (1 / R) * DT;
+      d.updateInto(DT, throttle, omega, fwd, out);
+      if (out.gearIndex === 1) return prevRpm;
+      prevRpm = out.rpm;
+    }
+    return NaN;
+  };
+  const upLight = firstUpshiftRpm(0.1);
+  const upFull = firstUpshiftRpm(1);
+  // shiftUp(0.1) = 2750, but the guard wants 2nd above shiftDown(0.1) + 500 =
+  // 1930 rpm, i.e. 1930 · 3.769/2.048 = 3552 rpm in 1st: the later one wins.
+  const wantLight = Math.max(2400 + 3500 * 0.1, (1300 + 1300 * 0.1 + 500) * (3.769 / 2.048));
+  check('T4 map: light-throttle upshift at max(shiftUp(0.1), hysteresis guard) ≈ 3552 rpm',
+    Math.abs(upLight - wantLight) < 20 && upLight < upFull - 1000, `${upLight.toFixed(0)} rpm`);
+  check('T4 map: full-throttle upshift near shiftUp(1) = 5900 rpm, below the limiter',
+    Math.abs(upFull - 5900) < 20 && upFull < 6200, `${upFull.toFixed(0)} rpm`);
+
+  // (3) No hunting (R6): constant speed, light throttle, 60 s.
+  const steady = (kph: number, throttle: number): { changes: number; gear: number } => {
+    const d = new Drivetrain(T4_ENGINE, T4_GEARBOX, R);
+    const omega = omegaFor(kph);
+    let changes = 0;
+    let prev = -2;
+    for (let i = 0; i < 60 * 300; i++) {
+      // ±0.05 throttle wobble at 0.5 Hz, as a P speed controller would do.
+      const t = throttle + 0.05 * Math.sin(i * DT * Math.PI);
+      d.updateInto(DT, t, omega, fwd, out);
+      if (i * DT >= 10 && prev !== -2 && out.gearIndex !== prev) changes++;
+      prev = out.gearIndex;
+    }
+    return { changes, gear: out.gearIndex + 1 };
+  };
+  for (const [kph, thr] of [[30, 0.15], [60, 0.2], [90, 0.3]] as const) {
+    const r = steady(kph, thr);
+    check(`T4 no hunting at ${kph} km/h: no gear change after 10 s`, r.changes === 0,
+      `gear ${r.gear}, ${r.changes} change(s)`);
+  }
+  check('T4 no hunting: 60 km/h at throttle 0.2 holds 4th (5th blocked by hysteresis)',
+    steady(60, 0.2).gear === 4);
+
+  // (4) Kickdown and cruise upshift (R6, R11).
+  {
+    const d = new Drivetrain(T4_ENGINE, T4_GEARBOX, R);
+    d.holdGear = 4;
+    for (let i = 0; i < 300; i++) d.updateInto(DT, 0.1, omegaFor(80), fwd, out);
+    d.holdGear = -1;
+    for (let i = 0; i < 900; i++) d.updateInto(DT, 1, omegaFor(80), fwd, out);
+    check('T4 kickdown: 80 km/h full throttle drops 5th → 4th', out.gearIndex === 3, `gear ${out.gearIndex + 1}`);
+
+    const c = new Drivetrain(T4_ENGINE, T4_GEARBOX, R);
+    c.holdGear = 3;
+    // 4th at ~5000 rpm, not accelerating: predicted 5th rpm 4168 > 2600 + 500 + 500.
+    // 10 s warm-up lets the filter forget the start-from-rest step.
+    const omega4 = 5000 / (0.949 * 4.214 * RPM_PER_OMEGA);
+    for (let i = 0; i < 3000; i++) c.updateInto(DT, 1, omega4, fwd, out);
+    c.holdGear = -1;
+    let upAt = -1;
+    for (let i = 0; i < 300 && upAt < 0; i++) {
+      c.updateInto(DT, 1, omega4, fwd, out);
+      if (out.gearIndex === 4) upAt = i;
+    }
+    check('T4 cruise upshift: 4th → 5th once 4th stops pulling (below shiftUp)', upAt >= 0,
+      `after ${upAt} step(s)`);
+
+    const legacy = new Drivetrain();
+    legacy.holdGear = 3;
+    const omegaL = 5000 / (1.22 * 3.62 * RPM_PER_OMEGA);
+    for (let i = 0; i < 3000; i++) legacy.updateInto(DT, 1, omegaL, fwd, out);
+    legacy.holdGear = -1;
+    for (let i = 0; i < 300; i++) legacy.updateInto(DT, 1, omegaL, fwd, out);
+    check('T4 cruise upshift: off for the legacy box (accel 0 at 5000 rpm stays in 4th)',
+      out.gearIndex === 3, `gear ${out.gearIndex + 1}`);
+  }
+
+  // (5) Reverse (R8): ratio read-back and the direction-change cut.
+  {
+    const d = new Drivetrain(T4_ENGINE, T4_GEARBOX, R);
+    for (let i = 0; i < 30; i++) d.updateInto(DT, 0, 0, fwd, out);
+    d.updateInto(DT, 0.5, -20, rev, out);
+    const firstK = out.driveCut;
+    let restored = -1;
+    for (let i = 0; i < 200; i++) {
+      d.updateInto(DT, 0.5, -20, rev, out);
+      if (restored < 0 && out.driveCut === 1) restored = i + 1;
+    }
+    const ratio = out.rpm / (20 * RPM_PER_OMEGA);
+    check('T4 reverse: rpm / wheel rpm = 3.090 · 4.214 (± 1e-9)', Math.abs(ratio - 3.09 * 4.214) < 1e-9,
+      `${ratio.toFixed(9)}, gear index ${out.gearIndex}`);
+    check('T4 reverse: drive torque is negative', out.driveTorque < 0, `${out.driveTorque.toFixed(1)} N·m`);
+    check('T4 reverse: driveCut dips on the direction change and restores',
+      firstK === 0 && restored > 0 && (restored + 1) * DT <= 0.3 + 2 * DT + 1e-9,
+      `first ${firstK}, restored after ${((restored + 1) * DT).toFixed(3)} s`);
+    d.updateInto(DT, 0.5, 20, fwd, out);
+    check('T4 reverse: back to drive also cuts', out.driveCut === 0 && out.gearIndex === 0);
+
+    const legacy = new Drivetrain();
+    legacy.updateInto(DT, 0, 0, fwd, out);
+    legacy.updateInto(DT, 0.5, -5, rev, out);
+    check('T4 reverse: legacy box never cuts on the direction change', out.driveCut === 1);
+  }
+
+  // (6) Reflected inertia, declutch and per-car engine brake (R9, §3.4).
+  {
+    const d = new Drivetrain(T4_ENGINE, T4_GEARBOX, R);
+    d.holdGear = 1;
+    const omega = omegaFor(40);
+    for (let i = 0; i < 300; i++) d.updateInto(DT, 0.5, omega, fwd, out);
+    const gr = 2.048 * 4.214;
+    check('T4 inertia: reflected = inertia · (ratio · final)²', out.reflectedInertia === 0.15 * gr * gr,
+      `${out.reflectedInertia.toFixed(4)} kg·m²`);
+    check('T4 load: engineLoad = throttle outside a cut', out.engineLoad === 0.5, `${out.engineLoad}`);
+    d.updateInto(DT, 0, omega, fwd, out);
+    const ebWant = -3.5 * (out.rpm / 1000) * gr;
+    check('T4 engine brake: −engineBrakePerKrpm · rpm/1000 through the gear',
+      Math.abs(out.engineBrakeTorque - ebWant) < 1e-9 && out.engineLoad === 0,
+      `${out.engineBrakeTorque.toFixed(2)} N·m`);
+    fwd.brake = 0.6;
+    d.updateInto(DT, 0, omega, fwd, out);
+    fwd.brake = 0;
+    check('T4 declutch: brake + closed throttle → no engine brake, no reflected inertia',
+      out.engineBrakeTorque === 0 && out.reflectedInertia === 0);
+    check('T4 gear hold: pinned gear survives high rpm', out.gearIndex === 1);
+    d.holdGear = 99;
+    d.updateInto(DT, 0.5, omega, fwd, out);
+    check('T4 gear hold: out-of-range hold clamps to top gear', out.gearIndex === 4);
+
+    const c = new Drivetrain(T4_ENGINE, T4_GEARBOX, R);
+    let omegaC = omegaFor(10);
+    let inCut = false;
+    let reflDuringOpen = -1;
+    for (let i = 0; i < 6000; i++) {
+      omegaC += (3 / R) * DT;
+      c.updateInto(DT, 1, omegaC, fwd, out);
+      if (out.gearIndex === 1) {
+        inCut = true;
+        reflDuringOpen = out.reflectedInertia;
+        break;
+      }
+    }
+    check('T4 inertia: 0 while the clutch is open (cut phase)', inCut && reflDuringOpen === 0);
+
+    const legacy = new Drivetrain();
+    legacy.updateInto(DT, 0.5, omega, fwd, out);
+    check('T4 inertia: legacy data reflects nothing', out.reflectedInertia === 0);
+  }
+
+  // (7) Vehicle wiring: test-only setGearHold and the new telemetry fields.
+  {
+    const params = new ParamStore();
+    const veh = new Vehicle(params, FLAT_TERRAIN, undefined, 'sport');
+    veh.setSpawn(0, 0);
+    veh.setGearHold(1);
+    let gearOk = true;
+    for (let i = 0; i < 900; i++) {
+      veh.step(DT, { throttle: 1, brake: 0, steer: 0, handbrake: false });
+      if (i > 10 && veh.telemetry.gear !== 2) gearOk = false;
+    }
+    check('T4 setGearHold(1): telemetry gear stays 2 under full throttle', gearOk, `gear ${veh.telemetry.gear}`);
+    check('T4 telemetry: engineLoad 1 and driveCut 1 in a held gear',
+      veh.telemetry.engineLoad === 1 && veh.telemetry.driveCut === 1,
+      `load ${veh.telemetry.engineLoad}, cut ${veh.telemetry.driveCut}`);
+    veh.setGearHold(-1);
+    let minCut = 1;
+    for (let i = 0; i < 1500; i++) {
+      veh.step(DT, { throttle: 1, brake: 0, steer: 0, handbrake: false });
+      minCut = Math.min(minCut, veh.telemetry.driveCut);
+    }
+    check('T4 telemetry: legacy shift reports driveCut = cutResidual 0.12', minCut === 0.12, `${minCut}`);
+  }
 }
 
 /**

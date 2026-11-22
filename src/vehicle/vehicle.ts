@@ -258,6 +258,10 @@ export interface VehicleTelemetry {
   pitch: number; // grados
   /** Superficie bajo el centro del coche ('asphalt' | 'dirt' | 'grass'). */
   surface: string;
+  /** Shift torque multiplier currently applied, 0..1 (1 = no cut). */
+  driveCut: number;
+  /** Positive crank torque as a fraction of full-load torque, 0..1 (audio gain). */
+  engineLoad: number;
   wheels: WheelTelemetry[];
 }
 
@@ -457,9 +461,17 @@ export class Vehicle {
   /** Par de freno motor por rueda [N·m, ≤0], repartido como el par motriz. */
   private readonly engineBrakeTorques: number[] = [0, 0, 0, 0];
   /** Resultado del tren motriz: única instancia propiedad del Vehicle (vía updateInto, sin asignar). */
-  private readonly drivetrainState: WheelTorques = { rpm: 0, gearIndex: 0, driveTorque: 0, engineBrakeTorque: 0 };
+  private readonly drivetrainState: WheelTorques = {
+    rpm: 0,
+    gearIndex: 0,
+    driveTorque: 0,
+    engineBrakeTorque: 0,
+    reflectedInertia: 0,
+    driveCut: 1,
+    engineLoad: 0,
+  };
   /** Configuración del tren motriz reutilizada (evita un literal por substep). */
-  private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false };
+  private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false, brake: 0 };
   /** Per-substep surface memo (E3-S2): 4 wheel slots + center slot, allocated once here (D6 idiom). */
   private readonly surfaceMemo: SurfaceMemoEntry[] = [
     { step: -1, kind: 'asphalt', mu: 1 },
@@ -489,10 +501,21 @@ export class Vehicle {
       roll: 0,
       pitch: 0,
       surface: 'asphalt',
+      driveCut: 1,
+      engineLoad: 0,
       wheels: [],
     };
 
     this.setCar(carId);
+  }
+
+  /**
+   * Test-only gear hold (R12, cold): pins the forward gear to index `i`
+   * (0 = 1st) and bypasses the auto-shift; `-1` restores automatic shifting.
+   * Nothing in `src/main.ts` calls it.
+   */
+  setGearHold(i: number): void {
+    this.drivetrain.holdGear = i;
   }
 
   /** Cambia de coche: reconstruye esquinas con la nueva geometría y reaparece. */
@@ -518,7 +541,7 @@ export class Vehicle {
     this.brakeShareRear = spec.brakes.shareRear;
     this.handbrakeTorque = spec.brakes.handbrakeTorque;
     this.tireMuLongScale = spec.tire.muLongScale;
-    this.drivetrain.configure(spec.engine, spec.gearbox);
+    this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius);
 
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
 
@@ -766,6 +789,8 @@ export class Vehicle {
     this.drivetrainCfg.frontTorqueShare = frontShare;
     this.drivetrainCfg.powerScale = P.enginePower;
     this.drivetrainCfg.reverse = this.reversing;
+    // In R the brake pedal is the throttle: never a declutch request there.
+    this.drivetrainCfg.brake = this.reversing ? 0 : input.brake;
     this.drivetrain.updateInto(dt, this.reversing ? reverseThrottle : input.throttle, drivenOmega, this.drivetrainCfg, this.drivetrainState);
     const dtv = this.drivetrainState;
 
@@ -975,18 +1000,23 @@ export class Vehicle {
       // solo desaparece el modo numérico. La sensibilidad efectiva de κ a ω
       // atraviesa el filtro de relajación (slipRate).
       const slopeOmega = (f.slopeFx ?? 0) * (this.wheelRadius / vRef) * slipRate;
-      const denom = 1 + (dt * slopeOmega * this.wheelRadius) / c.wheelInertia;
+      // Reflected engine inertia (E2-S2 §3.4): the driven axle pair shares
+      // `refl` by its torque share. The `refl > 0` guard keeps the legacy
+      // path free of even the add, so legacy data stays bit-exact.
+      const refl = dtv.reflectedInertia;
+      const iw = refl > 0 ? c.wheelInertia + refl * (i < 2 ? frontShare : 1 - frontShare) * 0.5 : c.wheelInertia;
+      const denom = 1 + (dt * slopeOmega * this.wheelRadius) / iw;
       st.wheelOmega +=
-        ((this.driveTorques[i] - fx * this.wheelRadius) / c.wheelInertia) * dt / denom;
+        ((this.driveTorques[i] - fx * this.wheelRadius) / iw) * dt / denom;
       const engBrake = this.engineBrakeTorques[i];
       if (engBrake < 0 && Math.abs(st.wheelOmega) > 1e-3) {
         // Freno motor: se opone al giro sin invertirlo (como los frenos).
-        const dOmega = (-engBrake * dt) / c.wheelInertia;
+        const dOmega = (-engBrake * dt) / iw;
         st.wheelOmega -= Math.sign(st.wheelOmega) * Math.min(dOmega, Math.abs(st.wheelOmega));
       }
       const brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
       if (brakeTorque > 0) {
-        const dOmega = (brakeTorque * dt) / c.wheelInertia;
+        const dOmega = (brakeTorque * dt) / iw;
         if (Math.abs(st.wheelOmega) <= dOmega) st.wheelOmega = 0;
         else st.wheelOmega -= Math.sign(st.wheelOmega) * dOmega;
       }
@@ -1164,6 +1194,8 @@ export class Vehicle {
     this.updateTelemetry();
     this.telemetry.rpm = dtv.rpm;
     this.telemetry.gear = this.reversing ? 0 : dtv.gearIndex + 1;
+    this.telemetry.driveCut = dtv.driveCut;
+    this.telemetry.engineLoad = dtv.engineLoad;
     this.telemetry.speed = speed;
     this.telemetry.speedKph = speed * 3.6;
   }

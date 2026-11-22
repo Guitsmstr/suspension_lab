@@ -105,7 +105,7 @@
 
 ### W3
 
-- [ ] **T4 — Drivetrain mechanics: shift map, cut ramp, reflected inertia, gear hold** `[opus]`
+- [x] **T4 — Drivetrain mechanics: shift map, cut ramp, reflected inertia, gear hold** `[opus]`
   - Files: `src/vehicle/drivetrain.ts`, `src/vehicle/vehicle.ts` (telemetry `driveCut`, new `engineLoad`), `scripts/physics-smoke.ts` (synthetic-spec unit scenarios).
   - Work: design §3.2–3.4: throttle-scheduled shift map, predicted-rpm hysteresis guard, optional cruise upshift, residual-plus-ramp cut, cut on direction change, `refl > 0` guarded reflected inertia, per-car engine-brake, test-only `setGearHold`. All default to the legacy path for legacy data; exercised with a cold synthetic spec.
   - Covers: R6, R7, R8, R9, R43 (zero alloc). Evidence: K21 bit-exact; synthetic-spec checks of cut duration, no hunting and reverse ratio; Layer A scan includes `Drivetrain.curveTorque`; D8 GOLDEN.

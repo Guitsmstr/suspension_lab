@@ -9,7 +9,16 @@ export interface DrivetrainConfig {
   powerScale: number; // multiplicador de par
   /** Marcha atrás: par negativo con la desmultiplicación de reversa. */
   reverse?: boolean;
+  /** Brake pedal 0..1; only read by `EngineSpec.declutchOnBrake` (legacy ignores it). */
+  brake?: number;
 }
+
+/** Time constant [s] of the driven-wheel acceleration filter (cruise upshift). */
+const ACCEL_FILTER_TAU = 1;
+/** Extra predicted-rpm margin [rpm] the cruise upshift demands over a normal upshift. */
+const CRUISE_UPSHIFT_MARGIN = 500;
+/** Wheel radius used by a bare `new Drivetrain()`; only the cruise upshift reads it. */
+const DEFAULT_WHEEL_RADIUS = 0.33;
 
 /** Capacity of the preallocated torque-curve buffers (longest curve in `CARS`). */
 const MAX_CURVE_POINTS = 16;
@@ -22,13 +31,34 @@ export interface WheelTorques {
   driveTorque: number;
   /** Par de freno motor [N·m] (negativo). */
   engineBrakeTorque: number;
+  /**
+   * Engine + flywheel inertia reflected to the driven axle pair [kg·m²]:
+   * `inertia·(ratio·finalDrive)²`. 0 for legacy data, while the clutch is open
+   * (cut phase) or while declutched on the brake.
+   */
+  reflectedInertia: number;
+  /** Shift torque multiplier currently applied, 0..1 (1 = no cut). */
+  driveCut: number;
+  /** Positive crank torque as a fraction of the full-load torque at this rpm, 0..1. */
+  engineLoad: number;
 }
 
 export class Drivetrain {
   gearIndex = 0;
   rpm: number;
+  /**
+   * Test-only gear hold (R12): when ≥ 0 the auto-shift is bypassed and the
+   * forward gear is pinned to this index (clamped to the box). Survives
+   * `reset()`; production code never sets it.
+   */
+  holdGear = -1;
   private shiftCooldown = 0;
   private shiftCut = 0;
+  /** Direction of the previous update (reverse-change cut detection). */
+  private prevReverse = false;
+  /** Previous driven-wheel speed [rad/s] and filtered wheel acceleration [m/s²]. */
+  private prevDrivenOmega = 0;
+  private accelFilt = 0;
 
   // Cold-path copies of the active car data (written only by `configure`).
   private engine: EngineSpec = LEGACY_ENGINE;
@@ -45,8 +75,16 @@ export class Drivetrain {
   private limiterRpm = 0;
   private overrevRpm = 0;
   private engineBrakePerKrpm = 0;
+  private engineInertia = 0;
+  private declutchOnBrake = false;
+  /** Shift map endpoints: [throttle 0, throttle 1 − throttle 0]. */
   private shiftUpRpm = 0;
+  private shiftUpSpan = 0;
   private shiftDownRpm = 0;
+  private shiftDownSpan = 0;
+  private hysteresisRpm = 0;
+  private cruiseUpshiftAccel = 0;
+  private wheelRadius = DEFAULT_WHEEL_RADIUS;
   private cooldown = 0;
   /**
    * Corte de par al cambiar de marcha: una caja real interrumpe el par
@@ -56,14 +94,21 @@ export class Drivetrain {
   private cutTime = 0;
   /** Par residual durante el corte (legacy 12 %: el motor no se apaga del todo). */
   private cutResidual = 0;
+  /** Linear torque restore after the residual phase [s] (legacy 0: no ramp). */
+  private cutRamp = 0;
+  private reverseCut = false;
 
-  constructor(engine: EngineSpec = LEGACY_ENGINE, gearbox: GearboxSpec = LEGACY_GEARBOX) {
-    this.configure(engine, gearbox);
+  constructor(
+    engine: EngineSpec = LEGACY_ENGINE,
+    gearbox: GearboxSpec = LEGACY_GEARBOX,
+    wheelRadius = DEFAULT_WHEEL_RADIUS,
+  ) {
+    this.configure(engine, gearbox, wheelRadius);
     this.rpm = this.idleRpm;
   }
 
   /** Cold path (`Vehicle.setCar`): copies engine/gearbox data into preallocated fields. */
-  configure(engine: EngineSpec, gearbox: GearboxSpec): void {
+  configure(engine: EngineSpec, gearbox: GearboxSpec, wheelRadius = DEFAULT_WHEEL_RADIUS): void {
     const curve = engine.torqueCurve;
     if (curve.length < 1 || curve.length > MAX_CURVE_POINTS) {
       throw new Error(`Drivetrain: torque curve needs 1..${MAX_CURVE_POINTS} points (got ${curve.length})`);
@@ -87,11 +132,20 @@ export class Drivetrain {
     this.limiterRpm = engine.limiterRpm;
     this.overrevRpm = engine.overrevRpm;
     this.engineBrakePerKrpm = engine.engineBrakePerKrpm;
+    this.engineInertia = engine.inertia;
+    this.declutchOnBrake = engine.declutchOnBrake;
     this.shiftUpRpm = gearbox.shiftUpRpm[0];
+    this.shiftUpSpan = gearbox.shiftUpRpm[1] - gearbox.shiftUpRpm[0];
     this.shiftDownRpm = gearbox.shiftDownRpm[0];
+    this.shiftDownSpan = gearbox.shiftDownRpm[1] - gearbox.shiftDownRpm[0];
+    this.hysteresisRpm = gearbox.hysteresisRpm;
+    this.cruiseUpshiftAccel = gearbox.cruiseUpshiftAccel;
+    this.wheelRadius = wheelRadius;
     this.cooldown = gearbox.cooldown;
     this.cutTime = gearbox.cutTime;
     this.cutResidual = gearbox.cutResidual;
+    this.cutRamp = gearbox.cutRamp;
+    this.reverseCut = gearbox.reverseCut;
     if (this.gearIndex >= this.gearCount) this.gearIndex = this.gearCount - 1;
   }
 
@@ -126,6 +180,21 @@ export class Drivetrain {
     this.rpm = this.idleRpm;
     this.shiftCooldown = 0;
     this.shiftCut = 0;
+    this.prevReverse = false;
+    this.prevDrivenOmega = 0;
+    this.accelFilt = 0;
+  }
+
+  /**
+   * Shift torque multiplier for the current `shiftCut` (design §3.3): the
+   * residual while the clutch is open, then a linear restore over `cutRamp`.
+   * Legacy (`cutRamp` 0) always takes the residual branch, as before.
+   */
+  private cutFactor(): number {
+    const sc = this.shiftCut;
+    if (sc <= 0) return 1;
+    if (sc > this.cutRamp) return this.cutResidual;
+    return this.cutResidual + (1 - this.cutResidual) * (1 - sc / this.cutRamp);
   }
 
   /**
@@ -142,29 +211,57 @@ export class Drivetrain {
     cfg: DrivetrainConfig,
     out: WheelTorques,
   ): void {
+    const reverse = cfg.reverse === true;
+    // Change of direction (D ↔ R): only cuts when the gearbox asks for it.
+    const dirChanged = reverse !== this.prevReverse;
+    this.prevReverse = reverse;
+    const throttleClamped = Math.max(0, Math.min(1, throttle));
+    const brake = cfg.brake ?? 0;
+    // Declutch on the brake: closed throttle + brake opens the clutch, so
+    // neither the engine brake nor the engine inertia reach the wheels.
+    const declutched = this.declutchOnBrake && brake > 0.3 && throttleClamped < 0.05;
+
     // Marcha atrás: sin cambios (fija) y par negativo. gearIndex = -1.
-    if (cfg.reverse) {
+    if (reverse) {
       const wheelRpm = (Math.abs(drivenOmega) * 60) / (2 * Math.PI);
       const rawRpm = wheelRpm * this.reverseRatio * this.finalDrive;
       this.rpm = Math.max(this.idleRpm, Math.min(this.limiterRpm + this.overrevRpm, rawRpm));
       this.gearIndex = -1;
       this.shiftCooldown = 0;
-      this.shiftCut = 0;
-      const throttleClamped = Math.max(0, Math.min(1, throttle));
+      if (this.reverseCut) {
+        this.shiftCut = Math.max(0, this.shiftCut - dt);
+        if (dirChanged) this.shiftCut = this.cutTime + this.cutRamp;
+      } else {
+        this.shiftCut = 0;
+      }
+      this.prevDrivenOmega = drivenOmega;
+      this.accelFilt = 0;
+      const k = this.cutFactor();
       let crankTorque = 0;
+      let load = 0;
       if (throttleClamped > 0.02 && this.rpm < this.limiterRpm) {
         crankTorque = this.curveTorque(this.rpm) * throttleClamped * cfg.powerScale;
+        load = throttleClamped;
+        if (this.reverseCut && this.shiftCut > 0) {
+          crankTorque *= k;
+          load *= k;
+        }
       }
       const driveTorque = -Math.max(0, crankTorque) * this.reverseRatio * this.finalDrive * this.efficiency;
       out.rpm = this.rpm;
       out.gearIndex = -1;
       out.driveTorque = driveTorque;
       out.engineBrakeTorque = 0;
+      out.reflectedInertia = this.reflected(this.reverseRatio, declutched);
+      out.driveCut = k;
+      out.engineLoad = load;
       return;
     }
 
     // Al volver de marcha atrás el índice puede venir en -1: reengancha 1ª.
     if (this.gearIndex < 0) this.gearIndex = 0;
+    const hold = this.holdGear;
+    if (hold >= 0) this.gearIndex = hold < this.gearCount ? hold : this.gearCount - 1;
     const ratios = this.ratios;
     const gear = ratios[this.gearIndex];
     // Régimen a partir de las ruedas motrices
@@ -172,32 +269,56 @@ export class Drivetrain {
     const rawRpm = wheelRpm * gear * this.finalDrive;
     this.rpm = Math.max(this.idleRpm, Math.min(this.limiterRpm + this.overrevRpm, rawRpm));
 
-    // Autocambio
+    // Driven-wheel acceleration [m/s²], first-order filtered (cruise upshift).
+    if (dt > 0) {
+      const accel = ((drivenOmega - this.prevDrivenOmega) / dt) * this.wheelRadius;
+      this.accelFilt += (accel - this.accelFilt) * (dt / (ACCEL_FILTER_TAU + dt));
+    }
+    this.prevDrivenOmega = drivenOmega;
+
+    // Autocambio: throttle-scheduled map with a predicted-rpm guard (§3.2).
     this.shiftCooldown = Math.max(0, this.shiftCooldown - dt);
     this.shiftCut = Math.max(0, this.shiftCut - dt);
-    if (this.shiftCooldown <= 0) {
-      if (this.rpm > this.shiftUpRpm && this.gearIndex < this.gearCount - 1) {
-        this.gearIndex++;
-        this.shiftCooldown = this.cooldown;
-        this.shiftCut = this.cutTime;
-      } else if (this.rpm < this.shiftDownRpm && this.gearIndex > 0) {
-        this.gearIndex--;
-        this.shiftCooldown = this.cooldown;
-        this.shiftCut = this.cutTime;
+    if (dirChanged && this.reverseCut) this.shiftCut = this.cutTime + this.cutRamp;
+    if (hold < 0 && this.shiftCooldown <= 0) {
+      const g = this.gearIndex;
+      const top = this.gearCount - 1;
+      const up = this.shiftUpRpm + this.shiftUpSpan * throttleClamped;
+      const down = this.shiftDownRpm + this.shiftDownSpan * throttleClamped;
+      const rpm = this.rpm;
+      const nextRpm = g < top ? (rpm * ratios[g + 1]) / ratios[g] : 0;
+      if (rpm > up && g < top && nextRpm > down + this.hysteresisRpm) {
+        this.stepGear(1);
+      } else if (
+        this.cruiseUpshiftAccel > 0 &&
+        g < top &&
+        this.accelFilt < this.cruiseUpshiftAccel &&
+        nextRpm > down + this.hysteresisRpm + CRUISE_UPSHIFT_MARGIN
+      ) {
+        this.stepGear(1);
+      } else if (rpm < down && g > 0 && (rpm * ratios[g - 1]) / ratios[g] < up - this.hysteresisRpm) {
+        this.stepGear(-1);
       }
     }
 
     const gearNow = ratios[this.gearIndex];
-    const throttleClamped = Math.max(0, Math.min(1, throttle));
+    const k = this.cutFactor();
 
     // Par en el cigüeñal: acelerador * curva, o freno motor cuando no hay
     // aceleración (o al llegar al limitador de régimen). El arrastre del
-    // motor reteniendo ronda −15/−20 N·m por cada 1000 rpm en un turismo.
+    // motor reteniendo es dato por coche (`engineBrakePerKrpm`).
     let crankTorque: number;
+    let load = 0;
     if (throttleClamped > 0.02 && this.rpm < this.limiterRpm) {
       crankTorque = this.curveTorque(this.rpm) * throttleClamped * cfg.powerScale;
-      // Cambio en curso: el par cae casi a cero durante el corte.
-      if (this.shiftCut > 0) crankTorque *= this.cutResidual;
+      load = throttleClamped;
+      // Cambio en curso: el par cae (residual) y se restaura en rampa.
+      if (this.shiftCut > 0) {
+        crankTorque *= k;
+        load *= k;
+      }
+    } else if (declutched) {
+      crankTorque = 0;
     } else {
       crankTorque = -this.engineBrakePerKrpm * (this.rpm / 1000);
     }
@@ -209,6 +330,27 @@ export class Drivetrain {
     out.gearIndex = this.gearIndex;
     out.driveTorque = driveTorque;
     out.engineBrakeTorque = engineBrakeTorque;
+    out.reflectedInertia = this.reflected(gearNow, declutched);
+    out.driveCut = k;
+    out.engineLoad = load;
+  }
+
+  /** Steps the forward gear by `dir` and starts the cooldown and the torque cut. */
+  private stepGear(dir: number): void {
+    this.gearIndex += dir;
+    this.shiftCooldown = this.cooldown;
+    this.shiftCut = this.cutTime + this.cutRamp;
+  }
+
+  /**
+   * Engine inertia reflected through `ratio·finalDrive` (§3.4). 0 for legacy
+   * data (`inertia` 0), while the clutch is open (`shiftCut > cutRamp`) or
+   * while declutched on the brake.
+   */
+  private reflected(ratio: number, declutched: boolean): number {
+    if (this.engineInertia === 0 || declutched || this.shiftCut > this.cutRamp) return 0;
+    const gr = ratio * this.finalDrive;
+    return this.engineInertia * gr * gr;
   }
 
   /**
@@ -222,7 +364,15 @@ export class Drivetrain {
     drivenOmega: number,
     cfg: DrivetrainConfig,
   ): WheelTorques {
-    const out: WheelTorques = { rpm: 0, gearIndex: 0, driveTorque: 0, engineBrakeTorque: 0 };
+    const out: WheelTorques = {
+      rpm: 0,
+      gearIndex: 0,
+      driveTorque: 0,
+      engineBrakeTorque: 0,
+      reflectedInertia: 0,
+      driveCut: 1,
+      engineLoad: 0,
+    };
     this.updateInto(dt, throttle, drivenOmega, cfg, out);
     return out;
   }
