@@ -1,0 +1,184 @@
+# E2-S2 — Realistic Renault Kwid · tasks
+
+- Story: E2-S2 · Realistic Renault Kwid (Outsider 1.0 SCe, BR/CO market)
+- Branch: `feat/e2-s2-kwid-realism` (whole story lives on it; `git merge --no-ff` into `main` at converge)
+- Approved basis: `docs/specs/e2-s2-kwid-realism/spec.md` (R1–R47) + `design.md` (§§0–13; scenarios K1–K22 in §9)
+- Source of truth: `docs/spec.md` (RNF-01, RNF-02, RNF-04, RNF-05)
+- Every task is one conventional commit and ends with `./scripts/validate.sh` (fix before moving on). From T2 on, every task also reproduces the T1 Tesla/4x4 hashes **bit-exactly** (design §8) unless the task says it touches only Kwid data.
+- Model tiers: `[haiku]` mechanical/bookkeeping · `[sonnet]` routine code · `[opus]` Blender/3D or hard physics.
+- Evidence is quoted from tooling output (README rule); never paraphrased.
+
+## Waves
+
+| Wave | Tasks | Notes |
+|---|---|---|
+| W0 | T1 | Baseline, before any `src/` change |
+| W1 | T2 · T13 [P] · T15 [P] | T2 is `src/`; T13/T15 are `modeling/` only |
+| W2 | T3 · T5 [P] · T11 [P] · T14 [P] | T14 follows T13 |
+| W3 | T4 · T16 [P] | T16 follows T14 + T15 |
+| W4 | T6 · T12 [P] | T12 follows T4 + T11 |
+| W5 | T7 | Same Kwid entry in `cars.ts` as T6, so sequential |
+| W6 | T8 | |
+| W7 | T9 · T10 [P] | T10 follows T8 |
+| W8 | T17 | Calibration |
+| W9 | T18 | Determinism, alloc, final parity |
+| W10 | T19 | ADRs, backlog, evidence |
+
+`[P]` tasks in one wave touch disjoint file sets. Where two share `scripts/physics-smoke.ts`, each adds its own clearly delimited section; rebase conflicts are mechanical.
+
+## Coverage mapping (R → tasks)
+
+| Requirement | Tasks |
+|---|---|
+| R1–R4 engine | T2, T3, T6, T17 |
+| R5–R8 gearbox, shifts, reverse | T3, T4, T6 |
+| R9 inertias | T4, T6, T17 |
+| R10–R12 performance | T6, T17 |
+| R13–R16 mass, geometry, wheels, kinematics | T2, T7 |
+| R17–R20 ride, steering, grip, balance | T5, T7, T17 |
+| R21–R22 brakes | T2, T7, T17 |
+| R23–R26, R29 aids | T8, T9, T17 |
+| R27–R28, R38–R39 panel, HUD | T10 |
+| R30–R35 visual | T13, T14, T15, T16 |
+| R36–R37 audio | T11, T12 |
+| R40–R41 data-driven, parity | T1, T2, T3, T4, T5, T18 |
+| R42–R43 determinism, alloc | T4, T8, T9, T18 |
+| R44–R47 gate, fps, payload, params | T10, T16, T18, T19 |
+
+## Tasks
+
+### W0
+
+- [ ] **T1 — Parity baseline: `stateHash` + golden fixture** `[sonnet]`
+  - Files: `scripts/physics-smoke.ts` (add exported-in-file `stateHash`, six scripted sequences, a `--capture-parity` mode), `scripts/fixtures/e2s2-parity.ts` (new, generated).
+  - Work: FNV-1a 64 over IEEE-754 bits per design §8.1; Tesla and 4x4, flat and small-world terrain, 1 s checkpoints; also record pre-story Kwid metrics (0–100, rpm rise rate in 1st, wheel spin-up) as the R9 baseline. Capture on the unmodified tree; a smoke assertion compares against the fixture.
+  - Covers: R41, R42 (basis). Evidence: capture-mode output quoted; `pnpm test` shows the new parity block green on the unmodified `src/`; `git diff --stat` shows no `src/` change.
+  - Commit: `test(e2-s2): record pre-story Tesla/4x4 parity hashes and Kwid baseline`
+
+### W1
+
+- [ ] **T2 — Data model and legacy transcription** `[opus]`
+  - Files: `src/vehicle/cars.ts` (types `EngineSpec`, `GearboxSpec`, `BrakeSpec`, `TireSpec`, `AidsSpec`, `EngineAudioSpec`, `HudSpec`; `suspension.kinematics`; exported `LEGACY_*`), `src/vehicle/vehicle.ts` (read brakes/tire/kinematics from spec, `buildCornerDefs`, `TireConfig`), `src/vehicle/suspension.ts` (export only if needed).
+  - Work: design §2.1–2.2. All three cars, **including the Kwid**, reference the `LEGACY_*` values for now (Kwid numbers change only in T6/T7). `kinematics` are the same object references. `aids: null` everywhere.
+  - Covers: R40, R41 (foundation). Evidence: K21 (T1 hashes bit-exact, including the unchanged Kwid metrics), D8 GOLDEN in `zero-alloc-workload.ts` unchanged, `pnpm test`.
+  - Commit: `refactor(vehicle): per-car engine, gearbox, brake, tire and kinematics data with legacy constants`
+
+- [ ] **T13 [P] — Blender: fit the Tripo shell** `[opus]`
+  - Files: `modeling/cars/kwid_body.blend` (new, from `kwid_tripo.glb`); no `src/` change.
+  - Work: design §6 steps 1–2. Non-uniform fit to 3.731 × 1.579 × 1.481 m, wheelbase 2.423, overhangs 0.704/0.604, origin at CoM, ground y = −0.557, +Z forward; split material regions (Paint, Glass, Lamps, PlasticBlack, Grille); flatten the grille centre and any logo/text. Arches at least `wheelRadius + 0.12`.
+  - Covers: R30, R31 (shell), R32 (paint region). Evidence: `look` screenshots from 4 angles; dimension read-back via `execute_blender_code` quoted; `scripts/shot_car.mjs` frames saved.
+  - Commit: `feat(assets): fit Kwid Tripo shell to OEM dimensions and split material regions`
+
+- [ ] **T15 [P] — Blender: wheels 165/70 R14 with Flex Wheel covers** `[opus]`
+  - Files: `modeling/cars/kwid_wheels.blend`.
+  - Work: design §6 step 4 and part table: outer radius 0.293, bead 0.1778, width 0.165; `Wheel_*`/`Hub_*` contract; `CoverDark` + `CoverLight`; at most 6 k triangles per set.
+  - Covers: R15 (visual), R31, R33. Evidence: dimension read-back quoted; `look` screenshots.
+  - Commit: `feat(assets): rebuild Kwid wheels at 165/70 R14 with two-tone covers`
+
+### W2
+
+- [ ] **T3 — Data-driven drivetrain core (legacy path)** `[opus]`
+  - Files: `src/vehicle/drivetrain.ts`, `src/vehicle/vehicle.ts` (call `configure` in `setCar`).
+  - Work: `Drivetrain.configure(engine, gearbox)` on the cold path; torque curve, ratios, idle, redline, shift thresholds, cooldown, engine-brake coefficient all read from data. Behavior for legacy data is the exact legacy expression order (design §3.1, §8.3). No new mechanics yet.
+  - Covers: R1, R5, R40, R41. Evidence: K21 bit-exact; D8 GOLDEN; `pnpm test`.
+  - Commit: `refactor(drivetrain): configure engine and gearbox from car data`
+
+- [ ] **T5 [P] — Tire anisotropic friction ellipse** `[opus]`
+  - Files: `src/vehicle/tire.ts`, `src/vehicle/cars.ts` (`TireSpec.muLongScale` already typed in T2; wiring only).
+  - Work: design §4.6 / D15. At `muLongScale === 1` the legacy expression path runs; no allocation.
+  - Covers: R19, R22 (lever), R41. Evidence: K21 bit-exact; unit assertion of identity at 1 and ellipse shape at 1.2; D8 GOLDEN.
+  - Commit: `feat(tire): optional longitudinal friction scale with legacy identity path`
+
+- [ ] **T11 [P] — Audio: per-car rate map and pure functions** `[sonnet]`
+  - Files: `src/audio/gameAudio.ts` (cache `ea`, extract exported `engineRate`; remove `:389` 900/6800 constants), new `test/` or `scripts` unit per D11 style; no `vehicle`/`physics` files.
+  - Work: design §7 "Per-car mapping". `node:test` sweep rpm 0–8000 step 1 for Tesla and 4x4 asserting `Object.is` equality with the legacy formula.
+  - Covers: R37 (map), R40, R41. Evidence: unit output quoted; `pnpm test`.
+  - Commit: `refactor(audio): drive engine rate from per-car engine audio data`
+
+- [ ] **T14 [P] — Blender: Outsider add-ons and materials** `[opus]`
+  - Files: `modeling/cars/kwid_body.blend`.
+  - Work: design §6 step 3 and parts table: `Cladding`, `SkiFront/Rear`, `RoofBars` (+ Citron accents), `Glass`, lamps, `Grille`/`Mirrors`/`Handles`; Vermelho Fogo `Paint`; flat materials, no textures, no badges/text; at most 50 k triangles.
+  - Covers: R31, R32, R35. Evidence: `look` screenshots; node and material name list quoted (no brand strings); triangle count quoted.
+  - Commit: `feat(assets): add Outsider cladding, skis, roof bars and materials to Kwid body`
+
+### W3
+
+- [ ] **T4 — Drivetrain mechanics: shift map, cut ramp, reflected inertia, gear hold** `[opus]`
+  - Files: `src/vehicle/drivetrain.ts`, `src/vehicle/vehicle.ts` (telemetry `driveCut`, new `engineLoad`), `scripts/physics-smoke.ts` (synthetic-spec unit scenarios).
+  - Work: design §3.2–3.4: throttle-scheduled shift map, predicted-rpm hysteresis guard, optional cruise upshift, residual-plus-ramp cut, cut on direction change, `refl > 0` guarded reflected inertia, per-car engine-brake, test-only `setGearHold`. All default to the legacy path for legacy data; exercised with a cold synthetic spec.
+  - Covers: R6, R7, R8, R9, R43 (zero alloc). Evidence: K21 bit-exact; synthetic-spec checks of cut duration, no hunting and reverse ratio; Layer A scan includes `Drivetrain.curveTorque`; D8 GOLDEN.
+  - Commit: `feat(drivetrain): throttle-scheduled shifts, torque-cut ramp and reflected engine inertia`
+
+- [ ] **T16 [P] — Export, loader and shell-chain wiring** `[sonnet]`
+  - Files: `scripts/kwid_wheels_export.py` (ground ref −0.557, `--body`), `public/assets/cars/kwid_body.glb`, `public/assets/cars/kwid_wheels.glb`, `src/render/sportBody.ts` (`KWID_ASSET_URL`, `shellChain`), remove `kwid_tripo.glb`; keep `kwid.glb` as last fallback.
+  - Work: design §6 "Export" and "Budget". Wheel/arch clearance over `BUMP_LIMIT` 0.095; D12 shell retention preserved.
+  - Covers: R30, R33, R34, R35, R45. Evidence: `pnpm build` then `du` of `dist/assets/cars` quoted (≤ 1.55 MB Kwid total; body ≤ 900 KB; wheels ≤ 450 KB); `pnpm check:launch` clean console quoted with V-cycle zero re-fetch; `.launch/` screenshots.
+  - Commit: `feat(render): load rebuilt Kwid body and R14 wheels; retire kwid_tripo.glb`
+
+### W4
+
+- [ ] **T6 — Kwid powertrain data** `[opus]`
+  - Files: `src/vehicle/cars.ts` (Kwid `engine`, `gearbox`, inertias, engine-brake, shift map), `scripts/physics-smoke.ts` (K1 ratios part, K2, K3 first pass, K4–K9).
+  - Work: design §2.3, §3, §4.2/4.7: 50 kW @ 5500, 92 N·m @ 4250 curve, idle/limiter, ratios 3.769 / 2.048 / 1.290 / 0.949 / 0.791, reverse 3.090, final 4.214, lighter wheel inertia, `reflInertia`. First-pass numbers only; final tuning is T17.
+  - Covers: R1–R9, R10–R12 (first pass). Evidence: K1 (ratios), K2, K4, K5, K8 pass; K3, K6, K7 printed and, if outside band, flagged for T17; K21 still bit-exact (Tesla/4x4 untouched).
+  - Commit: `feat(kwid): OEM engine, 5-speed gearbox and drivetrain inertias`
+
+- [ ] **T12 [P] — Audio: synthesized firing-order layer and shift duck** `[sonnet]`
+  - Files: `src/audio/gameAudio.ts`, `src/vehicle/cars.ts` (Kwid `engineAudio` values only, in a separate hunk from T6; coordinate by rebase).
+  - Work: design §7: cold-built `ensureSynth()`, PeriodicWave at 1.5 order, 0.5 order sine, 1.0 order AM LFO, soft-clip + lowpass; `setTargetAtTime` only per frame; `cutDuck` loop ducking from `driveCut`; ramp to 0 on car switch.
+  - Covers: R36, R37. Evidence: audio unit assertion that the 4x4 path is unchanged (`cutDuck` 0); `pnpm check:launch` clean console quoted; stakeholder listening review noted for T17/T19.
+  - Commit: `feat(audio): Kwid three-cylinder synth layer and shift-cut duck`
+
+### W5
+
+- [ ] **T7 — Kwid chassis, brakes, tires and suspension data** `[opus]`
+  - Files: `src/vehicle/cars.ts` (mass, geometry, contacts, `wheelRadius` 0.293, inertias, MacPherson front and twist-beam rear kinematics, springs/dampers/ARB, steering lock, `BrakeSpec`, `TireSpec` incl. `tireMu`, `muLongScale`), `src/vehicle/suspension.ts` (per-axle kinematics objects only), `scripts/physics-smoke.ts` (K1 rest, K10, K11, K12, K13).
+  - Work: design §2.3, §4.1, §4.3–4.6.
+  - Covers: R13–R21. Evidence: K1, K10, K11, K12 (first pass), K13 pass; K21 bit-exact for Tesla/4x4 (kinematics objects distinct for the Kwid).
+  - Commit: `feat(kwid): OEM mass, geometry, R14 tires, per-axle suspension, brakes and steering`
+
+### W6
+
+- [ ] **T8 — DriverAids module: ABS and hill-start assist** `[opus]`
+  - Files: `src/vehicle/aids.ts` (new), `src/vehicle/vehicle.ts` (construct in `setCar` when `spec.aids !== null`; the three hooks; telemetry `aidAbs/aidTcs/aidEsp/aidHsa`), `src/vehicle/params.ts` (`aidAbs`, `aidTcs`, `aidEsp` declarations only), `src/vehicle/cars.ts` (Kwid `aids` data), `scripts/zero-alloc-scan.ts` (`REGIONS`), `scripts/physics-smoke.ts` (K14, K15, K18, K19).
+  - Work: design §5.1–5.2, §5.5.
+  - Covers: R22, R23, R26, R29, R43. Evidence: K14 (with teeth), K15, K18, K19 pass; K21 bit-exact; Layer A scan includes `DriverAids.*`.
+  - Commit: `feat(aids): ABS and hill-start assist for aid-equipped cars`
+
+### W7
+
+- [ ] **T9 [P] — DriverAids: traction control and ESP** `[opus]`
+  - Files: `src/vehicle/aids.ts`, `src/vehicle/vehicle.ts` (`preDrive` wiring), `scripts/physics-smoke.ts` (K16, K17; K13 ESP-idle assertion).
+  - Work: design §5.3–5.4 (torque plus brake TCS; bicycle-model yaw reference, outer-front/inner-rear braking, front-saturation gate).
+  - Covers: R24, R25, R20, R43. Evidence: K16, K17 with teeth, K13, K3 (`ESP/TCS never active`) pass; K21 bit-exact.
+  - Commit: `feat(aids): traction control and ESP`
+
+- [ ] **T10 [P] — Params, panel toggles, HUD aids/tach/gear** `[sonnet]`
+  - Files: `src/vehicle/params.ts` (`kind`, group `'Ayudas a la conducción'`), `src/ui/panel.ts` (`buildParam` toggle, `setCar`, `setRideModel`, tach range, aids indicator, `setSprungMasses` removal), `index.html` (`#aids`, `#rpm-redline`), `src/main.ts:362-367`, `scripts/launch-check.mjs`, `scripts/touch-check.mjs`, pure `tachFill` + unit.
+  - Work: design §5.6; Spanish labels (ABS, Control de tracción, ESP); `visibility: hidden` indicators that do not cover touch controls.
+  - Covers: R27, R28, R38, R39, R46, R29. Evidence: `tachFill` `Object.is` unit for Tesla/4x4; `pnpm check:launch` lines quoted (`#aids` and `#rpm-redline` hidden for Tesla/4x4; Kwid gear 1–5/R shown; clean console); `pnpm check:touch` quoted with indicator rect not intersecting controls; `.launch/` screenshots.
+  - Commit: `feat(ui): aid toggles, aid indicator, per-car tach scale and gear display`
+
+### W8
+
+- [ ] **T17 — Calibration against the K bands** `[opus]`
+  - Files: `src/vehicle/cars.ts` (Kwid numbers only), `docs/specs/e2-s2-kwid-realism/design.md` §4 note only if a derivation changes (coordinator-approved).
+  - Work: design §4.7/§13 order: `tireMu` against K12, then `muLongScale` against K14, then engine/inertia against K3/K6/K7, then aid thresholds against K15–K17, K11. Record final values and measured results. No change to shared code.
+  - Covers: R9–R12, R17–R19, R22–R25, R47. Evidence: full Kwid K1–K19 output quoted verbatim in the task notes; K9 and K10 values reported for stakeholder review; Tesla/4x4 hashes still bit-exact.
+  - Commit: `tune(kwid): calibrate grip, power, brakes and aid thresholds to verification bands`
+
+### W9
+
+- [ ] **T18 — Determinism, allocation tripwire and final parity** `[sonnet]`
+  - Files: `scripts/physics-smoke.ts` (K20, K21 final), `scripts/zero-alloc-workload.ts` (`runKwidAidsWorkload`), `scripts/zero-alloc-scan.ts` if regions are missing.
+  - Work: design §8.5 and K20–K22: gauntlet twice with equal hashes; N = 9000 Kwid substeps with all aids and shifts active, zero `heapUsed` delta over 3 reps under `--expose-gc`. The D8 Tesla workload and GOLDEN stay untouched.
+  - Covers: R41, R42, R43, R44, R45. Evidence: `pnpm test` quoted; `pnpm check:launch` and `pnpm check:touch` quoted; `./scripts/validate.sh` output quoted.
+  - Commit: `test(e2-s2): Kwid determinism, aids allocation tripwire and final parity lock`
+
+### W10
+
+- [ ] **T19 — ADRs D13–D18, backlog and evidence** `[haiku]`
+  - Files: `docs/decisions.md` (append D13–D18 from design §12 in `## D# — title · date · status` format), `docs/backlog.md` (E2-S2 state and evidence), this file (checkboxes), spec and design `Status:` lines to `approved`.
+  - Work: quote the T17/T18 tooling output; mark the stakeholder functional review (Kwid on `pnpm dev` and on phone via LAN: feel, look, sound, HUD) as the remaining gate before `done`.
+  - Covers: R40 (traceability), Done gate. Evidence: `./scripts/validate.sh` quoted.
+  - Commit: `docs(e2-s2): record ADRs D13-D18, backlog evidence and task completion`
