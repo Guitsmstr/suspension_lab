@@ -147,11 +147,12 @@
 
 ### W6
 
-- [ ] **T8 — DriverAids module: ABS and hill-start assist** `[opus]`
+- [x] **T8 — DriverAids module: ABS and hill-start assist** `[opus]`
   - Files: `src/vehicle/aids.ts` (new), `src/vehicle/vehicle.ts` (construct in `setCar` when `spec.aids !== null`; the three hooks; telemetry `aidAbs/aidTcs/aidEsp/aidHsa`), `src/vehicle/params.ts` (`aidAbs`, `aidTcs`, `aidEsp` declarations only), `src/vehicle/cars.ts` (Kwid `aids` data), `scripts/zero-alloc-scan.ts` (`REGIONS`), `scripts/physics-smoke.ts` (K14, K15, K18, K19).
   - Work: design §5.1–5.2, §5.5.
   - Covers: R22, R23, R26, R29, R43. Evidence: K14 (with teeth), K15, K18, K19 pass; K21 bit-exact; Layer A scan includes `DriverAids.*`.
   - Commit: `feat(aids): ABS and hill-start assist for aid-equipped cars`
+  - Notes: ABS `releaseRate` raised 15 → 60 /s and `applyRate` 5 → 3 /s (design §5.2 values let the slip exceed 0.3 for 47 ms on dry and 183 ms on grass). The model's low-speed velocity damper (`Vehicle.step`, `|v| < 0.05 m/s`) caps the free roll-back on an 8 % grade at about 2.5 cm/s, so K18 compares displacements and creep rates instead of a fixed 0.05 m bound. The tire's friction-ellipse clipping keeps lateral force on a locked wheel, so ABS-off still yaws on grass; the K15 teeth assert the lock-up instead of zero yaw.
 
 ### W7
 

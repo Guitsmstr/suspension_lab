@@ -215,6 +215,39 @@ export const PARAM_SPECS: ParamSpec[] = [
     def: 0.5,
     group: 'Dirección y entorno',
   },
+
+  // ---- Driver aids (E2-S2 R27): 0/1 toggles, global default off; aid-equipped
+  // cars switch them on in their preset. Cars with `aids: null` ignore them. ----
+  {
+    key: 'aidAbs',
+    label: 'ABS',
+    unit: '',
+    min: 0,
+    max: 1,
+    step: 1,
+    def: 0,
+    group: 'Ayudas a la conducción',
+  },
+  {
+    key: 'aidTcs',
+    label: 'Control de tracción',
+    unit: '',
+    min: 0,
+    max: 1,
+    step: 1,
+    def: 0,
+    group: 'Ayudas a la conducción',
+  },
+  {
+    key: 'aidEsp',
+    label: 'ESP',
+    unit: '',
+    min: 0,
+    max: 1,
+    step: 1,
+    def: 0,
+    group: 'Ayudas a la conducción',
+  },
 ];
 
 export const DEFAULTS: ParamValues = Object.fromEntries(

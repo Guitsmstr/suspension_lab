@@ -77,6 +77,11 @@ const REGIONS: Region[] = [
   { file: 'src/world/surfaceIndex.ts', method: 'SmallSurfaceIndex.queryFirstCover', pattern: /^  queryFirstCover\(/m },
   { file: 'src/world/surface.ts', method: 'surfaceInfoAt', pattern: /^export function surfaceInfoAt\(/m },
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.surfaceSlot', pattern: /^  private surfaceSlot\(/m },
+  { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.publishAids', pattern: /^  private publishAids\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.reset', pattern: /^  reset\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.preDrive', pattern: /^  preDrive\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.wheelBrake', pattern: /^  wheelBrake\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.endStep', pattern: /^  endStep\(/m },
 ];
 
 /** Region count for gate summaries (scripts/physics-smoke.ts): import this instead of hardcoding. */

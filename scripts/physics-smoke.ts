@@ -2659,6 +2659,181 @@ console.log('\n▶ E2-S2 T7: Kwid chassis (K1 OEM read-back, K10–K13)');
   }
 }
 
+// ---------------- E2-S2 T8: driver aids — ABS and hill-start assist (K14, K15, K18, K19) ----------------
+// Design §5.1–5.2, §5.5, §9. Kwid default preset (aids ON) unless a scenario
+// switches one off; every aid scenario also runs with the aid disabled and
+// must show the failure the aid prevents ("teeth").
+console.log('\n▶ E2-S2 T8: driver aids (K14 ABS 100–0, K15 ABS on grass, K18 hill start, K19 no aids on others)');
+{
+  const KW = CARS.kwid;
+  const GRASS_FLAT: TerrainSampler = { heightAt: () => 0, surfaceMuAt: () => 0.4, surfaceKindAt: () => 'grass' };
+  const slopeTerrain = (grade: number): TerrainSampler => ({ heightAt: (_x: number, z: number) => grade * z });
+  const LOCK_KAPPA = 0.3; // R23 lock threshold on the tire slip ratio
+  const LOCK_WINDOW = 0.05; // s: sustained lock = LOCK_WINDOW above LOCK_KAPPA
+  const ABS_FLOOR = 5 / 3.6; // R23: lock-up allowed below 5 km/h
+
+  interface BrakeStop {
+    dist: number; time: number; longestLock: number; maxKappa: number; minFrontKappa: number;
+    absActive: boolean; meanYaw: number; aidsInf: boolean;
+  }
+  // Straight full-brake stop from v0 (optionally steering after 0.5 s).
+  const brakeStop = (car: CarId, terrain: TerrainSampler, v0: number, abs: number, steer: number): BrakeStop => {
+    const params = new ParamStore();
+    params.applyPreset(CARS[car].preset);
+    params.set('aidAbs', abs);
+    const v = new Vehicle(params, terrain, undefined, car);
+    v.setSpawn(0, 0, 0);
+    run(v, 2, NO_INPUT);
+    v.velocity.set(0, 0, v0);
+    for (const st of v.cornerStates) st.wheelOmega = v0 / CARS[car].wheelRadius;
+    const z0 = v.position.z;
+    const x0 = v.position.x;
+    let t = 0, lockRun = 0, longestLock = 0, maxKappa = 0, minFrontKappa = 0, yawSum = 0, yawN = 0;
+    let absActive = false;
+    let aidsInf = true;
+    while (t < 12) {
+      v.step(DT, { throttle: 0, brake: 1, steer: t < 0.5 ? 0 : steer, handbrake: false });
+      t += DT;
+      const sp = v.velocity.length();
+      if (sp > ABS_FLOOR) {
+        let k = 0;
+        for (const st of v.cornerStates) k = Math.max(k, Math.abs(st.kappa));
+        maxKappa = Math.max(maxKappa, k);
+        lockRun = k > LOCK_KAPPA ? lockRun + DT : 0;
+        longestLock = Math.max(longestLock, lockRun);
+        minFrontKappa = Math.min(minFrontKappa, v.cornerStates[0].kappa, v.cornerStates[1].kappa);
+        if (t > 1 && sp > 5) { yawSum += Math.abs(v.omega.y); yawN++; }
+      }
+      if (v.telemetry.aidAbs === 0) absActive = true;
+      const tel = v.telemetry;
+      if (tel.aidAbs !== Infinity || tel.aidTcs !== Infinity || tel.aidEsp !== Infinity || tel.aidHsa !== Infinity) aidsInf = false;
+      // Stopped (or the auto selector took R): the stop is over.
+      if (sp < 0.05 || v.reversing) break;
+    }
+    return {
+      dist: Math.hypot(v.position.x - x0, v.position.z - z0), time: t, longestLock, maxKappa, minFrontKappa,
+      absActive, meanYaw: yawN > 0 ? yawSum / yawN : 0, aidsInf,
+    };
+  };
+  const fmtStop = (r: BrakeStop): string =>
+    `${r.dist.toFixed(2)} m in ${r.time.toFixed(2)} s, max |κ| ${r.maxKappa.toFixed(3)}, ` +
+    `longest |κ|>0.3 ${(r.longestLock * 1000).toFixed(0)} ms, min front κ ${r.minFrontKappa.toFixed(3)}`;
+
+  check('K14 Kwid ships aids data; the Tesla and the 4x4 have none (R29)',
+    KW.aids !== null && CARS.sport.aids === null && CARS.offroad.aids === null &&
+      KW.preset.aidAbs === 1 && KW.preset.aidTcs === 1 && KW.preset.aidEsp === 1);
+
+  // K14 (R22, R23): 100→0 km/h, flat dry, full brake, straight.
+  {
+    const on = brakeStop('kwid', FLAT_TERRAIN, 100 / 3.6, 1, 0);
+    const off = brakeStop('kwid', FLAT_TERRAIN, 100 / 3.6, 0, 0);
+    check('K14 ABS on: 100–0 km/h in 38–45 m (R22)', on.dist >= 38 && on.dist <= 45, fmtStop(on));
+    check('K14 ABS on: no 50 ms window with |κ| > 0.30 above 5 km/h, ABS active (R23)',
+      on.longestLock < LOCK_WINDOW && on.absActive, `${fmtStop(on)}, active ${on.absActive}`);
+    check('K14 teeth: ABS off locks the fronts (κ < −0.9) for > 50 ms and stops longer',
+      off.minFrontKappa < -0.9 && off.longestLock > LOCK_WINDOW && off.dist > on.dist && !off.absActive,
+      fmtStop(off));
+  }
+
+  // K15 (R23): grass (μ 0.4), 20 m/s, full brake, steer 0.3 after 0.5 s.
+  {
+    const on = brakeStop('kwid', GRASS_FLAT, 20, 1, 0.3);
+    const off = brakeStop('kwid', GRASS_FLAT, 20, 0, 0.3);
+    check('K15 ABS on (grass + steer): no sustained lock, ABS active, car turns (|r| > 0.05 rad/s)',
+      on.longestLock < LOCK_WINDOW && on.absActive && on.meanYaw > 0.05,
+      `${fmtStop(on)}, mean |r| ${on.meanYaw.toFixed(3)} rad/s`);
+    check('K15 teeth: ABS off locks the fronts on grass (κ < −0.9, > 50 ms)',
+      off.minFrontKappa < -0.9 && off.longestLock > LOCK_WINDOW,
+      `${fmtStop(off)}, mean |r| ${off.meanYaw.toFixed(3)} rad/s`);
+  }
+
+  // K18 (R26): hill-start assist. Settle on the slope holding the brake at 0.4
+  // (below the 0.5 auto-R threshold), release, then watch the roll-back.
+  {
+    interface HillRun { at: (s: number) => number; held: (s: number) => boolean; everHeld: boolean }
+    const hill = (grade: number, holdTime: number | null, throttleAt: number | null): HillRun => {
+      const orig = CARS.kwid;
+      // Teeth: a cold test-only clone of the Kwid spec with a zero hold time.
+      if (holdTime !== null && orig.aids !== null) {
+        CARS.kwid = { ...orig, aids: { ...orig.aids, hsa: { ...orig.aids.hsa, holdTime } } };
+      }
+      const params = new ParamStore();
+      params.applyPreset(orig.preset);
+      let v: Vehicle;
+      try {
+        v = new Vehicle(params, slopeTerrain(grade), undefined, 'kwid');
+      } finally {
+        CARS.kwid = orig;
+      }
+      v.setSpawn(0, 0, 0);
+      run(v, 3, { throttle: 0, brake: 0.4, steer: 0, handbrake: false });
+      const z0 = v.position.z;
+      const disp: number[] = [];
+      const held: boolean[] = [];
+      let everHeld = false;
+      const n = Math.round(4 / DT);
+      for (let i = 1; i <= n; i++) {
+        const t = i * DT;
+        const thr = throttleAt !== null && t >= throttleAt ? 0.5 : 0;
+        v.step(DT, { throttle: thr, brake: 0, steer: 0, handbrake: false });
+        disp.push(v.position.z - z0);
+        held.push(v.telemetry.aidHsa === 0);
+        if (v.telemetry.aidHsa === 0) everHeld = true;
+      }
+      const idx = (sec: number): number => Math.min(n, Math.max(1, Math.round(sec / DT))) - 1;
+      return { at: (sec) => disp[idx(sec)], held: (sec) => held[idx(sec)], everHeld };
+    };
+    const mm = (x: number): string => `${(x * 1000).toFixed(1)} mm`;
+    const on = hill(0.08, null, null);
+    const off = hill(0.08, 0, null);
+    const flat3 = hill(0.03, null, null);
+    const go = hill(0.08, null, 0.5);
+    const holdRate = (on.at(1.9) - on.at(1.2)) / 0.7;
+    const rollRate = (on.at(3.0) - on.at(2.3)) / 0.7;
+    check('K18 8 % grade: held 1.9 s after release (displacement < 15 mm, hold active)',
+      Math.abs(on.at(1.9)) < 0.015 && on.held(1.9), `${mm(on.at(1.9))} at 1.9 s`);
+    check('K18 8 % grade: hold ends by 2.3 s and the car rolls back (rate > 3× the held creep)',
+      !on.held(2.3) && rollRate < 0 && Math.abs(rollRate) > 3 * Math.abs(holdRate),
+      `held creep ${mm(holdRate)}/s, roll-back ${mm(rollRate)}/s after release`);
+    check('K18 3 % grade: no hold (below minGrade 5 %)', !flat3.everHeld, `${mm(flat3.at(1.9))} at 1.9 s`);
+    check('K18 teeth: holdTime 0 clone rolls back > 3× further by 1.9 s',
+      !off.everHeld && off.at(1.9) < 0 && Math.abs(off.at(1.9)) > 3 * Math.abs(on.at(1.9)),
+      `no HSA ${mm(off.at(1.9))} vs HSA ${mm(on.at(1.9))}`);
+    let minGo = 0;
+    for (let s = 0.1; s <= 4; s += 0.1) minGo = Math.min(minGo, go.at(s));
+    check('K18 throttle (0.5 at 0.5 s) releases the hold without roll-back and climbs',
+      minGo > -0.01 && go.at(4) > 1 && !go.held(1.5), `min ${mm(minGo)}, +${go.at(4).toFixed(2)} m at 4 s`);
+  }
+
+  // K19 (R29): no aids on the Tesla or the 4x4, even with the aid toggles left at 1.
+  {
+    for (const car of ['sport', 'offroad'] as const) {
+      const r = brakeStop(car, FLAT_TERRAIN, 100 / 3.6, 1, 0);
+      const g = brakeStop(car, GRASS_FLAT, 20, 1, 0.3);
+      // Same car, toggles 0 vs 1: bit-identical state (the toggles reach nothing).
+      const hashFor = (flag: number): string => {
+        const params = new ParamStore();
+        params.applyPreset(CARS[car].preset);
+        params.set('aidAbs', flag);
+        params.set('aidTcs', flag);
+        params.set('aidEsp', flag);
+        const v = new Vehicle(params, slopeTerrain(0.08), undefined, car);
+        v.setSpawn(0, 0, 0);
+        run(v, 2, { throttle: 0, brake: 0.4, steer: 0, handbrake: false });
+        run(v, 2, NO_INPUT);
+        run(v, 2, { throttle: 1, brake: 0, steer: 0.2, handbrake: false });
+        run(v, 2, { throttle: 0, brake: 1, steer: 0.3, handbrake: false });
+        return stateHash(v);
+      };
+      const h0 = hashFor(0);
+      const h1 = hashFor(1);
+      check(`K19 ${car}: aids null, aid telemetry stays Infinity, toggles change nothing`,
+        CARS[car].aids === null && r.aidsInf && g.aidsInf && !r.absActive && h0 === h1,
+        `100–0 ${r.dist.toFixed(1)} m, hash ${h0} / ${h1}`);
+    }
+  }
+}
+
 /**
  * Shared pure roster-counting helper (E3-S3 T7): counts a roster array with
  * no literals, so adding a roster entry flows through without code edits —

@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import type { ParamStore } from './params';
 import { CARS, LEGACY_BRAKES, LEGACY_TIRE, chassisVectors, type CarId, type CarSpec } from './cars';
+import { DriverAids } from './aids';
 import { Drivetrain, splitAxleTorqueInto, type DrivetrainConfig, type WheelTorques } from './drivetrain';
 import { tireForces, type TireConfig, type TireForces } from './tire';
 import {
@@ -262,6 +263,15 @@ export interface VehicleTelemetry {
   driveCut: number;
   /** Positive crank torque as a fraction of full-load torque, 0..1 (audio gain). */
   engineLoad: number;
+  /**
+   * Driver-aid activity: seconds since ABS / TCS / ESP / hill-start assist last
+   * intervened (0 while active). Infinity when the aid never acted or the car
+   * has no aids (`CarSpec.aids === null`).
+   */
+  aidAbs: number;
+  aidTcs: number;
+  aidEsp: number;
+  aidHsa: number;
   wheels: WheelTelemetry[];
 }
 
@@ -388,6 +398,8 @@ export class Vehicle {
   }));
 
   private readonly drivetrain = new Drivetrain();
+  /** Driver aids of the active car; null when `CarSpec.aids === null` (every hook skipped). */
+  private aids: DriverAids | null = null;
   /** Config por rueda (sin asignaciones en el bucle): cada una lleva su μ de superficie. */
   private readonly cornerTireCfg: TireConfig[] = [0, 1, 2, 3].map(() => ({
     mu: 1.05,
@@ -504,6 +516,10 @@ export class Vehicle {
       surface: 'asphalt',
       driveCut: 1,
       engineLoad: 0,
+      aidAbs: Infinity,
+      aidTcs: Infinity,
+      aidEsp: Infinity,
+      aidHsa: Infinity,
       wheels: [],
     };
 
@@ -544,6 +560,7 @@ export class Vehicle {
     this.tireMuLongScale = spec.tire.muLongScale;
     this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius);
     for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
+    this.aids = spec.aids !== null ? new DriverAids(spec.aids, spec.mass, spec.wheelRadius) : null;
 
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
 
@@ -589,6 +606,8 @@ export class Vehicle {
     this.omega.set(0, 0, 0);
     this.reversing = false;
     this.drivetrain.reset();
+    if (this.aids !== null) this.aids.reset();
+    this.publishAids();
 
     for (let i = 0; i < this.corners.length; i++) {
       const st = this.cornerStates[i];
@@ -721,7 +740,8 @@ export class Vehicle {
     // derrape siga siendo posible, como haría un conductor real). En hierba
     // (μ≈0,4) el tope cae a ~0,9 g: no se piden 4× el agarre disponible.
     const lockRad = ((P.steerLock * Math.PI) / 180) * input.steer;
-    const vSteer = Math.max(this.velocity.length(), STEER_FULL_LOCK_SPEED);
+    const vMag = this.velocity.length();
+    const vSteer = Math.max(vMag, STEER_FULL_LOCK_SPEED);
     const muEst =
       0.25 *
       (this.cornerTireCfg[0].mu +
@@ -795,6 +815,8 @@ export class Vehicle {
     this.drivetrainCfg.brake = this.reversing ? 0 : input.brake;
     this.drivetrain.updateInto(dt, this.reversing ? reverseThrottle : input.throttle, drivenOmega, this.drivetrainCfg, this.drivetrainState);
     const dtv = this.drivetrainState;
+    const aids = this.aids;
+    if (aids !== null) aids.preDrive(dt, P, input.brake, vMag, dtv.driveTorque, this.fwdWorld.y);
 
     splitAxleTorqueInto(
       dtv.driveTorque * frontShare,
@@ -835,6 +857,10 @@ export class Vehicle {
     const brakeFR = brakeBase * this.brakeShareFront;
     const brakeRL = brakeBase * this.brakeShareRear + (input.handbrake ? this.handbrakeTorque : 0);
     const brakeRR = brakeBase * this.brakeShareRear + (input.handbrake ? this.handbrakeTorque : 0);
+    // Aid path only: service-brake and handbrake parts kept apart (ABS
+    // modulates the pedal, never the handbrake).
+    const pedalRear = brakeBase * this.brakeShareRear;
+    const handbrakeRear = input.handbrake ? this.handbrakeTorque : 0;
 
     // Hoisted axle params (zero-alloc: no per-corner key strings).
     const fSpringRate = P.fSpring * 1000; // N/mm -> N/m
@@ -1019,7 +1045,13 @@ export class Vehicle {
         const dOmega = (-engBrake * dt) / iw;
         st.wheelOmega -= Math.sign(st.wheelOmega) * Math.min(dOmega, Math.abs(st.wheelOmega));
       }
-      const brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
+      let brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
+      if (aids !== null) {
+        // ABS pressure on the pedal part plus hill-hold torque (design §5.1 hook 2).
+        brakeTorque = i < 2
+          ? aids.wheelBrake(i, dt, brakeFL, kappaTarget, vLong)
+          : aids.wheelBrake(i, dt, pedalRear, kappaTarget, vLong) + handbrakeRear;
+      }
       if (brakeTorque > 0) {
         const dOmega = (brakeTorque * dt) / iw;
         if (Math.abs(st.wheelOmega) <= dOmega) st.wheelOmega = 0;
@@ -1196,13 +1228,32 @@ export class Vehicle {
       return;
     }
 
+    if (aids !== null) aids.endStep(dt);
     this.updateTelemetry();
+    this.publishAids();
     this.telemetry.rpm = dtv.rpm;
     this.telemetry.gear = this.reversing ? 0 : dtv.gearIndex + 1;
     this.telemetry.driveCut = dtv.driveCut;
     this.telemetry.engineLoad = dtv.engineLoad;
     this.telemetry.speed = speed;
     this.telemetry.speedKph = speed * 3.6;
+  }
+
+  /** Copies the aid activity timers into telemetry (Infinity without aids). */
+  private publishAids(): void {
+    const t = this.telemetry;
+    const aids = this.aids;
+    if (aids === null) {
+      t.aidAbs = Infinity;
+      t.aidTcs = Infinity;
+      t.aidEsp = Infinity;
+      t.aidHsa = Infinity;
+    } else {
+      t.aidAbs = aids.absIdle;
+      t.aidTcs = aids.tcsIdle;
+      t.aidEsp = aids.espIdle;
+      t.aidHsa = aids.hsaIdle;
+    }
   }
 
   /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */

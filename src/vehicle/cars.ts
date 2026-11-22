@@ -331,6 +331,34 @@ export const KWID_BRAKES: BrakeSpec = {
 export const KWID_TIRE: TireSpec = { muLongScale: 1.2 };
 
 /**
+ * Kwid driver aids (design §5): ABS and hill-start assist are standard on the
+ * real car; TCS and ESP values are the design starting points (wired in T9,
+ * calibrated in T17).
+ */
+export const KWID_AIDS: AidsSpec = {
+  // Two-threshold pressure modulator around the Pacejka peak (KAPPA_PEAK 0.115).
+  abs: { lockSlip: 0.14, reapplySlip: 0.07, releaseRate: 60, applyRate: 3, minSpeed: 1.39 },
+  tcs: { slip: 0.1, torqueGain: 4, torqueDownRate: 20, torqueUpRate: 2.5, brakeGain: 4000, brakeMax: 600 },
+  esp: {
+    understeerGradient: 0.0015,
+    muRef: 1.0,
+    minSpeed: 4.17,
+    osThr: 0.06,
+    osThrRel: 0.12,
+    betaMax: 0.1,
+    osGain: 6000,
+    osBrakeMax: 1800,
+    usThr: 0.1,
+    usThrRel: 0.3,
+    usGain: 3000,
+    usBrakeMax: 700,
+    torqueFloor: 0.3,
+  },
+  // Holds up to ≈ 45 % grade (825·g·0.2·0.293 = 474 N·m at 20 %), 2 s (R26).
+  hsa: { minGrade: 0.05, holdTime: 2.0, holdTorque: 1200, releaseTime: 0.2 },
+};
+
+/**
  * Kwid 1.0 SCe (B4D, 3-cyl, gasoline) full-load curve [rpm, N·m] (design §2.3):
  * peak 92 N·m at 4250 rpm, 86.8 N·m at 5500 rpm → 49.99 kW peak power (R2/R3);
  * 4000–5500 rpm stays within 0.94 of the peak. Absolute N·m: `enginePower` 1.0.
@@ -563,6 +591,9 @@ export const CARS: Record<CarId, CarSpec> = {
       driveBias: 1,
       brakeStrength: 1.0,
       steerLock: 34, // 10 m kerb-to-kerb turning circle (design §4.5, R18)
+      aidAbs: 1, // ABS, TCS and ESP default ON, as on the real car (R27)
+      aidTcs: 1,
+      aidEsp: 1,
     },
     suspension: {
       // Derived from track/2 = 0.6925 m (design §4.4), not copied from the Tesla.
@@ -593,7 +624,7 @@ export const CARS: Record<CarId, CarSpec> = {
     gearbox: KWID_GEARBOX,
     brakes: KWID_BRAKES,
     tire: KWID_TIRE,
-    aids: null,
+    aids: KWID_AIDS,
     engineAudio: {
       rpmIdle: 850,
       rpmMax: 6200,
