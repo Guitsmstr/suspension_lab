@@ -20,6 +20,12 @@ export interface TireConfig {
   /** Déficit del exponente de carga: F ∝ Fz^(1-loadSens) (real 0.1-0.2). */
   loadSens: number;
   fzNominal: number; // carga de referencia [N]
+  /**
+   * Longitudinal/lateral peak friction ratio (design §4.6, D15). The capacity
+   * becomes an ellipse with semi-axes `D·muLongScale` (x) and `D` (y).
+   * Omitted or exactly 1 runs the legacy expression path bit-for-bit.
+   */
+  muLongScale?: number;
 }
 
 export const KAPPA_PEAK = 0.115; // slip ratio donde aparece el pico
@@ -78,25 +84,44 @@ export function tireForces(
   const loadFactor = Math.max(0.5, Math.min(1.35, Math.pow(ratio, -cfg.loadSens)));
   const D = cfg.mu * fz * loadFactor;
 
-  // Fuerza de cada eje con su propia curva de Pacejka
-  const bx = BX * kappa;
-  const fx0 = D * Math.sin(CX * Math.atan(bx));
-  // El camber genera empuje lateral hacia donde se inclina la rueda; entra en
-  // la combinación como demanda lateral más (satura con el resto).
-  const fySlip = -D * Math.sin(CY * Math.atan(BY * alpha));
-  const fyCamber = CAMBER_STIFFNESS * camber * fz * side;
-  const fy0 = fySlip + fyCamber;
+  const sx = cfg.muLongScale ?? 1;
+  if (sx === 1) {
+    // Fuerza de cada eje con su propia curva de Pacejka
+    const bx = BX * kappa;
+    const fx0 = D * Math.sin(CX * Math.atan(bx));
+    // El camber genera empuje lateral hacia donde se inclina la rueda; entra en
+    // la combinación como demanda lateral más (satura con el resto).
+    const fySlip = -D * Math.sin(CY * Math.atan(BY * alpha));
+    const fyCamber = CAMBER_STIFFNESS * camber * fz * side;
+    const fy0 = fySlip + fyCamber;
 
-  // Elipse de fricción: la combinación no puede superar la capacidad del neumático
-  const combined = Math.hypot(fx0, fy0) / D;
-  const scale = combined > 1 ? 1 / combined : 1;
+    // Elipse de fricción: la combinación no puede superar la capacidad del neumático
+    const combined = Math.hypot(fx0, fy0) / D;
+    const scale = combined > 1 ? 1 / combined : 1;
 
-  out.fx = fx0 * scale;
-  out.fy = fy0 * scale;
-  // ∂Fx0/∂κ = D·Cx·Bx·cos(Cx·atan(Bx·κ)) / (1 + (Bx·κ)²); con la elipse, la
-  // pendiente efectiva se recorta en la misma proporción (aprox. suficiente:
-  // solo se usa para estabilizar la integración del giro de rueda).
-  out.slopeFx = ((D * CX * BX * Math.cos(CX * Math.atan(bx))) / (1 + bx * bx)) * scale;
+    out.fx = fx0 * scale;
+    out.fy = fy0 * scale;
+    // ∂Fx0/∂κ = D·Cx·Bx·cos(Cx·atan(Bx·κ)) / (1 + (Bx·κ)²); con la elipse, la
+    // pendiente efectiva se recorta en la misma proporción (aprox. suficiente:
+    // solo se usa para estabilizar la integración del giro de rueda).
+    out.slopeFx = ((D * CX * BX * Math.cos(CX * Math.atan(bx))) / (1 + bx * bx)) * scale;
+  } else {
+    // Anisotropic ellipse (D15): longitudinal peak Dx = D·sx, lateral peak D.
+    // Normalising fx0 by sx maps the ellipse back onto the circle of radius D.
+    const Dx = D * sx;
+    const bx = BX * kappa;
+    const fx0 = Dx * Math.sin(CX * Math.atan(bx));
+    const fySlip = -D * Math.sin(CY * Math.atan(BY * alpha));
+    const fyCamber = CAMBER_STIFFNESS * camber * fz * side;
+    const fy0 = fySlip + fyCamber;
+
+    const combined = Math.hypot(fx0 / sx, fy0) / D;
+    const scale = combined > 1 ? 1 / combined : 1;
+
+    out.fx = fx0 * scale;
+    out.fy = fy0 * scale;
+    out.slopeFx = ((Dx * CX * BX * Math.cos(CX * Math.atan(bx))) / (1 + bx * bx)) * scale;
+  }
   return out;
 }
 

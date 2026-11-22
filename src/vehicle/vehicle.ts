@@ -393,6 +393,7 @@ export class Vehicle {
     mu: 1.05,
     loadSens: 0.25,
     fzNominal: 4000,
+    muLongScale: LEGACY_TIRE.muLongScale,
   }));
   private readonly tf: TireForces = { fx: 0, fy: 0 };
   private readonly inertia = new THREE.Vector3(2200, 2750, 620); // Ixx pitch, Iyy yaw, Izz roll
@@ -422,7 +423,7 @@ export class Vehicle {
   private brakeShareFront = LEGACY_BRAKES.shareFront;
   private brakeShareRear = LEGACY_BRAKES.shareRear;
   private handbrakeTorque = LEGACY_BRAKES.handbrakeTorque;
-  /** Longitudinal friction scale of the active car (`CarSpec.tire`); consumed by the tire model in T5. */
+  /** Longitudinal friction scale of the active car (`CarSpec.tire`), mirrored into `cornerTireCfg`. */
   tireMuLongScale = LEGACY_TIRE.muLongScale;
 
   // --- acumuladores ---
@@ -542,6 +543,7 @@ export class Vehicle {
     this.handbrakeTorque = spec.brakes.handbrakeTorque;
     this.tireMuLongScale = spec.tire.muLongScale;
     this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius);
+    for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
 
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
 
