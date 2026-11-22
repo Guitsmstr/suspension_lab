@@ -1,6 +1,6 @@
 # E2-S2 — Realistic Renault Kwid (spec)
 
-Status: draft (all clarifications resolved; awaiting stakeholder approval). Reference data and sources: `docs/specs/e2-s2-kwid-realism/research.md` (cited below as "research").
+Status: approved (stakeholder, 2026-11-22; all clarifications resolved). Reference data and sources: `docs/specs/e2-s2-kwid-realism/research.md` (cited below as "research").
 
 ## Context and why
 

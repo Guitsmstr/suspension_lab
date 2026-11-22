@@ -3,9 +3,9 @@
 - Story: E2-S2 · Realistic Renault Kwid (Outsider 1.0 SCe, BR/CO market)
 - Spec: `docs/specs/e2-s2-kwid-realism/spec.md` (approved; EARS R1–R47)
 - Reference data: `docs/specs/e2-s2-kwid-realism/research.md` (cited as "research")
-- Status: draft (awaiting stakeholder approval)
+- Status: approved (stakeholder, 2026-11-22)
 - Source of truth: `docs/spec.md` (RNF-01, RNF-02, RNF-04, RNF-05)
-- Related ADRs: D1, D2, D6, D8, D10, D12. Proposes D13–D18 (§12). This document does not edit `docs/decisions.md`.
+- Related ADRs: D1, D2, D6, D8, D10, D12. Proposes ADRs D14–D19 (§12; numbered D13–D18 in the proposal). Appended to `docs/decisions.md` by T19.
 
 All line numbers refer to the tree at `89d5d3b`.
 
@@ -564,14 +564,14 @@ The existing balance scenario (`physics-smoke.ts:1120-1160`) keeps its loop over
 | Regenerate with AI or import a Sketchfab model | Rejected: licence and brand-mark risk (R31/R35), and it may cost credits. |
 | Keep `kwid_tripo.glb` as a mid fallback | Rejected: it carries the old proportions (bodyShiftZ −0.053, 1.42 m track) and 1 MB of payload. |
 
-## 12. ADR proposals (for the coordinator to append to `docs/decisions.md`)
+## 12. ADR proposals (appended to `docs/decisions.md` as D14–D19 by T19; proposal numbers kept in brackets)
 
-- **D13 — Per-car powertrain, brake and tire data with legacy transcription.** Engine, gearbox, brakes and tire move into `CarSpec`. The Tesla and 4x4 reference exact `LEGACY_*` constants, and bit-identity is proven by pre-story FNV state hashes.
-- **D14 — Data-gated driver aids module (`DriverAids`).** ABS uses a slip-hysteresis modulator, TCS a torque-plus-brake controller, ESP a bicycle-model yaw reference with outer-front/inner-rear braking, and HSA an edge-triggered 2 s hold. It is `null` for cars without aids and toggled through 0/1 params rendered as checkboxes.
-- **D15 — Reflected engine inertia and anisotropic friction ellipse.** These are the physically correct levers that let R10 and R19/R22 coexist under the sprung-only translational model. Both are identity at their legacy values.
-- **D16 — Per-axle suspension kinematics in car data.** MacPherson and twist-beam for the Kwid. The Tesla and 4x4 reference the existing objects.
-- **D17 — Per-car engine audio map plus synthesized firing-order layer.** The rate map comes from data. A Web Audio 1.5-order layer (cold-built nodes, `setTargetAtTime` only) and a data-driven shift-cut duck. No new recordings.
-- **D18 — Kwid asset rebuilt in Blender; `kwid_tripo.glb` retired.** `kwid_body.glb` plus regenerated wheels with an exact-dimension, no-logo, flat-material contract. Kwid payload is at most 1.55 MB.
+- **D14 [proposal D13] — Per-car powertrain, brake and tire data with legacy transcription.** Engine, gearbox, brakes and tire move into `CarSpec`. The Tesla and 4x4 reference exact `LEGACY_*` constants, and bit-identity is proven by pre-story FNV state hashes.
+- **D15 [proposal D14] — Data-gated driver aids module (`DriverAids`).** ABS uses a slip-hysteresis modulator, TCS a torque-plus-brake controller, ESP a bicycle-model yaw reference with outer-front/inner-rear braking, and HSA an edge-triggered 2 s hold. It is `null` for cars without aids and toggled through 0/1 params rendered as checkboxes.
+- **D16 [proposal D15] — Reflected engine inertia and anisotropic friction ellipse.** These are the physically correct levers that let R10 and R19/R22 coexist under the sprung-only translational model. Both are identity at their legacy values.
+- **D17 [proposal D16] — Per-axle suspension kinematics in car data.** MacPherson and twist-beam for the Kwid. The Tesla and 4x4 reference the existing objects.
+- **D18 [proposal D17] — Per-car engine audio map plus synthesized firing-order layer.** The rate map comes from data. A Web Audio 1.5-order layer (cold-built nodes, `setTargetAtTime` only) and a data-driven shift-cut duck. No new recordings.
+- **D19 [proposal D18] — Kwid asset rebuilt in Blender; `kwid_tripo.glb` retired.** `kwid_body.glb` plus regenerated wheels with an exact-dimension, no-logo, flat-material contract. Kwid payload is at most 1.55 MB.
 
 ## 13. Risks
 

@@ -54,3 +54,29 @@ Every sfx layer travels compressed: each of the 22 layers maps 1:1 by basename t
 ## D13 — Wheel-centre velocity fix for all cars (rotation term counted once) · 2026-11-22 · accepted
 
 The wheel-centre velocity in `Vehicle.step` (`src/vehicle/vehicle.ts`, about :897) started from `vAttach`, which already contains `ω × (pAttach − pos)`, and then added `ω × (pWheel − pos)` again. That double-counted the body rotation and roughly doubled turning slip, so every car turned at about twice its geometric radius. The defect predates E2-S2. It was found while calibrating the Kwid turning circle (K11: 17.8 m against the OEM 10 m). Stakeholder decision (2026-11-22): fix it for all cars inside E2-S2, not with a per-car legacy flag. The wheel-centre velocity now starts from the chassis velocity. Tesla/4x4 presets are retuned only as far as the pre-existing behavioural scenarios require. The T1 parity hashes and the E3-S1 D8 golden are re-captured once on the corrected physics and then frozen. E2-S2 spec R41 is amended to match. Rejected: a per-car `legacy` flag (keeps a known physics bug alive for two cars), and leaving the bug in place (the Kwid cannot reach its real turning circle or skidpad).
+
+## D14 — Per-car powertrain, brake and tire data with legacy transcription · 2026-11-22 · accepted
+
+Engine, gearbox, brakes and tire move into `CarSpec` (`src/vehicle/cars.ts`). The Tesla and 4x4 reference exact `LEGACY_*` constants, and bit-identity is proven by pre-story FNV state hashes (`scripts/fixtures/e2s2-parity.ts`). The Kwid gets its own OEM-based data. From E2-S2 design §12 (proposed as D13; renumbered because D13 is the wheel-centre velocity fix).
+
+## D15 — Data-gated driver aids module (`DriverAids`) · 2026-11-22 · accepted
+
+Driver aids live in `src/vehicle/aids.ts`, wired from `src/vehicle/vehicle.ts`. ABS uses a slip-hysteresis modulator, TCS a torque-plus-brake controller, ESP a bicycle-model yaw reference with outer-front/inner-rear braking, and HSA an edge-triggered 2 s hold. The module is `null` for cars without aids (the Tesla and 4x4), and the aids are toggled through 0/1 params rendered as checkboxes generated from `PARAM_SPECS` (D2). From E2-S2 design §12 (proposed as D14).
+
+## D16 — Reflected engine inertia and anisotropic friction ellipse · 2026-11-22 · accepted
+
+Reflected engine inertia (`drivetrain.ts`) and an anisotropic friction ellipse (`tire.ts`, `muLongScale`) are the physically correct levers that let the 0–100 km/h time (R10) and the grip and launch bands (R19, R22) coexist under the sprung-only translational model. Both are identity at their legacy values, so the Tesla and 4x4 paths stay bit-exact. From E2-S2 design §12 (proposed as D15).
+
+## D17 — Per-axle suspension kinematics in car data · 2026-11-22 · accepted
+
+Suspension kinematics are per axle and come from car data: MacPherson front and twist-beam rear for the Kwid. The Tesla and 4x4 reference the existing kinematics objects, unchanged. From E2-S2 design §12 (proposed as D16).
+
+## D18 — Per-car engine audio map plus synthesized firing-order layer · 2026-11-22 · accepted
+
+The engine rate map comes from per-car data (`src/audio/gameAudio.ts`). A Web Audio 1.5-order firing-order layer is built cold, changes only through `setTargetAtTime`, and a data-driven shift-cut duck is applied on gear changes. No new recordings are added. From E2-S2 design §12 (proposed as D17).
+
+## D19 — Kwid asset rebuilt in Blender; `kwid_tripo.glb` retired · 2026-11-22 · accepted
+
+The Kwid is `kwid_body.glb` plus regenerated wheels (`kwid_wheels.glb`, 165/70 R14) under an exact-dimension, no-logo, flat-material contract; the validator inspects the `.glb` node and material names. The Kwid payload is at most 1.55 MB. `kwid_tripo.glb` is retired: it carried the old proportions (bodyShiftZ −0.053, 1.42 m track) and about 1 MB of payload. From E2-S2 design §12 (proposed as D18).
+
+Coordinator note (2026-11-22, T15 wheel budget): the T15 budget "at most 6 k triangles per set" is read per wheel. Each wheel set is 4 068 triangles, 16 272 for the four wheels, and the wheel GLB is 250 KB against the 450 KB limit. Accepted by the coordinator.

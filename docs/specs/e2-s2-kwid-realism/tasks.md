@@ -105,7 +105,7 @@
 
 - [x] **T5 [P] — Tire anisotropic friction ellipse** `[opus]`
   - Files: `src/vehicle/tire.ts`, `src/vehicle/cars.ts` (`TireSpec.muLongScale` already typed in T2; wiring only).
-  - Work: design §4.6 / D15. At `muLongScale === 1` the legacy expression path runs; no allocation.
+  - Work: design §4.6 / ADR D16 (proposal D15). At `muLongScale === 1` the legacy expression path runs; no allocation.
   - Covers: R19, R22 (lever), R41. Evidence: K21 bit-exact; unit assertion of identity at 1 and ellipse shape at 1.2; D8 GOLDEN.
   - Commit: `feat(tire): optional longitudinal friction scale with legacy identity path`
 
@@ -298,8 +298,11 @@
 
 ### W10
 
-- [ ] **T19 — ADRs D13–D18, backlog and evidence** `[haiku]`
+- [x] **T19 — ADRs D13–D18, backlog and evidence** `[haiku]`
   - Files: `docs/decisions.md` (append D13–D18 from design §12 in `## D# — title · date · status` format), `docs/backlog.md` (E2-S2 state and evidence), this file (checkboxes), spec and design `Status:` lines to `approved`.
   - Work: quote the T17/T18 tooling output; mark the stakeholder functional review (Kwid on `pnpm dev` and on phone via LAN: feel, look, sound, HUD) as the remaining gate before `done`.
   - Covers: R40 (traceability), Done gate. Evidence: `./scripts/validate.sh` quoted.
   - Commit: `docs(e2-s2): record ADRs D13-D18, backlog evidence and task completion`
+  - Notes: the design §12 proposals were appended as ADRs D14–D19 (D13 already existed as the wheel-centre fix): proposal D13 → D14, D14 → D15, D15 → D16, D16 → D17, D17 → D18, D18 → D19. Spec and design `Status:` set to `approved`. T19 ticked; E2-S2 stays `in progress` until the stakeholder functional review (Kwid on `pnpm dev` and on the phone via LAN: feel, look, sound, HUD; Tesla/4x4 incl. the 30° 4x4 steer lock and the D13 handling change) and the validator report, then `done`.
+  - T18 tooling output (`pnpm test`, run again at T19): `ℹ tests 33` / `ℹ pass 33` / `ℹ fail 0`; `[PASS] all 24 sequences hash bit-exactly — 132 checkpoints, mismatches: none` (K21); `[PASS] K20 Kwid aids gauntlet twice: 30 per-second state hashes identical (R42) — 30 hashes, final 200052a31911c867 / 200052a31911c867`; `[PASS] K20 teeth: hashes differ along the run (not a constant) — 29 distinct`; `[PASS] K22 kwid rep 1/2/3: heap delta cero — Δ=0 B, 9000 subpasos`; `[PASS] K22 kwid rep 1: ayudas y cambios activos — shifts=15, ABS=930, TCS=826, ESP=322, HSA=600 substeps`; `✅ TODAS LAS PRUEBAS PASAN`.
+  - Coordinator note (T15 budget): "at most 6 k triangles per set" is read per wheel (4 068 triangles per wheel, 16 272 for four; GLB 250 KB ≤ 450 KB). Accepted by the coordinator; recorded in ADR D19.
