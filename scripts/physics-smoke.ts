@@ -1272,45 +1272,54 @@ scenario('Los cambios cortan el par', () => {
     `corte ${dip.toFixed(0)} N·m vs ${recovered.toFixed(0)} N·m`);
 });
 
+/**
+ * Balance run shared by the per-car balance scenario and K13 (E2-S2): on the
+ * Barranquilla straight at 12 m/s with a fixed 0.25 steer, returns the mean
+ * front-minus-rear slip angle [°] over the last 0.5 s and the peak body slip β [rad].
+ */
+function balanceRun(p: ParamStore, terrain: Terrain, car: CarId): { meanDiff: number; peakBeta: number } {
+  const s = trackSpawn(TRACKS.monaco);
+  const fwdX = Math.sin(s.yaw);
+  const fwdZ = Math.cos(s.yaw);
+  p.applyPreset(CARS[car].preset);
+  const v = new Vehicle(p, terrain, undefined, car);
+  v.setSpawn(s.x, s.z, s.yaw);
+  v.velocity.set(fwdX * 12, 0, fwdZ * 12);
+  for (let i = 0; i < Math.round(0.5 / DT); i++) {
+    v.step(DT, { throttle: 0.25, brake: 0, steer: 0, handbrake: false });
+  }
+  let dSum = 0;
+  let n = 0;
+  let peakBeta = 0;
+  for (let i = 0; i < Math.round(1.5 / DT); i++) {
+    v.step(DT, { throttle: 0.25, brake: 0, steer: 0.25, handbrake: false });
+    if (i > Math.round(1 / DT)) {
+      const aF = (Math.abs(v.cornerStates[0].alpha) + Math.abs(v.cornerStates[1].alpha)) / 2;
+      const aR = (Math.abs(v.cornerStates[2].alpha) + Math.abs(v.cornerStates[3].alpha)) / 2;
+      dSum += aF - aR;
+      n++;
+      const q = v.quaternion;
+      const fx = 2 * (q.x * q.z + q.w * q.y);
+      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+      const sp = Math.hypot(v.velocity.x, v.velocity.z);
+      if (sp > 0.5) {
+        peakBeta = Math.max(
+          peakBeta,
+          Math.acos(Math.max(-1, Math.min(1, (v.velocity.x * fx + v.velocity.z * fz) / sp))),
+        );
+      }
+    }
+  }
+  return { meanDiff: (dSum / Math.max(1, n)) * 180 / Math.PI, peakBeta };
+}
+
 scenario('Balance en curva: subviraje en régimen medio', (p, _t, _v) => {
   void _v;
   // En la recta de Barranquilla a 12 m/s con volante fijo (demanda ≈0,7 g), los
   // tres coches deben ir de morro (alpha delantero > trasero) y sin
   // insinuar el trompo: es el balance seguro de un turismo de calle.
-  const s = trackSpawn(TRACKS.monaco);
-  const fwdX = Math.sin(s.yaw);
-  const fwdZ = Math.cos(s.yaw);
   for (const car of ['sport', 'offroad', 'kwid'] as const) {
-    p.applyPreset(CARS[car].preset);
-    const v = new Vehicle(p, _t, undefined, car);
-    v.setSpawn(s.x, s.z, s.yaw);
-    v.velocity.set(fwdX * 12, 0, fwdZ * 12);
-    for (let i = 0; i < Math.round(0.5 / DT); i++) {
-      v.step(DT, { throttle: 0.25, brake: 0, steer: 0, handbrake: false });
-    }
-    let dSum = 0;
-    let n = 0;
-    let peakBeta = 0;
-    for (let i = 0; i < Math.round(1.5 / DT); i++) {
-      v.step(DT, { throttle: 0.25, brake: 0, steer: 0.25, handbrake: false });
-      if (i > Math.round(1 / DT)) {
-        const aF = (Math.abs(v.cornerStates[0].alpha) + Math.abs(v.cornerStates[1].alpha)) / 2;
-        const aR = (Math.abs(v.cornerStates[2].alpha) + Math.abs(v.cornerStates[3].alpha)) / 2;
-        dSum += aF - aR;
-        n++;
-        const q = v.quaternion;
-        const fx = 2 * (q.x * q.z + q.w * q.y);
-        const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
-        const sp = Math.hypot(v.velocity.x, v.velocity.z);
-        if (sp > 0.5) {
-          peakBeta = Math.max(
-            peakBeta,
-            Math.acos(Math.max(-1, Math.min(1, (v.velocity.x * fx + v.velocity.z * fz) / sp))),
-          );
-        }
-      }
-    }
-    const meanDiff = (dSum / Math.max(1, n)) * 180 / Math.PI;
+    const { meanDiff, peakBeta } = balanceRun(p, _t, car);
     check(`${car} va de morro en apoyo (aF>aR)`, meanDiff > 0.15, `${car} Δ=${meanDiff.toFixed(2)}°`);
     check(`${car} estable (sin amago de trompo)`, peakBeta < 0.17, `${car} β=${(peakBeta * 180 / Math.PI).toFixed(1)}°`);
   }
@@ -2462,6 +2471,191 @@ console.log('\n▶ E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9)');
       `${samples} samples, max error ${worst.toExponential(2)}, ${(-v.velocity.z * 3.6).toFixed(1)} km/h back`);
     check('K8 reverse: gear telemetry 0 (HUD "R") and driveCut dips on the direction change',
       gearR && minCut === 0, `min driveCut ${minCut}`);
+  }
+}
+
+// ---------------- E2-S2 T7: Kwid chassis (K1 rest, K10–K13) ----------------
+// Design §9 on the shipped Kwid chassis data, flat dry road, default preset (R47).
+console.log('\n▶ E2-S2 T7: Kwid chassis (K1 OEM read-back, K10–K13)');
+{
+  const KW = CARS.kwid;
+  const settled = (car: CarId): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(CARS[car].preset);
+    const v = new Vehicle(params, FLAT_TERRAIN, undefined, car);
+    v.setSpawn(0, 0, 0);
+    run(v, 3, NO_INPUT);
+    return v;
+  };
+  const within = (x: number, ref: number, rel: number): boolean => Math.abs(x - ref) <= ref * rel;
+
+  // K1 (rest; R13–R16, R21, R40): OEM table, settled loads, clearance, radii, own data.
+  {
+    check('K1 mass 825 ±3 %, wheelbase 2.423 ±1 %, track within ±3 % of 1.387 / 1.382',
+      within(KW.mass, 825, 0.03) && within(KW.wheelbase, 2.423, 0.01) &&
+        within(KW.track, 1.387, 0.03) && within(KW.track, 1.382, 0.03),
+      `${KW.mass} kg, L ${KW.wheelbase} m, t ${KW.track} m`);
+    const axleF = KW.wheelbase * (1 - KW.frontShare);
+    const axleR = -KW.wheelbase * KW.frontShare;
+    const tipF = axleF + 0.704;
+    const tipR = axleR - 0.604;
+    const zs = KW.chassisContacts.map((c) => c[2]);
+    check('K1 contacts inside the 704 / 604 mm overhangs',
+      Math.max(...zs) <= tipF && Math.min(...zs) >= tipR,
+      `z ${Math.min(...zs)}…${Math.max(...zs)} in [${tipR.toFixed(3)}, ${tipF.toFixed(3)}]`);
+    const v = settled('kwid');
+    const loads = v.cornerStates.map((st) => st.tireLoad);
+    const share = (loads[0] + loads[1]) / loads.reduce((a, b) => a + b, 0);
+    check('K1 front axle load 58–63 % (settled tire loads)', share >= 0.58 && share <= 0.63,
+      `${(share * 100).toFixed(1)} % (${loads.map((l) => l.toFixed(0)).join('/')} N)`);
+    // Sill and centre points (bumper corners sit on the approach/departure lines).
+    let clr = Infinity;
+    const p = new THREE.Vector3();
+    for (const i of [0, 3, 4, 5, 6, 7]) {
+      p.copy(v.chassisContacts[i]).applyQuaternion(v.quaternion).add(v.position);
+      clr = Math.min(clr, p.y);
+    }
+    check('K1 settled ground clearance 0.185 ± 0.005 m', Math.abs(clr - 0.185) <= 0.005, `${clr.toFixed(4)} m`);
+    const defl = (v.cornerStates[0].tireDeflection + v.cornerStates[1].tireDeflection) / 2;
+    const loaded = KW.wheelRadius - defl;
+    check('K1 loaded radius 0.27–0.29 m, unloaded 0.293 ± 0.005 m',
+      loaded >= 0.27 && loaded <= 0.29 && Math.abs(KW.wheelRadius - 0.293) <= 0.005,
+      `loaded ${loaded.toFixed(4)} m (front deflection ${(defl * 1000).toFixed(1)} mm), unloaded ${KW.wheelRadius}`);
+    const kin = KW.suspension.kinematics;
+    check('K1 Kwid kinematics, hardpoints, brakes and tire are its own data (not the Tesla objects)',
+      kin.front !== FRONT_KINEMATICS && kin.rear !== REAR_KINEMATICS && kin !== CARS.sport.suspension.kinematics &&
+        KW.suspension.front.lateral < KW.track / 2 && KW.suspension.front.lateral !== CARS.sport.suspension.front.lateral &&
+        KW.brakes !== CARS.sport.brakes && KW.tire !== CARS.sport.tire &&
+        v.corners[0].kin === kin.front && v.corners[3].kin === kin.rear);
+    const bias = 2 * KW.brakes.shareFront / (2 * KW.brakes.shareFront + 2 * KW.brakes.shareRear);
+    check('K1 brakes: front bias > 60 % (R21)', bias > 0.6,
+      `${(bias * 100).toFixed(1)} % front, ${KW.brakes.maxTorque} N·m, handbrake ${KW.brakes.handbrakeTorque} N·m`);
+  }
+
+  // Steady-state circle tracker (right turn about (−R, 0)): PI on radial error
+  // plus a radial-velocity damping term; throttle P on a speed target.
+  const circle = (
+    car: CarId, R: number, vAt: (t: number) => number, seconds: number,
+    onStep: (v: Vehicle, t: number, err: number) => boolean | void,
+  ): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(CARS[car].preset);
+    const v = new Vehicle(params, FLAT_TERRAIN, undefined, car);
+    v.setSpawn(0, 0, 0);
+    const v0 = vAt(0);
+    v.velocity.set(0, 0, v0);
+    for (const st of v.cornerStates) st.wheelOmega = v0 / CARS[car].wheelRadius;
+    const lock = (params.get('steerLock') * Math.PI) / 180;
+    const ff = Math.atan(CARS[car].wheelbase / R) / lock;
+    let integ = 0;
+    const steps = Math.round(seconds / DT);
+    for (let i = 0; i < steps; i++) {
+      const t = i * DT;
+      const dx = v.position.x + R;
+      const dz = v.position.z;
+      const r = Math.hypot(dx, dz);
+      const err = r - R;
+      const vr = (v.velocity.x * dx + v.velocity.z * dz) / r;
+      integ = Math.max(-2, Math.min(2, integ + err * DT * 0.05));
+      const steer = Math.max(-1, Math.min(1, ff + 0.04 * err + 0.08 * vr + integ));
+      const thr = Math.max(0, Math.min(1, 0.3 + 0.6 * (vAt(t) - v.telemetry.speed)));
+      v.step(DT, { throttle: thr, brake: 0, steer, handbrake: false });
+      if (onStep(v, t + DT, err) === true) break;
+    }
+    return v;
+  };
+
+  // K10 (R17): ride frequencies with the Kwid kinematics; roll at 0.5 g vs the Tesla.
+  {
+    const params = new ParamStore();
+    params.applyPreset(KW.preset);
+    const v = settled('kwid');
+    const kin = KW.suspension.kinematics;
+    const f = rideMetrics(params.get('fSpring') * 1000, params.get('fBump'), params.get('fRebound'), kin.front, v.sprungMassFront);
+    const r = rideMetrics(params.get('rSpring') * 1000, params.get('rBump'), params.get('rRebound'), kin.rear, v.sprungMassRear);
+    check('K10 ride frequency front 1.0–1.6 Hz, rear 1.1–1.8 Hz',
+      f.frequency >= 1 && f.frequency <= 1.6 && r.frequency >= 1.1 && r.frequency <= 1.8,
+      `${f.frequency.toFixed(2)} / ${r.frequency.toFixed(2)} Hz; ζ bump ${f.zetaBump.toFixed(2)}/${r.zetaBump.toFixed(2)}, ` +
+        `rebound ${f.zetaRebound.toFixed(2)}/${r.zetaRebound.toFixed(2)}`);
+    const R = 30;
+    const vHalfG = Math.sqrt(0.5 * 9.81 * R);
+    const rollAt = (car: CarId): { roll: number; g: number } => {
+      let roll = 0, g = 0, n = 0;
+      circle(car, R, () => vHalfG, 12, (veh, t) => {
+        if (t > 8) { roll += Math.abs(veh.telemetry.roll); g += (veh.telemetry.speed * Math.abs(veh.omega.y)) / 9.81; n++; }
+      });
+      return { roll: roll / n, g: g / n };
+    };
+    const k = rollAt('kwid');
+    const t = rollAt('sport');
+    check('K10 steady 0.5 g roll > 1.4 × the Tesla’s', k.roll > 1.4 * t.roll,
+      `Kwid ${k.roll.toFixed(2)}° @ ${k.g.toFixed(3)} g, Tesla ${t.roll.toFixed(2)}° @ ${t.g.toFixed(3)} g ` +
+        `(×${(k.roll / t.roll).toFixed(2)})`);
+  }
+
+  // K11 (R18): 2 m/s at full lock; kerb-to-kerb = outer edge of the outer front tire.
+  {
+    const params = new ParamStore();
+    params.applyPreset(KW.preset);
+    const v = new Vehicle(params, FLAT_TERRAIN, undefined, 'kwid');
+    v.setSpawn(0, 0, 0);
+    v.velocity.set(0, 0, 2);
+    for (const st of v.cornerStates) st.wheelOmega = 2 / KW.wheelRadius;
+    const half = 0.165 / 2; // 165 mm section
+    const pts: Array<[number, number]> = [];
+    const e = new THREE.Vector3();
+    const steps = Math.round(24 / DT);
+    for (let i = 0; i < steps; i++) {
+      const thr = Math.max(0, Math.min(1, 0.15 + 0.5 * (2 - v.telemetry.speed)));
+      v.step(DT, { throttle: thr, brake: 0, steer: 1, handbrake: false });
+      if (i * DT > 8 && i % 15 === 0) {
+        // Right turn: the outer front is the left wheel (index 1, x > 0); its
+        // outer edge lies along the steered axle, outwards (+X rotated by steer).
+        const c = v.corners[1];
+        const st = v.cornerStates[1];
+        e.set(c.x + half * Math.cos(st.steer), c.yStatic + st.s, c.z - half * Math.sin(st.steer))
+          .applyQuaternion(v.quaternion).add(v.position);
+        pts.push([e.x, e.z]);
+      }
+    }
+    let dMax = 0;
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        dMax = Math.max(dMax, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+      }
+    }
+    check('K11 turning circle (kerb-to-kerb) 10 ± 0.5 m', Math.abs(dMax - 10) <= 0.5,
+      `${dMax.toFixed(2)} m at ${v.telemetry.speed.toFixed(2)} m/s, steerLock ${params.get('steerLock')}°`);
+  }
+
+  // K12 (R19): 30 m skidpad, speed ramped 0.05 m/s²; max 0.5 s mean of v·r.
+  {
+    const R = 30;
+    const win = Math.round(0.5 / DT);
+    const buf: number[] = [];
+    let sum = 0;
+    let best = 0;
+    let bestV = 0;
+    let wide = 0;
+    circle('kwid', R, (t) => 10 + 0.05 * t, 200, (veh, _t, err) => {
+      const a = (veh.telemetry.speed * Math.abs(veh.omega.y)) / 9.81;
+      buf.push(a);
+      sum += a;
+      if (buf.length > win) sum -= buf.shift() as number;
+      if (buf.length === win && sum / win > best) { best = sum / win; bestV = veh.telemetry.speed; }
+      if (err > 6) { wide = _t; return true; }
+    });
+    check('K12 skidpad max lateral 0.70–0.90 g (30 m radius)', best >= 0.7 && best <= 0.9,
+      `${best.toFixed(3)} g at ${bestV.toFixed(2)} m/s${wide ? `, ran wide (+6 m) at ${wide.toFixed(1)} s` : ''}`);
+  }
+
+  // K13 (R20): the per-car balance run, Kwid default preset (aids land in T8).
+  {
+    const params = new ParamStore();
+    const terrain = new Terrain(params);
+    const { meanDiff, peakBeta } = balanceRun(params, terrain, 'kwid');
+    check('K13 Kwid balance: understeer (aF − aR > 0.15°) and stable (β < 0.17 rad)',
+      meanDiff > 0.15 && peakBeta < 0.17, `Δ=${meanDiff.toFixed(3)}°, β=${(peakBeta * 180 / Math.PI).toFixed(1)}°`);
   }
 }
 

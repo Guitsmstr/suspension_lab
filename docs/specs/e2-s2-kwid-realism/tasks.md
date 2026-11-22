@@ -139,7 +139,7 @@
   - Covers: R41 (amended), R42, R43. Evidence: before/after Tesla and 4x4 turning radius at full lock and 2 m/s; every pre-existing scenario PASS; new parity `mismatches: none`; D8 golden PASS; heap Δ = 0 B.
   - Commit: `fix(vehicle): stop double-counting body rotation in wheel-centre velocity`
 
-- [ ] **T7 — Kwid chassis, brakes, tires and suspension data** `[opus]`
+- [x] **T7 — Kwid chassis, brakes, tires and suspension data** `[opus]`
   - Files: `src/vehicle/cars.ts` (mass, geometry, contacts, `wheelRadius` 0.293, inertias, MacPherson front and twist-beam rear kinematics, springs/dampers/ARB, steering lock, `BrakeSpec`, `TireSpec` incl. `tireMu`, `muLongScale`), `src/vehicle/suspension.ts` (per-axle kinematics objects only), `scripts/physics-smoke.ts` (K1 rest, K10, K11, K12, K13).
   - Work: design §2.3, §4.1, §4.3–4.6.
   - Covers: R13–R21. Evidence: K1, K10, K11, K12 (first pass), K13 pass; K21 bit-exact for Tesla/4x4 (kinematics objects distinct for the Kwid).

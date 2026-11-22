@@ -125,7 +125,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     key: 'tireMu',
     label: 'Agarre del compuesto μ',
     unit: '',
-    min: 0.8,
+    min: 0.6,
     max: 1.6,
     step: 0.01,
     def: 1.05,

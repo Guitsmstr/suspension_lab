@@ -6,15 +6,21 @@
  * - `sport`: Tesla Model 3 Long Range AWD (datos: 1847 kg, batalla 2,875 m,
  *   vías ~1,58 m, ~258 kW; el preset de potencia lo deja en ~250 kW).
  * - `offroad`: un 4x4 de estilo baja (alto, pesado, ruedas grandes, 4WD).
- * - `kwid`: Renault Kwid 1.0 (datos: ~775 kg + conductor ≈ 820 kg, 50 kW/68 CV,
- *   batalla 2,422 m, vía 1,39 m (cara externa a ras, como los 1,41 m
- *   reales sobre 1,58 m de ancho) —, ruedas 165/70 R13, CdM alto de
- *   crossover económico (0,58 m frente a los 0,50 m del sedán con batería
- *   en el piso), suspensiones blandas y estabilizadora trasera casi
- *   testimonial: en curva tumba visiblemente más que el Tesla).
+ * - `kwid`: Renault Kwid Outsider 1.0 SCe (E2-S2, research.md): 825 kg
+ *   running weight, 61 % front, wheelbase 2.423 m, track 1.385 m, 165/70 R14
+ *   (r 0.293 m unloaded), CoM 0.57 m; MacPherson front / twist-beam rear
+ *   with soft springs (1.3 / 1.5 Hz), 77 % front brake bias (vented discs /
+ *   drums), economy-tire grip (tireMu 0.70, longitudinal ×1.20), 34° lock
+ *   for a 10 m kerb-to-kerb turning circle. Derivations: design §2.3, §4.
  */
 import * as THREE from 'three';
-import { FRONT_KINEMATICS, REAR_KINEMATICS, type AxleKinematics } from './suspension';
+import {
+  FRONT_KINEMATICS,
+  REAR_KINEMATICS,
+  KWID_MACPHERSON,
+  KWID_TWIST_BEAM,
+  type AxleKinematics,
+} from './suspension';
 
 export type CarId = 'sport' | 'offroad' | 'kwid';
 
@@ -286,23 +292,43 @@ const OFFROAD_CONTACTS: Array<[number, number, number]> = [
 ];
 
 /**
- * Kwid Outsider: crossover urbano de tracción delantera (medidas reales del
- * modelo Blender `public/assets/cars/kwid.glb`: batalla 2.42 m, vía 1.42 m,
- * rueda r=0.325 m, ejedelantero +1.02 / trasero -1.40 -> frontShare 0.578).
- * Los contactos cuelgan ~3 cm bajo la geometría (bajos -0.41).
+ * Kwid Outsider low points, body frame from the CoM (design §4.3): settled
+ * ground at y ≈ −0.557; sills give the 185 mm OEM clearance (R13); bumper
+ * corners follow the 24.1° approach / 41.7° departure lines from the
+ * 704 / 604 mm overhangs (front tip z +1.649, rear tip z −2.082).
  */
 const KWID_CONTACTS: Array<[number, number, number]> = [
-  [0, -0.45, 1.62],
-  [-0.55, -0.42, 1.58],
-  [0.55, -0.42, 1.58],
-  [-0.79, -0.41, 0.5],
-  [0.79, -0.41, 0.5],
-  [-0.79, -0.41, -0.4],
-  [0.79, -0.41, -0.4],
-  [0, -0.44, -1.88],
-  [-0.55, -0.42, -1.84],
-  [0.55, -0.42, -1.84],
+  [0, -0.29, 1.55],
+  [-0.55, -0.31, 1.5],
+  [0.55, -0.31, 1.5],
+  [-0.72, -0.37, 0.45],
+  [0.72, -0.37, 0.45],
+  [-0.72, -0.37, -0.4],
+  [0.72, -0.37, -0.4],
+  [0, -0.26, -1.8],
+  [-0.55, -0.14, -1.95],
+  [0.55, -0.14, -1.95],
 ];
+
+/** Kwid per-axle kinematics (R16): MacPherson front, twist-beam rear. */
+export const KWID_KINEMATICS: { front: AxleKinematics; rear: AxleKinematics } = {
+  front: KWID_MACPHERSON,
+  rear: KWID_TWIST_BEAM,
+};
+
+/**
+ * Kwid brakes (R21): ventilated front discs, rear drums; 77 % front bias
+ * (2 × 0.385). Handbrake acts on the light rear drums.
+ */
+export const KWID_BRAKES: BrakeSpec = {
+  maxTorque: 3600,
+  shareFront: 0.385,
+  shareRear: 0.115,
+  handbrakeTorque: 1500,
+};
+
+/** Economy 165/70 R14: braking peaks above steady cornering (design §4.6, R19/R22). */
+export const KWID_TIRE: TireSpec = { muLongScale: 1.2 };
 
 /**
  * Kwid 1.0 SCe (B4D, 3-cyl, gasoline) full-load curve [rpm, N·m] (design §2.3):
@@ -502,49 +528,48 @@ export const CARS: Record<CarId, CarSpec> = {
     name: 'Kwid Outsider',
     badge: '🚗 Kwid · delantera',
     blurb: 'Crossover urbano de tracción delantera. Ligero y ágil.',
-    mass: 820,
-    comHeight: 0.57, // asentado 5 cm respecto al Tripo (0,62): el paso quedaba
-    // con ~10 cm de hueco frente a ~3 cm reales; sigue claramente por encima
-    // del sedán (0,50) y mantiene el balanceo visible en curva
-    wheelbase: 2.42,
-    track: 1.39, // cara externa del neumático a ras de carrocería (±0,79),
-    // como el Kwid real (vía 1,41 m, ancho 1,58 m)
-    wheelRadius: 0.31,
-    unsprungFront: 30,
-    unsprungRear: 28,
-    frontShare: 0.6,
+    mass: 825, // OEM running weight, Outsider (R13)
+    comHeight: 0.57, // settles to ≈ 0.557 m on the tires (≈ 0.38 × 1.481 m height)
+    wheelbase: 2.423,
+    track: 1.385, // one value for 1387 / 1382 mm (R13 ±3 %)
+    wheelRadius: 0.293, // 165/70 R14 unloaded; loaded ≈ 0.280 m via tireVertStiff (R15)
+    unsprungFront: 28, // wheel+tire 14, knuckle/hub/disc/caliper 9, strut/arm/shaft 5
+    unsprungRear: 25, // wheel+tire 14, drum/hub 6, beam share 5
+    frontShare: 0.61, // transverse engine ahead of a short wheelbase (R14)
     wheelInertiaFront: 0.55, // R9: 165/70 R14 on steel + cover, disc (design §4.1)
     wheelInertiaRear: 0.5, // drum
-    inertia: [1300, 1600, 400],
-    dragArea: 0.72, // carrocería alta y estrecha
-    liftArea: 0.35, // sin fondo plano: a velocidad sustenta menos que el sedán
+    inertia: [850, 1000, 270], // pitch / yaw / roll scaled from the Tesla (design §4.2)
+    dragArea: 0.74, // Cd ≈ 0.37 × ≈ 2.0 m² (R11)
+    liftArea: -0.1, // tall body, no flat floor: slight lift
     chassisContacts: KWID_CONTACTS,
-    hoodY: 1.17, // ojo 5 cm más bajo con el asentado
+    hoodY: 1.17,
     preset: {
-      fSpring: 20, // McPherson blando de utilitario: permite balanceo visible
-      fBump: 2600,
-      fRebound: 4000,
-      fArb: 14, // estabilizadora modesta delante…
+      // Ride 1.31 / 1.50 Hz, ζ ≈ 0.35 bump / 0.55 rebound, roll ≈ 5.3°/g (design §4.4)
+      fSpring: 17.5,
+      fBump: 1500,
+      fRebound: 2350,
+      fArb: 3.5,
       fPreload: 0,
-      rSpring: 17,
-      rBump: 2500,
-      rRebound: 3900,
-      rArb: 8, // …casi testimonial detrás (barra de torsión): el Kwid tumba
+      rSpring: 16,
+      rBump: 1200,
+      rRebound: 1850,
+      rArb: 2.5, // twist-beam torsion
       rPreload: 0,
-      tireMu: 0.92,
-      tireVertStiff: 200,
-      tireVertDamp: 700,
+      tireMu: 0.7, // economy 165 tire: 0.70–0.90 g lateral limit (R19)
+      tireVertStiff: 185,
+      tireVertDamp: 600,
       tireLoadSens: 0.15,
       enginePower: 1.0, // KWID_ENGINE is in absolute N·m
       driveBias: 1,
-      brakeStrength: 0.9,
-      steerLock: 36,
+      brakeStrength: 1.0,
+      steerLock: 34, // 10 m kerb-to-kerb turning circle (design §4.5, R18)
     },
     suspension: {
-      front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
-      rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
+      // Derived from track/2 = 0.6925 m (design §4.4), not copied from the Tesla.
+      front: { lateral: 0.59, height: 0.27, axleOffset: -0.04 },
+      rear: { lateral: 0.55, height: 0.14, axleOffset: -0.05 },
       tireWidthFactor: 1.0,
-      kinematics: LEGACY_KINEMATICS,
+      kinematics: KWID_KINEMATICS,
     },
     visual: {
       bodyBuilder: 'sport',
@@ -566,8 +591,8 @@ export const CARS: Record<CarId, CarSpec> = {
     engineLoop: 'engine_kwid_loop',
     engine: KWID_ENGINE,
     gearbox: KWID_GEARBOX,
-    brakes: LEGACY_BRAKES,
-    tire: LEGACY_TIRE,
+    brakes: KWID_BRAKES,
+    tire: KWID_TIRE,
     aids: null,
     engineAudio: {
       rpmIdle: 850,
