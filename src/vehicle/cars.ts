@@ -304,6 +304,61 @@ const KWID_CONTACTS: Array<[number, number, number]> = [
   [0.55, -0.42, -1.84],
 ];
 
+/**
+ * Kwid 1.0 SCe (B4D, 3-cyl, gasoline) full-load curve [rpm, N·m] (design §2.3):
+ * peak 92 N·m at 4250 rpm, 86.8 N·m at 5500 rpm → 49.99 kW peak power (R2/R3);
+ * 4000–5500 rpm stays within 0.94 of the peak. Absolute N·m: `enginePower` 1.0.
+ */
+export const KWID_ENGINE: EngineSpec = {
+  torqueCurve: [
+    [850, 58],
+    [1500, 66],
+    [2000, 72],
+    [2500, 77],
+    [3000, 82],
+    [3500, 86.5],
+    [4000, 90.5],
+    [4250, 92],
+    [4500, 91.5],
+    [5000, 89.5],
+    [5500, 86.8],
+    [6000, 78],
+    [6200, 74],
+    [6700, 55],
+  ],
+  idleRpm: 850, // R4 estimate (not published)
+  limiterRpm: 6200, // R4 estimate (not published)
+  overrevRpm: 150,
+  engineBrakePerKrpm: 3.5, // ~20 N·m closed-throttle drag at 6000 rpm (1.0 L)
+  inertia: 0.15, // flywheel + clutch 0.11, crank/pistons 0.02, gearbox input 0.02
+  declutchOnBrake: true,
+};
+
+/**
+ * Kwid 5-speed manual transaxle (OEM ratios, R5), shifted automatically with a
+ * manual-style torque cut (R7: 0.20 s open + 0.10 s ramp → 0.25 s below 50 %).
+ * Shift map (R6): full-throttle upshift at 5900 rpm (300 under the limiter);
+ * full-throttle kickdown at 2600 rpm, not design §2.3's 3000: with the 500 rpm
+ * hysteresis guard the post-upshift rpm into 2nd (5900 · 2.048/3.769 = 3206)
+ * must clear 2600 + 500, otherwise 1st sits on the limiter. The 500 rpm guard
+ * keeps 4th↔5th from hunting at 60 km/h.
+ */
+export const KWID_GEARBOX: GearboxSpec = {
+  ratios: [3.769, 2.048, 1.29, 0.949, 0.791],
+  reverseRatio: 3.09,
+  finalDrive: 4.214,
+  efficiency: 0.9, // FWD manual transaxle + CV joints (calibration lever, §4.7)
+  shiftUpRpm: [2400, 5900],
+  shiftDownRpm: [1300, 2600],
+  hysteresisRpm: 500,
+  cooldown: 0.6,
+  cutTime: 0.2,
+  cutResidual: 0,
+  cutRamp: 0.1,
+  reverseCut: true,
+  cruiseUpshiftAccel: 0.25, // R11: take 5th once 4th stops pulling
+};
+
 export const CARS: Record<CarId, CarSpec> = {
   sport: {
     id: 'sport',
@@ -454,8 +509,8 @@ export const CARS: Record<CarId, CarSpec> = {
     unsprungFront: 30,
     unsprungRear: 28,
     frontShare: 0.6,
-    wheelInertiaFront: 0.7,
-    wheelInertiaRear: 0.65,
+    wheelInertiaFront: 0.55, // R9: 165/70 R14 on steel + cover, disc (design §4.1)
+    wheelInertiaRear: 0.5, // drum
     inertia: [1300, 1600, 400],
     dragArea: 0.72, // carrocería alta y estrecha
     liftArea: 0.35, // sin fondo plano: a velocidad sustenta menos que el sedán
@@ -476,7 +531,7 @@ export const CARS: Record<CarId, CarSpec> = {
       tireVertStiff: 200,
       tireVertDamp: 700,
       tireLoadSens: 0.15,
-      enginePower: 0.35,
+      enginePower: 1.0, // KWID_ENGINE is in absolute N·m
       driveBias: 1,
       brakeStrength: 0.9,
       steerLock: 36,
@@ -505,8 +560,8 @@ export const CARS: Record<CarId, CarSpec> = {
       ],
     },
     engineLoop: 'engine_kwid_loop',
-    engine: LEGACY_ENGINE,
-    gearbox: LEGACY_GEARBOX,
+    engine: KWID_ENGINE,
+    gearbox: KWID_GEARBOX,
     brakes: LEGACY_BRAKES,
     tire: LEGACY_TIRE,
     aids: null,

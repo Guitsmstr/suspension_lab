@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { ParamStore } from '../src/vehicle/params';
 import { CAR_ORDER, CARS, type CarSpec, type CarId, type EngineSpec, type GearboxSpec } from '../src/vehicle/cars';
-import { E2S2_PARITY } from './fixtures/e2s2-parity';
+import { E2S2_PARITY, E2S2_KWID_BASELINE } from './fixtures/e2s2-parity';
 import { Vehicle, buildCornerDefs, type TerrainSampler } from '../src/vehicle/vehicle';
 import { Terrain } from '../src/world/terrain';
 import { ObstacleField } from '../src/world/obstacles';
@@ -1989,9 +1989,9 @@ console.log('\n▶ Synthetic fourth car: one data entry suffices (T7)');
 }
 
 // ---------------- E2-S2 T4: drivetrain mechanics on a cold synthetic spec ----------------
-// Design §3.2–3.4. The shipped cars still carry the legacy box (parity block
-// above), so the new mechanics are exercised here on a test-only Kwid-like
-// spec: throttle-scheduled shift map, predicted-rpm hysteresis, cruise
+// Design §3.2–3.4. The Tesla/4x4 carry the legacy box (parity block above);
+// the new mechanics are unit-tested here on a test-only Kwid-like spec (the
+// shipped Kwid data is exercised end to end by the T6 K-scenarios below): throttle-scheduled shift map, predicted-rpm hysteresis, cruise
 // upshift, residual-plus-ramp cut, reverse-change cut, reflected inertia,
 // declutch on brake, per-car engine brake and the test-only gear hold.
 console.log('\n▶ E2-S2 T4: drivetrain mechanics (synthetic spec)');
@@ -2239,6 +2239,229 @@ console.log('\n▶ E2-S2 T4: drivetrain mechanics (synthetic spec)');
       minCut = Math.min(minCut, veh.telemetry.driveCut);
     }
     check('T4 telemetry: legacy shift reports driveCut = cutResidual 0.12', minCut === 0.12, `${minCut}`);
+  }
+}
+
+// ---------------- E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9) ----------------
+// Design §9 on the shipped Kwid data, flat dry road (FLAT_TERRAIN → asphalt
+// μ 1), default preset (R47). K3/K6/K7 bands are T17 calibration targets:
+// they print and flag `[T17]` when outside, but do not fail here. The chassis
+// (mass, radius, grip, drag) is still pre-T7, so those numbers are first pass.
+console.log('\n▶ E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9)');
+{
+  const KW = CARS.kwid;
+  const ENG = KW.engine;
+  const BOX = KW.gearbox;
+  const RPM_PER_OMEGA = 60 / (2 * Math.PI);
+  const FULL = { throttle: 1, brake: 0, steer: 0, handbrake: false };
+  const band = (name: string, value: number, lo: number, hi: number, unit: string): void => {
+    const ok = value >= lo && value <= hi;
+    console.log(`  [${ok ? 'IN  ' : 'T17 '}] ${name}: ${value.toFixed(2)} ${unit} (band ${lo}–${hi})`);
+  };
+  const kwid = (): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(KW.preset);
+    const v = new Vehicle(params, FLAT_TERRAIN, undefined, 'kwid');
+    v.setSpawn(0, 0, 0);
+    return v;
+  };
+  /** Sets body and wheel speeds to `mps` straight ahead (+z). */
+  const launchAt = (v: Vehicle, mps: number): void => {
+    v.velocity.set(0, 0, mps);
+    for (const st of v.cornerStates) st.wheelOmega = mps / KW.wheelRadius;
+  };
+
+  // K1 (ratios part, R1/R5): OEM box, read back through the running drivetrain.
+  {
+    check('K1 Kwid has its own engine and gearbox (not the legacy objects)',
+      ENG !== CARS.sport.engine && BOX !== CARS.sport.gearbox && KW.preset.enginePower === 1);
+    const want = [3.769, 2.048, 1.29, 0.949, 0.791];
+    check('K1 5 forward ratios, reverse 3.090, final 4.214 (exact data)',
+      BOX.ratios.length === 5 && want.every((r, i) => BOX.ratios[i] === r) &&
+        BOX.reverseRatio === 3.09 && BOX.finalDrive === 4.214);
+    const d = new Drivetrain(ENG, BOX, KW.wheelRadius);
+    const o = d.update(DT, 0, 0, { frontTorqueShare: 1, powerScale: 1 });
+    let worst = 0;
+    for (let g = 0; g < 5; g++) {
+      d.holdGear = g;
+      const omega = 3000 / (want[g] * 4.214 * RPM_PER_OMEGA);
+      d.updateInto(DT, 0.3, omega, { frontTorqueShare: 1, powerScale: 1 }, o);
+      worst = Math.max(worst, Math.abs(o.rpm / (omega * RPM_PER_OMEGA) - want[g] * 4.214));
+    }
+    check('K1 read-back: rpm / wheel rpm = ratio · final in every gear (± 1e-9)', worst < 1e-9,
+      `max error ${worst.toExponential(2)}`);
+  }
+
+  // K2 (R1–R4): full-load sweep 850 → limiter through the drivetrain (1st, held).
+  {
+    const d = new Drivetrain(ENG, BOX, KW.wheelRadius);
+    d.holdGear = 0;
+    const cfg = { frontTorqueShare: 1, powerScale: 1 };
+    const o = d.update(DT, 0, 0, cfg);
+    const k = BOX.ratios[0] * BOX.finalDrive * BOX.efficiency;
+    let pMax = 0, pRpm = 0, tMax = 0, tRpm = 0, flatMin = Infinity, flatMax = 0, p5500 = 0;
+    for (let rpm = ENG.idleRpm; rpm < ENG.limiterRpm; rpm++) {
+      d.updateInto(DT, 1, rpm / (BOX.ratios[0] * BOX.finalDrive * RPM_PER_OMEGA), cfg, o);
+      const tq = o.driveTorque / k;
+      const pw = (tq * rpm) / RPM_PER_OMEGA / 1000;
+      if (pw > pMax) { pMax = pw; pRpm = rpm; }
+      if (tq > tMax) { tMax = tq; tRpm = rpm; }
+      if (rpm >= 4000 && rpm <= 5500) { flatMin = Math.min(flatMin, tq); flatMax = Math.max(flatMax, tq); }
+      if (rpm === 5500) p5500 = pw;
+    }
+    check('K2 peak power 47.5–52.5 kW at 5250–5750 rpm',
+      pMax >= 47.5 && pMax <= 52.5 && pRpm >= 5250 && pRpm <= 5750, `${pMax.toFixed(2)} kW @ ${pRpm} rpm`);
+    check('K2 peak torque 87.4–96.6 N·m at 4000–4500 rpm',
+      tMax >= 87.4 && tMax <= 96.6 && tRpm >= 4000 && tRpm <= 4500, `${tMax.toFixed(2)} N·m @ ${tRpm} rpm`);
+    check('K2 torque nearly flat 4000–5500 (min/max ≥ 0.94)', flatMin / flatMax >= 0.94,
+      `${(flatMin / flatMax).toFixed(4)}`);
+    check('K2 P(5500) ≤ 52.5 kW', p5500 <= 52.5, `${p5500.toFixed(2)} kW`);
+    check('K2 idle 750–1000 rpm, limiter in (5500, 6500]',
+      ENG.idleRpm >= 750 && ENG.idleRpm <= 1000 && ENG.limiterRpm > 5500 && ENG.limiterRpm <= 6500,
+      `idle ${ENG.idleRpm}, limiter ${ENG.limiterRpm}`);
+  }
+
+  // K3 / K4 / K6 / K9: one 180 s full-throttle run from rest on flat ground.
+  {
+    const v = kwid();
+    const steps = Math.round(180 / DT);
+    let t100 = -1;
+    let maxRpm = 0;
+    let maxRpmTo100 = 0;
+    const gears: number[] = [v.telemetry.gear];
+    const shiftKph: number[] = [];
+    const cutLens: number[] = [];
+    let cutRun = 0;
+    let cutPeakRpm = 0;
+    let downshifts = 0;
+    const settle: number[] = [];
+    let settleFrom = -1;
+    let settlePrev = 0;
+    let riseRun = 0;
+    const speeds: number[] = [];
+    let rpm025 = 0;
+    let spin05: number[] = [];
+    for (let i = 0; i < steps; i++) {
+      const prevGear = v.telemetry.gear;
+      v.step(DT, FULL);
+      const tm = v.telemetry;
+      const t = (i + 1) * DT;
+      maxRpm = Math.max(maxRpm, tm.rpm);
+      if (t100 < 0) maxRpmTo100 = Math.max(maxRpmTo100, tm.rpm);
+      if (t100 < 0 && tm.speedKph >= 100) t100 = t;
+      if (i + 1 === Math.round(0.25 / DT)) rpm025 = tm.rpm;
+      if (i + 1 === Math.round(0.5 / DT)) spin05 = v.cornerStates.map((st) => st.wheelOmega);
+      if (tm.gear !== prevGear) {
+        if (tm.gear > prevGear) { gears.push(tm.gear); shiftKph.push(tm.speedKph); settleFrom = i; settlePrev = tm.rpm; }
+        else downshifts++;
+      }
+      if (settleFrom >= 0 && i > settleFrom) {
+        // Settled = torque fully restored and rpm rising steadily for 0.05 s
+        // (time stamped at the start of that rising window).
+        if (tm.driveCut === 1 && tm.rpm > settlePrev) riseRun++;
+        else riseRun = 0;
+        if (riseRun === 15) { settle.push((i - 14 - settleFrom) * DT); settleFrom = -1; riseRun = 0; }
+        settlePrev = tm.rpm;
+      }
+      if (tm.driveCut < 0.5) { cutRun++; cutPeakRpm = Math.max(cutPeakRpm, tm.rpm); }
+      else if (cutRun > 0) { cutLens.push(cutRun * DT); cutRun = 0; }
+      speeds.push(tm.speedKph);
+    }
+    const upshiftsTo100 = shiftKph.filter((k) => k < 100).length;
+    // Terminal speed: first 5 s window with Δv < 0.05 km/h.
+    const win = Math.round(5 / DT);
+    let vTerm = NaN;
+    for (let i = win; i < speeds.length; i++) {
+      if (Math.abs(speeds[i] - speeds[i - win]) < 0.05) { vTerm = speeds[i]; break; }
+    }
+    console.log(`  gears ${gears.join('→')}, upshifts at ${shiftKph.map((k) => k.toFixed(1)).join(' / ')} km/h`);
+    band('K3 0–100 km/h', t100 < 0 ? Infinity : t100, 12.5, 15.5, 's');
+    check('K3 max rpm below the limiter up to 100 km/h, ≥ 2 upshifts',
+      maxRpmTo100 < ENG.limiterRpm && upshiftsTo100 >= 2, `${maxRpmTo100.toFixed(0)} rpm, ${upshiftsTo100} upshifts`);
+    check('R6 full throttle climbs 1→2→3→4→5 with no downshift',
+      gears.join('') === '12345' && downshifts === 0, `${gears.join('→')}, ${downshifts} downshift(s)`);
+    check('K4 each upshift cut (driveCut < 0.5) within 0.25 ± 0.03 s',
+      cutLens.length === 4 && cutLens.every((c) => Math.abs(c - 0.25) <= 0.03),
+      cutLens.map((c) => c.toFixed(3)).join(' / ') + ' s');
+    check('K4 rpm ≤ limiter + overrev during cuts', cutPeakRpm <= ENG.limiterRpm + ENG.overrevRpm,
+      `${cutPeakRpm.toFixed(0)} rpm`);
+    band('K6 terminal speed (Δv < 0.05 km/h over 5 s)', vTerm, 145, 160, 'km/h');
+    check('K6 terminal speed in 5th, below the limiter', v.telemetry.gear === 5 && maxRpm < ENG.limiterRpm && Number.isFinite(vTerm),
+      `gear ${v.telemetry.gear}, ${v.telemetry.rpm.toFixed(0)} rpm at the end, max ${maxRpm.toFixed(0)}`);
+    // K9 (R9): lighter wheels and a quick rpm settle after each upshift.
+    check('K9 wheel inertia lighter than pre-story (0.70 / 0.65 kg·m²)',
+      KW.wheelInertiaFront < 0.7 && KW.wheelInertiaRear < 0.65, `${KW.wheelInertiaFront} / ${KW.wheelInertiaRear}`);
+    const settleMax = BOX.cutTime + BOX.cutRamp + 0.05;
+    check(`K9 post-upshift rpm settle ≤ cut + ramp + 0.05 = ${settleMax.toFixed(2)} s`,
+      settle.length === 4 && settle.every((s) => s <= settleMax + 1e-9), settle.map((s) => s.toFixed(3)).join(' / ') + ' s');
+    const kb = E2S2_KWID_BASELINE;
+    console.log(`  [info] K9 rpm rise in 1st (0–0.25 s): ${((rpm025 - ENG.idleRpm) / 0.25).toFixed(0)} rpm/s (pre-story ${kb.rpmRiseFirst.toFixed(0)}); ` +
+      `wheel ω @0.5 s ${spin05.map((w) => w.toFixed(2)).join('/')} (pre-story ${kb.wheelSpinUp.map((w) => w.toFixed(2)).join('/')}); ` +
+      `0–100 pre-story ${kb.zeroTo100} s`);
+  }
+
+  // K5 (R6): no hunting, P speed controller on throttle, 70 s; count after 10 s.
+  for (const kph of [30, 60, 90]) {
+    const v = kwid();
+    const target = kph / 3.6;
+    launchAt(v, target);
+    let changes = 0;
+    let prev = v.telemetry.gear;
+    const steps = Math.round(70 / DT);
+    for (let i = 0; i < steps; i++) {
+      const err = target - v.telemetry.speed;
+      const thr = Math.max(0, Math.min(1, 0.25 + 0.4 * err));
+      v.step(DT, { throttle: thr, brake: 0, steer: 0, handbrake: false });
+      if ((i + 1) * DT > 10 && v.telemetry.gear !== prev) changes++;
+      prev = v.telemetry.gear;
+    }
+    check(`K5 no hunting at ${kph} km/h: ≤ 1 gear change after 10 s`, changes <= 1,
+      `gear ${v.telemetry.gear}, ${changes} change(s), ${v.telemetry.speedKph.toFixed(1)} km/h`);
+  }
+
+  // K7 (R12): 80 → 120 km/h held in 5th.
+  {
+    const v = kwid();
+    v.setGearHold(4);
+    launchAt(v, 78 / 3.6);
+    let t80 = -1;
+    let t120 = -1;
+    const steps = Math.round(90 / DT);
+    for (let i = 0; i < steps && t120 < 0; i++) {
+      v.step(DT, FULL);
+      const k = v.telemetry.speedKph;
+      if (t80 < 0 && k >= 80) t80 = (i + 1) * DT;
+      if (t80 >= 0 && k >= 120) t120 = (i + 1) * DT;
+    }
+    check('K7 gear held in 5th', v.telemetry.gear === 5, `gear ${v.telemetry.gear}`);
+    band('K7 80–120 km/h in 5th', t120 < 0 ? Infinity : t120 - t80, 20, 32, 's');
+  }
+
+  // K8 (R8, R39): reverse ratio, telemetry "R" and the direction-change cut.
+  {
+    const v = kwid();
+    run(v, 0.5, NO_INPUT);
+    let minCut = 1;
+    let worst = 0;
+    let gearR = true;
+    let samples = 0;
+    const steps = Math.round(4 / DT);
+    for (let i = 0; i < steps; i++) {
+      const w = (v.cornerStates[0].wheelOmega + v.cornerStates[1].wheelOmega) / 2;
+      v.step(DT, { throttle: 0, brake: 1, steer: 0, handbrake: false });
+      if (!v.reversing) continue;
+      minCut = Math.min(minCut, v.telemetry.driveCut);
+      if (v.telemetry.gear !== 0) gearR = false;
+      const wheelRpm = (Math.abs(w) * 60) / (2 * Math.PI);
+      if (wheelRpm * 3.09 * 4.214 > ENG.idleRpm + 50) {
+        worst = Math.max(worst, Math.abs(v.telemetry.rpm / wheelRpm - 3.09 * 4.214));
+        samples++;
+      }
+    }
+    check('K8 reverse: rpm / wheel rpm = 3.090 · 4.214 (± 1e-9)', samples > 0 && worst < 1e-9,
+      `${samples} samples, max error ${worst.toExponential(2)}, ${(-v.velocity.z * 3.6).toFixed(1)} km/h back`);
+    check('K8 reverse: gear telemetry 0 (HUD "R") and driveCut dips on the direction change',
+      gearR && minCut === 0, `min driveCut ${minCut}`);
   }
 }
 

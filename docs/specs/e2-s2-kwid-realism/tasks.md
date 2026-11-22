@@ -119,7 +119,7 @@
 
 ### W4
 
-- [ ] **T6 — Kwid powertrain data** `[opus]`
+- [x] **T6 — Kwid powertrain data** `[opus]`
   - Files: `src/vehicle/cars.ts` (Kwid `engine`, `gearbox`, inertias, engine-brake, shift map), `scripts/physics-smoke.ts` (K1 ratios part, K2, K3 first pass, K4–K9).
   - Work: design §2.3, §3, §4.2/4.7: 50 kW @ 5500, 92 N·m @ 4250 curve, idle/limiter, ratios 3.769 / 2.048 / 1.290 / 0.949 / 0.791, reverse 3.090, final 4.214, lighter wheel inertia, `reflInertia`. First-pass numbers only; final tuning is T17.
   - Covers: R1–R9, R10–R12 (first pass). Evidence: K1 (ratios), K2, K4, K5, K8 pass; K3, K6, K7 printed and, if outside band, flagged for T17; K21 still bit-exact (Tesla/4x4 untouched).
