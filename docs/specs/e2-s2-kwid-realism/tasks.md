@@ -80,11 +80,20 @@
     - Screenshots: `look` material-preview from front, side, rear and 3/4, plus close-ups of the grille, headlamp and backlight. `shot_car.mjs` frames were not produced: the game still loads `kwid_tripo.glb` until T16 wires `kwid_body.glb`.
     - For T14/T16: the windscreen and side windows are open in the Tripo shell, so T14 must add `Glass` panes. Paint shows Tripo surface waviness under a metallic finish. `kwid_wheels_export.py --body` assumes the old `kwid.blend` frame; export `Body` as-is.
 
-- [ ] **T15 [P] — Blender: wheels 165/70 R14 with Flex Wheel covers** `[opus]`
+- [x] **T15 [P] — Blender: wheels 165/70 R14 with Flex Wheel covers** `[opus]`
   - Files: `modeling/cars/kwid_wheels.blend`.
   - Work: design §6 step 4 and part table: outer radius 0.293, bead 0.1778, width 0.165; `Wheel_*`/`Hub_*` contract; `CoverDark` + `CoverLight`; at most 6 k triangles per set.
   - Covers: R15 (visual), R31, R33. Evidence: dimension read-back quoted; `look` screenshots.
   - Commit: `feat(assets): rebuild Kwid wheels at 165/70 R14 with two-tone covers`
+  - Evidence (2026-11-22):
+    - Blend frame (scene `KwidWheels`, same as the legacy `kwid.blend` wheel contract): X length (+X forward), Y width (+Y left), Z up, origin at CoM, ground z −0.557, axle along Y. Hubs at x +0.945/−1.478, y ±0.6925 (track 1.385), z −0.277. The texts `LEEME_wheels` and `kwid_wheels_build.py` in the blend document the frame and rebuild the file.
+    - Background read-back of the saved file (per corner, all four identical): `READBACK FL hub (0.9450,0.6925,-0.2770) R_out 0.2930 bead 0.1778 width 0.1650 coverR 0.1778 tris tyre 2496 cover 1572 set 4068 mats ['Rubber']+['CoverDark', 'CoverLight'] coverFaceDir −Y` · `READBACK total tris 16272`.
+    - Nodes: `Wheel_FL/FR/RL/RR` (tyre, `Rubber`) and `Hub_FL/FR/RL/RR` (cover, `CoverDark` graphite + `CoverLight` silver). The cover is a steel-wheel barrel plus a 6-spoke two-tone cover: silver spokes and accent rings, dark recessed windows (16 mm), and a plain dark centre cap with no logo or text. The cover's max radius equals the bead (0.1778), so the loader's rim scale is 1. As in the legacy file, the cover faces point inward (left −Y, right +Y) and `loadKwidShell` flips them outward.
+    - Tyre: rounded 70 % sidewall (max width at r 0.233), three circumferential grooves, and alternating shoulder dips (3.5 mm) as a geometry-only tread hint. No textures and no UVs.
+    - Fit against the T13 body (rotated into this frame and not saved): the minimum body-vertex radius above each hub in the tyre band is FL/FR 0.4329 and RL/RR 0.4296. Clearance at `BUMP_LIMIT` 0.095 is 0.045/0.042 m. The tyre's outer face is at |y| 0.775, inside the 0.7895 body half-width.
+    - Trial glb export (scratchpad only, mimicking `kwid_wheels_export.py`): 320 588 B (≤ 450 KB).
+    - Screenshots: `look` material-preview of one wheel (front, tread and 3/4), a cover-face close-up, and the wheels on the T13 body in the blend orientation and in the game orientation (covers flipped temporarily).
+    - For T16: `kwid_wheels_export.py` still reads `kwid.blend`. Point `SRC` at `kwid_wheels.blend`; the object names and frame match, and the exporter centres each part. With `tireProfileKeep` 1.0, the tyre is already at its true 70 % profile.
 
 ### W2
 
