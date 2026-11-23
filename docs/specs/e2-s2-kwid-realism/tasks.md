@@ -306,3 +306,22 @@
   - Notes: the design §12 proposals were appended as ADRs D14–D19 (D13 already existed as the wheel-centre fix): proposal D13 → D14, D14 → D15, D15 → D16, D16 → D17, D17 → D18, D18 → D19. Spec and design `Status:` set to `approved`. T19 ticked; E2-S2 stays `in progress` until the stakeholder functional review (Kwid on `pnpm dev` and on the phone via LAN: feel, look, sound, HUD; Tesla/4x4 incl. the 30° 4x4 steer lock and the D13 handling change) and the validator report, then `done`.
   - T18 tooling output (`pnpm test`, run again at T19): `ℹ tests 33` / `ℹ pass 33` / `ℹ fail 0`; `[PASS] all 24 sequences hash bit-exactly — 132 checkpoints, mismatches: none` (K21); `[PASS] K20 Kwid aids gauntlet twice: 30 per-second state hashes identical (R42) — 30 hashes, final 200052a31911c867 / 200052a31911c867`; `[PASS] K20 teeth: hashes differ along the run (not a constant) — 29 distinct`; `[PASS] K22 kwid rep 1/2/3: heap delta cero — Δ=0 B, 9000 subpasos`; `[PASS] K22 kwid rep 1: ayudas y cambios activos — shifts=15, ABS=930, TCS=826, ESP=322, HSA=600 substeps`; `✅ TODAS LAS PRUEBAS PASAN`.
   - Coordinator note (T15 budget): "at most 6 k triangles per set" is read per wheel (4 068 triangles per wheel, 16 272 for four; GLB 250 KB ≤ 450 KB). Accepted by the coordinator; recorded in ADR D19.
+
+## Post-validation fixes
+
+Validator findings after T19, approved by the stakeholder, one commit each:
+
+- **Upshift hunting on grades (MEDIUM, R6)** — `fix(drivetrain): prevent upshift hunting on grades`. On a 10 % grade at throttle 0.6 the Kwid hunted 2↔3, on 12 % at full throttle 3↔4 (the cruise and normal upshifts ignored the load). New `GearboxSpec.loadAwareUpshift` (legacy `false`, Kwid `true`): with throttle applied an upshift is only taken when the next gear, at the current throttle, still covers the filtered road-load estimate `F_wheel − m_eff·a` (τ 1 s), or the car would settle above `down(throttle) + hysteresisRpm` (grade term `m·g·sinGrade` from the velocity path held, the rest scaled with speed²). Closed throttle is not gated (lift-off upshifts unchanged). Allocation-free; `holdsInNextGear` and `nextGearForce` added to the Layer A regions (26 clean). Trade-off: on a steep grade at a fixed pedal the Kwid now holds the lower gear, which can sit at the limiter (10 % @ 0.6: 2nd at 6194 rpm), because the next gear cannot hold the grade.
+  Evidence (`pnpm test`):
+  ```
+  [PASS] K5b no hunting on a 10 % grade @ throttle 0.6: ≤ 1 gear change in 60–150 s — 0 change(s), gears 1→2, gear 2 at 78.4 km/h, 6194 rpm
+  [PASS] K5b teeth: load-aware gate off hunts on the 10 % grade @ throttle 0.6 (≥ 2 changes in 60–150 s) — 5 change(s), gears 1→2→3→2→3→2→3→2→3
+  [PASS] K5b no hunting on a 12 % grade @ throttle 1.0: ≤ 1 gear change in 60–150 s — 0 change(s), gears 1→2→3, gear 3 at 114.8 km/h, 5740 rpm
+  [PASS] K5b teeth: load-aware gate off hunts on the 12 % grade @ throttle 1.0 (≥ 2 changes in 60–150 s) — 3 change(s), gears 1→2→3→4→3→4→3
+  [PASS] all 24 sequences hash bit-exactly — 132 checkpoints, mismatches: none
+  [PASS] K22 kwid rep 1: heap delta cero — Δ=0 B, 9000 subpasos
+  ```
+  K3 14.35 s, K4 0.253 s cuts, K5 30/60/90 km/h 0 changes, K6 155.17 km/h in 5th, K7 21.40 s: unchanged and passing.
+- **ESP kept ramping when switched off (LOW, R25)** — `fix(aids): release ESP immediately when switched off`. With `aidEsp` off the torque reduction snaps to 1 in the same substep. K17 gains `K17 ESP switched off mid-intervention: inactive within one substep` (pre-fix: torque 0.796 → 0.805, telemetry still active).
+- **Cleanup (LOW)** — `chore(e2-s2): tighten K4 limiter check, red Kwid fallback paint, English comments`. K4 asserts rpm ≤ limiter during cuts (`5903 rpm`, R7), not limiter + overrev. Kwid fallback paint 0xa8161c (Vermelho Fogo, the GLB `Paint` sRGB, R32). New Spanish code comments translated; `PROFILE_KEEP` cites R30/R31.
+- **Docs** — ADR D20 records the Kwid drag area 0.80 (revert to ≈ 0.74 under E2-S3).
