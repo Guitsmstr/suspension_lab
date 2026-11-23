@@ -2995,9 +2995,17 @@ console.log('\n▶ E2-S2 T9: driver aids (K16 traction control, K17 ESP)');
   // steer input ends; ESP off must miss that (teeth). The design's handbrake
   // yank does not provoke oversteer in this model (locked wheels keep their
   // lateral force), so the stability test uses the regulatory manoeuvre.
-  interface Swd { peakBeta: number; peakR: number; rAfter: number; espActive: boolean; espBefore: boolean }
-  const sineWithDwell = (esp: number): Swd => {
+  interface Swd {
+    peakBeta: number; peakR: number; rAfter: number; espActive: boolean; espBefore: boolean;
+    /** `switchOff` only: ESP state one substep after it was switched off mid-intervention. */
+    off: { at: number; torqueBefore: number; telemetry: number; torque: number; brake: number } | null;
+  }
+  // Test-only peek at the vehicle's private aids / params (cold, read-only use).
+  type AidsPeek = { aids: { espTorque: number; espBrake: Float64Array | number[] }; params: ParamStore };
+  const sineWithDwell = (esp: number, switchOff = false): Swd => {
     const v = kwidWith(FLAT_TERRAIN, 1, esp);
+    const peek = v as unknown as AidsPeek;
+    let off: Swd['off'] = null;
     run(v, 1, NO_INPUT); // settle the spawn drop first
     launchAt(v, 80 / 3.6);
     const A = 0.8, f = 0.7, w = 2 * Math.PI * f, t0 = 0.5, t34 = 0.75 / f, dwell = 0.5;
@@ -3020,8 +3028,18 @@ console.log('\n▶ E2-S2 T9: driver aids (K16 traction control, K17 ESP)');
       if (t > t0 + 0.5 / f) peakR = Math.max(peakR, Math.abs(v.omega.y));
       if (i === Math.round((tEnd + 1) / DT)) rAfter = Math.abs(v.omega.y);
       if (v.telemetry.aidEsp === 0) { espActive = true; if (t < t0) espBefore = true; }
+      // R25 / R27: the driver switches ESP off while it is cutting torque.
+      if (switchOff && off === null && v.telemetry.aidEsp === 0 && peek.aids.espTorque < 0.9) {
+        const torqueBefore = peek.aids.espTorque;
+        peek.params.set('aidEsp', 0);
+        v.step(DT, { throttle: 0, brake: 0, steer, handbrake: false });
+        let brake = 0;
+        for (let k = 0; k < 4; k++) brake = Math.max(brake, peek.aids.espBrake[k]);
+        off = { at: t, torqueBefore, telemetry: v.telemetry.aidEsp, torque: peek.aids.espTorque, brake };
+        break;
+      }
     }
-    return { peakBeta, peakR, rAfter, espActive, espBefore };
+    return { peakBeta, peakR, rAfter, espActive, espBefore, off };
   };
   const deg = (r: number): string => `${(r * 180 / Math.PI).toFixed(1)}°`;
   const fmtSwd = (r: Swd): string =>
@@ -3035,6 +3053,14 @@ console.log('\n▶ E2-S2 T9: driver aids (K16 traction control, K17 ESP)');
       fmtSwd(on));
     check('K17 teeth: ESP off still yaws ≥ 35 % of peak 1 s after the input', off.rAfter >= 0.35 * off.peakR && !off.espActive,
       fmtSwd(off));
+    // Switched off mid-intervention: torque, brake and telemetry released
+    // within one substep (pre-fix the torque kept ramping and the HUD stayed lit).
+    const mid = sineWithDwell(1, true).off;
+    check('K17 ESP switched off mid-intervention: inactive within one substep (torque 1, no brake, telemetry idle)',
+      mid !== null && mid.torque === 1 && mid.brake === 0 && mid.telemetry > 0,
+      mid === null ? 'never caught ESP cutting torque'
+        : `at ${mid.at.toFixed(3)} s: torque ${mid.torqueBefore.toFixed(3)} → ${mid.torque.toFixed(3)}, ` +
+          `max ESP brake ${mid.brake.toFixed(0)} N·m, telemetry ${mid.telemetry.toFixed(4)}`);
   }
 
   // K17 (R25): no intervention in a gentle 0.3 g corner at 40–100 km/h

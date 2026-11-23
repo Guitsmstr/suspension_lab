@@ -327,7 +327,11 @@ export class DriverAids {
         }
       }
     }
-    if (e > 0) {
+    if (P.aidEsp < 0.5) {
+      // Switched off: release the torque reduction at once, like ABS/TCS
+      // (the brake request was already cleared above).
+      this.espTorque = 1;
+    } else if (e > 0) {
       const target = Math.max(esp.torqueFloor, 1 - ESP_TORQUE_GAIN * e);
       this.espTorque = target < this.espTorque ? target : Math.min(target, this.espTorque + ESP_TORQUE_UP_RATE * dt);
     } else {
