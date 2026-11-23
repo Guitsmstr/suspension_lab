@@ -623,7 +623,7 @@ export const CARS: Record<CarId, CarSpec> = {
     visual: {
       bodyBuilder: 'sport',
       wheelStyle: 'spokes-lip',
-      paint: 0x2456d0,
+      paint: 0xa8161c, // Vermelho Fogo, same sRGB as the GLB `Paint` material (R32)
       rimColor: 0xb9c2cc,
       springLen: 0.36,
       suspHardY: 0.17,

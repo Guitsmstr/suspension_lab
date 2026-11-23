@@ -146,8 +146,8 @@ const browser = await chromium.launch({
     layout.miniRight <= 16 && layout.miniTop < 140 && layout.miniBottom < 400,
     `der=${layout.miniRight} sup=${layout.miniTop} inf=${layout.miniBottom}`);
 
-  // E2-S2 R28 (RNF-05): el indicador de ayudas (ABS/TC/ESP, medible aunque
-  // esté oculto con visibility) no se solapa con ningún control táctil.
+  // E2-S2 R28 (RNF-05): the aids indicator (ABS/TC/ESP, measurable even while
+  // hidden with visibility) does not overlap any touch control.
   const aidsRects = await page.evaluate(() => {
     const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
     const aids = ['aids', 'aid-abs', 'aid-tc', 'aid-esp']

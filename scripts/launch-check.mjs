@@ -626,8 +626,8 @@ await page.evaluate(() => {
 await page.waitForTimeout(1800);
 await page.screenshot({ path: `${OUT}/07-front.png` });
 
-// --- 5e. E2-S2 T10 (R27/R28/R29/R38/R39): HUD de ayudas, tacómetro y marcha por coche ---
-// Cicla coches con V (sport → offroad → kwid) y lee el DOM real.
+// --- 5e. E2-S2 T10 (R27/R28/R29/R38/R39): aids HUD, tachometer and gear per car ---
+// Cycles cars with V (sport → offroad → kwid) and reads the real DOM.
 const hudAids = () => page.evaluate(() => {
   const vis = (id) => {
     const el = document.getElementById(id);
@@ -674,7 +674,7 @@ await switchCar('kwid');
     `${h.togglesShown} visibles: ${h.labels.join(', ')}`);
   const on = await page.evaluate(() => ['aidAbs', 'aidTcs', 'aidEsp'].map((k) => window.__sim.params.get(k)));
   check('kwid: ABS, TCS y ESP activados por defecto (R27)', on.every((v) => v === 1), on.join(','));
-  // Conducir y muestrear la marcha: solo 1–5 o R, con más de un valor distinto.
+  // Drive and sample the gear: only 1–5 or R, with more than one distinct value.
   const gears = new Set();
   await page.keyboard.down('w');
   for (let i = 0; i < 40; i++) {

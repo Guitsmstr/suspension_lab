@@ -309,7 +309,7 @@ export class Drivetrain {
     }
     this.prevDrivenOmega = drivenOmega;
 
-    // Autocambio: throttle-scheduled map with a predicted-rpm guard (§3.2).
+    // Auto-shift: throttle-scheduled map with a predicted-rpm guard (§3.2).
     this.shiftCooldown = Math.max(0, this.shiftCooldown - dt);
     this.shiftCut = Math.max(0, this.shiftCut - dt);
     if (dirChanged && this.reverseCut) this.shiftCut = this.cutTime + this.cutRamp;
@@ -346,15 +346,15 @@ export class Drivetrain {
     const gearNow = ratios[this.gearIndex];
     const k = this.cutFactor();
 
-    // Par en el cigüeñal: acelerador * curva, o freno motor cuando no hay
-    // aceleración (o al llegar al limitador de régimen). El arrastre del
-    // motor reteniendo es dato por coche (`engineBrakePerKrpm`).
+    // Crank torque: throttle × curve, or engine brake with the throttle
+    // closed (or at the rev limiter). The closed-throttle engine drag is
+    // per-car data (`engineBrakePerKrpm`).
     let crankTorque: number;
     let load = 0;
     if (throttleClamped > 0.02 && this.rpm < this.limiterRpm) {
       crankTorque = this.curveTorque(this.rpm) * throttleClamped * cfg.powerScale;
       load = throttleClamped;
-      // Cambio en curso: el par cae (residual) y se restaura en rampa.
+      // Shift in progress: torque drops to the residual, then ramps back.
       if (this.shiftCut > 0) {
         crankTorque *= k;
         load *= k;

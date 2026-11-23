@@ -327,7 +327,7 @@ export async function loadKwidShell(wheelRadius: number): Promise<{
   const wheels: KwidWheelPart[] = [];
   const rot = new THREE.Matrix4().makeRotationY(-Math.PI / 2);
   /** Flanco al 50 %: cuánto se comprime el perfil hacia la banda. */
-  const PROFILE_KEEP = 1.0; // modeled at the true 70 % profile (R34)
+  const PROFILE_KEEP = 1.0; // modeled at the true 70 % profile (R30/R31)
   for (const suffix of ['FL', 'FR', 'RL', 'RR']) {
     const tireNode = wheelsRoot.getObjectByName(`Wheel_${suffix}`);
     if (!tireNode) return null;

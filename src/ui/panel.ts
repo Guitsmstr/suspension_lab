@@ -208,7 +208,7 @@ export class Panel {
     }
   }
 
-  /** Masas suspendidas y cinemática del coche activo (métricas de balanceo). */
+  /** Sprung masses and kinematics of the active car (roll metrics). */
   setRideModel(sprungF: number, sprungR: number, kinF: AxleKinematics, kinR: AxleKinematics): void {
     this.sprungFront = sprungF;
     this.sprungRear = sprungR;

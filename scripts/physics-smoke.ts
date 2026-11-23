@@ -2436,7 +2436,7 @@ console.log('\n▶ E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9)');
     check('K4 each upshift cut (driveCut < 0.5) within 0.25 ± 0.03 s',
       cutLens.length === 4 && cutLens.every((c) => Math.abs(c - 0.25) <= 0.03),
       cutLens.map((c) => c.toFixed(3)).join(' / ') + ' s');
-    check('K4 rpm ≤ limiter + overrev during cuts', cutPeakRpm <= ENG.limiterRpm + ENG.overrevRpm,
+    check('K4 rpm ≤ limiter during cuts (R7: no spike above the limiter)', cutPeakRpm <= ENG.limiterRpm,
       `${cutPeakRpm.toFixed(0)} rpm`);
     band('K6 terminal speed (Δv < 0.05 km/h over 5 s)', vTerm, 145, 160, 'km/h');
     check('K6 terminal speed in 5th, below the limiter', v.telemetry.gear === 5 && maxRpm < ENG.limiterRpm && Number.isFinite(vTerm),
