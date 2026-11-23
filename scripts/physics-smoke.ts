@@ -2053,6 +2053,7 @@ console.log('\n▶ E2-S2 T4: drivetrain mechanics (synthetic spec)');
     cutRamp: 0.1,
     reverseCut: true,
     cruiseUpshiftAccel: 0.25,
+    loadAwareUpshift: false,
   };
   const R = 0.293;
   const RPM_PER_OMEGA = 60 / (2 * Math.PI);
@@ -2487,6 +2488,52 @@ console.log('\n▶ E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9)');
     }
     check('K7 gear held in 5th', v.telemetry.gear === 5, `gear ${v.telemetry.gear}`);
     band('K7 80–120 km/h in 5th', t120 < 0 ? Infinity : t120 - t80, 20, 32, 's');
+  }
+
+  // K5b (R6, post-validation): no upshift hunting on grades at a fixed pedal.
+  // 150 s up a constant grade from rest; settle 60 s, then count the gear
+  // changes over the remaining 90 s (≤ 1). Teeth: a cold clone of the Kwid
+  // with the load-aware gate off must hunt (pre-fix: 10 % @ 0.6 → 5 changes
+  // 2↔3, 12 % @ 1.0 → 3 changes 3↔4 after 60 s).
+  {
+    const slope = (grade: number): TerrainSampler => ({ heightAt: (_x: number, z: number) => grade * z });
+    const climb = (grade: number, thr: number, gate: boolean): { changes: number; seq: string; v: Vehicle } => {
+      const orig = CARS.kwid;
+      if (!gate) CARS.kwid = { ...orig, gearbox: { ...orig.gearbox, loadAwareUpshift: false } };
+      const params = new ParamStore();
+      params.applyPreset(orig.preset);
+      let v: Vehicle;
+      try {
+        v = new Vehicle(params, slope(grade), undefined, 'kwid');
+      } finally {
+        CARS.kwid = orig;
+      }
+      v.setSpawn(0, 0, 0);
+      let changes = 0;
+      let prev = v.telemetry.gear;
+      const seq: number[] = [prev];
+      const steps = Math.round(150 / DT);
+      for (let i = 0; i < steps; i++) {
+        v.step(DT, { throttle: thr, brake: 0, steer: 0, handbrake: false });
+        const g = v.telemetry.gear;
+        if (g !== prev) {
+          if ((i + 1) * DT > 60) changes++;
+          seq.push(g);
+          prev = g;
+        }
+      }
+      return { changes, seq: seq.join('→'), v };
+    };
+    for (const [grade, thr] of [[0.1, 0.6], [0.12, 1]] as const) {
+      const on = climb(grade, thr, true);
+      const off = climb(grade, thr, false);
+      const label = `${(grade * 100).toFixed(0)} % grade @ throttle ${thr.toFixed(1)}`;
+      check(`K5b no hunting on a ${label}: ≤ 1 gear change in 60–150 s`,
+        on.changes <= 1 && on.v.telemetry.rpm <= ENG.limiterRpm,
+        `${on.changes} change(s), gears ${on.seq}, gear ${on.v.telemetry.gear} at ${on.v.telemetry.speedKph.toFixed(1)} km/h, ${on.v.telemetry.rpm.toFixed(0)} rpm`);
+      check(`K5b teeth: load-aware gate off hunts on the ${label} (≥ 2 changes in 60–150 s)`, off.changes >= 2,
+        `${off.changes} change(s), gears ${off.seq.length > 60 ? off.seq.slice(0, 60) + '…' : off.seq}`);
+    }
   }
 
   // K8 (R8, R39): reverse ratio, telemetry "R" and the direction-change cut.

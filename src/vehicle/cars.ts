@@ -95,6 +95,12 @@ export interface GearboxSpec {
   reverseCut: boolean;
   /** [m/s²]; 0 = off (legacy 0). */
   cruiseUpshiftAccel: number;
+  /**
+   * Load-aware upshift gate (legacy false): with throttle applied, an upshift
+   * is only taken if the next gear, at the current throttle, still delivers
+   * the estimated road load (no deceleration into a kickdown on a grade).
+   */
+  loadAwareUpshift: boolean;
 }
 export interface BrakeSpec {
   /** N·m total at full pedal (legacy 6400, × P.brakeStrength). */
@@ -191,6 +197,7 @@ export const LEGACY_GEARBOX: GearboxSpec = {
   cutRamp: 0,
   reverseCut: false,
   cruiseUpshiftAccel: 0,
+  loadAwareUpshift: false,
 };
 
 export const LEGACY_BRAKES: BrakeSpec = {
@@ -418,6 +425,7 @@ export const KWID_GEARBOX: GearboxSpec = {
   cutRamp: 0.1,
   reverseCut: true,
   cruiseUpshiftAccel: 0.25, // R11: take 5th once 4th stops pulling
+  loadAwareUpshift: true, // R6: no upshift hunting on grades
 };
 
 export const CARS: Record<CarId, CarSpec> = {

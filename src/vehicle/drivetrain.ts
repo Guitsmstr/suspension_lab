@@ -11,12 +11,20 @@ export interface DrivetrainConfig {
   reverse?: boolean;
   /** Brake pedal 0..1; only read by `EngineSpec.declutchOnBrake` (legacy ignores it). */
   brake?: number;
+  /**
+   * Sine of the road grade along the direction of travel (> 0 uphill); only
+   * read by the load-aware upshift gate (`GearboxSpec.loadAwareUpshift`).
+   */
+  sinGrade?: number;
 }
 
 /** Time constant [s] of the driven-wheel acceleration filter (cruise upshift). */
 const ACCEL_FILTER_TAU = 1;
 /** Extra predicted-rpm margin [rpm] the cruise upshift demands over a normal upshift. */
 const CRUISE_UPSHIFT_MARGIN = 500;
+/** Time constant [s] of the road-load estimate filter (load-aware upshift gate). */
+const LOAD_FILTER_TAU = 1;
+const GRAVITY = 9.81;
 /** Wheel radius used by a bare `new Drivetrain()`; only the cruise upshift reads it. */
 const DEFAULT_WHEEL_RADIUS = 0.33;
 
@@ -59,6 +67,14 @@ export class Drivetrain {
   /** Previous driven-wheel speed [rad/s] and filtered wheel acceleration [m/s²]. */
   private prevDrivenOmega = 0;
   private accelFilt = 0;
+  /**
+   * Load-aware upshift gate state: filtered road load [N] at the driven
+   * wheels (`F_wheel − m_eff·a`), and the previous step's wheel force [N] and
+   * effective mass [kg] that the estimate is built from.
+   */
+  private loadFilt = 0;
+  private prevWheelForce = 0;
+  private prevMassEff = 0;
 
   // Cold-path copies of the active car data (written only by `configure`).
   private engine: EngineSpec = LEGACY_ENGINE;
@@ -84,6 +100,9 @@ export class Drivetrain {
   private shiftDownSpan = 0;
   private hysteresisRpm = 0;
   private cruiseUpshiftAccel = 0;
+  private loadAwareUpshift = false;
+  /** Vehicle mass [kg] for the road-load estimate (0 for a bare `new Drivetrain()`). */
+  private mass = 0;
   private wheelRadius = DEFAULT_WHEEL_RADIUS;
   private cooldown = 0;
   /**
@@ -102,13 +121,14 @@ export class Drivetrain {
     engine: EngineSpec = LEGACY_ENGINE,
     gearbox: GearboxSpec = LEGACY_GEARBOX,
     wheelRadius = DEFAULT_WHEEL_RADIUS,
+    mass = 0,
   ) {
-    this.configure(engine, gearbox, wheelRadius);
+    this.configure(engine, gearbox, wheelRadius, mass);
     this.rpm = this.idleRpm;
   }
 
   /** Cold path (`Vehicle.setCar`): copies engine/gearbox data into preallocated fields. */
-  configure(engine: EngineSpec, gearbox: GearboxSpec, wheelRadius = DEFAULT_WHEEL_RADIUS): void {
+  configure(engine: EngineSpec, gearbox: GearboxSpec, wheelRadius = DEFAULT_WHEEL_RADIUS, mass = 0): void {
     const curve = engine.torqueCurve;
     if (curve.length < 1 || curve.length > MAX_CURVE_POINTS) {
       throw new Error(`Drivetrain: torque curve needs 1..${MAX_CURVE_POINTS} points (got ${curve.length})`);
@@ -140,6 +160,8 @@ export class Drivetrain {
     this.shiftDownSpan = gearbox.shiftDownRpm[1] - gearbox.shiftDownRpm[0];
     this.hysteresisRpm = gearbox.hysteresisRpm;
     this.cruiseUpshiftAccel = gearbox.cruiseUpshiftAccel;
+    this.loadAwareUpshift = gearbox.loadAwareUpshift;
+    this.mass = mass;
     this.wheelRadius = wheelRadius;
     this.cooldown = gearbox.cooldown;
     this.cutTime = gearbox.cutTime;
@@ -183,6 +205,9 @@ export class Drivetrain {
     this.prevReverse = false;
     this.prevDrivenOmega = 0;
     this.accelFilt = 0;
+    this.loadFilt = 0;
+    this.prevWheelForce = 0;
+    this.prevMassEff = 0;
   }
 
   /**
@@ -236,6 +261,8 @@ export class Drivetrain {
       }
       this.prevDrivenOmega = drivenOmega;
       this.accelFilt = 0;
+      this.loadFilt = 0;
+      this.prevWheelForce = 0;
       const k = this.cutFactor();
       let crankTorque = 0;
       let load = 0;
@@ -273,6 +300,12 @@ export class Drivetrain {
     if (dt > 0) {
       const accel = ((drivenOmega - this.prevDrivenOmega) / dt) * this.wheelRadius;
       this.accelFilt += (accel - this.accelFilt) * (dt / (ACCEL_FILTER_TAU + dt));
+      if (this.loadAwareUpshift) {
+        // Road load at the wheels = last step's engine force − m_eff·a
+        // (grade, drag, rolling and brake drag together), filtered.
+        const load = this.prevWheelForce - this.prevMassEff * accel;
+        this.loadFilt += (load - this.loadFilt) * (dt / (LOAD_FILTER_TAU + dt));
+      }
     }
     this.prevDrivenOmega = drivenOmega;
 
@@ -287,13 +320,22 @@ export class Drivetrain {
       const down = this.shiftDownRpm + this.shiftDownSpan * throttleClamped;
       const rpm = this.rpm;
       const nextRpm = g < top ? (rpm * ratios[g + 1]) / ratios[g] : 0;
-      if (rpm > up && g < top && nextRpm > down + this.hysteresisRpm) {
+      // Load-aware gate: with throttle applied, the next gear at this
+      // throttle must still cover the road load, or the car would slow down
+      // into the kickdown line and hunt (R6). Closed throttle: no demand.
+      const canHold =
+        !this.loadAwareUpshift ||
+        g >= top ||
+        throttleClamped <= 0.02 ||
+        this.holdsInNextGear(nextRpm, ratios[g + 1], down + this.hysteresisRpm, throttleClamped, cfg);
+      if (rpm > up && g < top && nextRpm > down + this.hysteresisRpm && canHold) {
         this.stepGear(1);
       } else if (
         this.cruiseUpshiftAccel > 0 &&
         g < top &&
         this.accelFilt < this.cruiseUpshiftAccel &&
-        nextRpm > down + this.hysteresisRpm + CRUISE_UPSHIFT_MARGIN
+        nextRpm > down + this.hysteresisRpm + CRUISE_UPSHIFT_MARGIN &&
+        canHold
       ) {
         this.stepGear(1);
       } else if (rpm < down && g > 0 && (rpm * ratios[g - 1]) / ratios[g] < up - this.hysteresisRpm) {
@@ -333,6 +375,44 @@ export class Drivetrain {
     out.reflectedInertia = this.reflected(gearNow, declutched);
     out.driveCut = k;
     out.engineLoad = load;
+    if (this.loadAwareUpshift) {
+      const r = this.wheelRadius;
+      this.prevWheelForce = (driveTorque + engineBrakeTorque) / r;
+      this.prevMassEff = this.mass + out.reflectedInertia / (r * r);
+    }
+  }
+
+  /**
+   * Load-aware upshift gate (R6): true if, at the current throttle, the next
+   * gear either still covers the estimated road load at `nextRpm`, or the car
+   * would settle (slow down to an equilibrium) above `floorRpm` — the kickdown
+   * line plus hysteresis — instead of falling through it and hunting. The road
+   * load is split into the grade term `m·g·sinGrade`, which stays as the car
+   * slows, and the rest (drag, rolling), scaled with speed².
+   */
+  private holdsInNextGear(
+    nextRpm: number,
+    ratio: number,
+    floorRpm: number,
+    throttle: number,
+    cfg: DrivetrainConfig,
+  ): boolean {
+    const load = this.loadFilt;
+    if (this.nextGearForce(nextRpm, ratio, throttle, cfg.powerScale) >= load) return true;
+    if (floorRpm >= nextRpm) return false;
+    const grade = this.mass * GRAVITY * (cfg.sinGrade ?? 0);
+    const s = floorRpm / nextRpm;
+    return this.nextGearForce(floorRpm, ratio, throttle, cfg.powerScale) >= grade + (load - grade) * s * s;
+  }
+
+  /**
+   * Wheel force [N] the engine would deliver in the next gear at `nextRpm`
+   * and the current throttle (0 past the limiter, where the fuel is cut).
+   */
+  private nextGearForce(nextRpm: number, ratio: number, throttle: number, powerScale: number): number {
+    if (nextRpm >= this.limiterRpm) return 0;
+    const crank = this.curveTorque(nextRpm) * throttle * powerScale;
+    return (crank * ratio * this.finalDrive * this.efficiency) / this.wheelRadius;
   }
 
   /** Steps the forward gear by `dir` and starts the cooldown and the torque cut. */

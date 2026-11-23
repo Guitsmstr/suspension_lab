@@ -484,7 +484,7 @@ export class Vehicle {
     engineLoad: 0,
   };
   /** Configuración del tren motriz reutilizada (evita un literal por substep). */
-  private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false, brake: 0 };
+  private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false, brake: 0, sinGrade: 0 };
   /** Per-substep surface memo (E3-S2): 4 wheel slots + center slot, allocated once here (D6 idiom). */
   private readonly surfaceMemo: SurfaceMemoEntry[] = [
     { step: -1, kind: 'asphalt', mu: 1 },
@@ -558,7 +558,7 @@ export class Vehicle {
     this.brakeShareRear = spec.brakes.shareRear;
     this.handbrakeTorque = spec.brakes.handbrakeTorque;
     this.tireMuLongScale = spec.tire.muLongScale;
-    this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius);
+    this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius, spec.mass);
     for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
     this.aids = spec.aids !== null
@@ -814,6 +814,8 @@ export class Vehicle {
     this.drivetrainCfg.reverse = this.reversing;
     // In R the brake pedal is the throttle: never a declutch request there.
     this.drivetrainCfg.brake = this.reversing ? 0 : input.brake;
+    // Path grade from the velocity (the body pitch carries squat/dive too).
+    this.drivetrainCfg.sinGrade = vMag > 1 ? this.velocity.y / vMag : this.fwdWorld.y;
     this.drivetrain.updateInto(dt, this.reversing ? reverseThrottle : input.throttle, drivenOmega, this.drivetrainCfg, this.drivetrainState);
     const dtv = this.drivetrainState;
     const aids = this.aids;
