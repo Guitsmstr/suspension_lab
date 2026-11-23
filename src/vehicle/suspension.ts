@@ -42,6 +42,33 @@ export const REAR_KINEMATICS: AxleKinematics = {
   antiGeometry: 0.3,
 };
 
+/**
+ * Kwid front MacPherson (E2-S2 design §4.4, R16): strut nearly over the wheel
+ * (MR 0.92, small slope), poor camber gain, low roll centre, modest anti-dive.
+ * Distinct object so the Tesla/4x4 keep the legacy references (R41).
+ */
+export const KWID_MACPHERSON: AxleKinematics = {
+  motionRatio: 0.92,
+  motionRatioSlope: -0.05,
+  camberStatic: -0.009, // -0.5°
+  camberGain: -0.3,
+  rollCenter: 0.09,
+  antiGeometry: 0.15,
+};
+
+/**
+ * Kwid rear twist-beam (design §4.4, R16): coil on the beam, vertical damper,
+ * little camber change and the high roll centre typical of a twist axle.
+ */
+export const KWID_TWIST_BEAM: AxleKinematics = {
+  motionRatio: 0.88,
+  motionRatioSlope: -0.04,
+  camberStatic: -0.017, // -1.0°
+  camberGain: -0.15,
+  rollCenter: 0.25,
+  antiGeometry: 0.2,
+};
+
 /** Recorrido de trabajo de la suspensión relativo a la posición estática [m]. */
 export const BUMP_LIMIT = 0.095;
 export const DROOP_LIMIT = -0.075;

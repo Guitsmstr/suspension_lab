@@ -61,6 +61,12 @@ interface Region {
 /** Coverage-target list (design §4 / R13): every hot-path region in scope. */
 const REGIONS: Region[] = [
   { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.updateInto', pattern: /^  updateInto\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.curveTorque', pattern: /^  private curveTorque\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.cutFactor', pattern: /^  private cutFactor\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.stepGear', pattern: /^  private stepGear\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.reflected', pattern: /^  private reflected\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.holdsInNextGear', pattern: /^  private holdsInNextGear\(/m },
+  { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.nextGearForce', pattern: /^  private nextGearForce\(/m },
   { file: 'src/vehicle/drivetrain.ts', method: 'splitAxleTorqueInto', pattern: /^export function splitAxleTorqueInto\(/m },
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.step', pattern: /^  step\(/m },
   { file: 'src/render/cameraRig.ts', method: 'CameraRig.apply', pattern: /^  apply\(/m },
@@ -73,6 +79,13 @@ const REGIONS: Region[] = [
   { file: 'src/world/surfaceIndex.ts', method: 'SmallSurfaceIndex.queryFirstCover', pattern: /^  queryFirstCover\(/m },
   { file: 'src/world/surface.ts', method: 'surfaceInfoAt', pattern: /^export function surfaceInfoAt\(/m },
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.surfaceSlot', pattern: /^  private surfaceSlot\(/m },
+  { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.publishAids', pattern: /^  private publishAids\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.reset', pattern: /^  reset\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.preDrive', pattern: /^  preDrive\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.wheelBrake', pattern: /^  wheelBrake\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.endStep', pattern: /^  endStep\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.tractionControl', pattern: /^  private tractionControl\(/m },
+  { file: 'src/vehicle/aids.ts', method: 'DriverAids.stability', pattern: /^  private stability\(/m },
 ];
 
 /** Region count for gate summaries (scripts/physics-smoke.ts): import this instead of hardcoding. */

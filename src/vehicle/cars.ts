@@ -6,14 +6,21 @@
  * - `sport`: Tesla Model 3 Long Range AWD (datos: 1847 kg, batalla 2,875 m,
  *   vías ~1,58 m, ~258 kW; el preset de potencia lo deja en ~250 kW).
  * - `offroad`: un 4x4 de estilo baja (alto, pesado, ruedas grandes, 4WD).
- * - `kwid`: Renault Kwid 1.0 (datos: ~775 kg + conductor ≈ 820 kg, 50 kW/68 CV,
- *   batalla 2,422 m, vía 1,39 m (cara externa a ras, como los 1,41 m
- *   reales sobre 1,58 m de ancho) —, ruedas 165/70 R13, CdM alto de
- *   crossover económico (0,58 m frente a los 0,50 m del sedán con batería
- *   en el piso), suspensiones blandas y estabilizadora trasera casi
- *   testimonial: en curva tumba visiblemente más que el Tesla).
+ * - `kwid`: Renault Kwid Outsider 1.0 SCe (E2-S2, research.md): 825 kg
+ *   running weight, 61 % front, wheelbase 2.423 m, track 1.385 m, 165/70 R14
+ *   (r 0.293 m unloaded), CoM 0.57 m; MacPherson front / twist-beam rear
+ *   with soft springs (1.3 / 1.5 Hz), 77 % front brake bias (vented discs /
+ *   drums), economy-tire grip (tireMu 0.70, longitudinal ×1.20), 34° lock
+ *   for a 10 m kerb-to-kerb turning circle. Derivations: design §2.3, §4.
  */
 import * as THREE from 'three';
+import {
+  FRONT_KINEMATICS,
+  REAR_KINEMATICS,
+  KWID_MACPHERSON,
+  KWID_TWIST_BEAM,
+  type AxleKinematics,
+} from './suspension';
 
 export type CarId = 'sport' | 'offroad' | 'kwid';
 
@@ -27,6 +34,8 @@ export interface CarSuspensionData {
   rear: CornerHardpoints;
   /** Multiplier on the 0.1225 m base tire half-width. */
   tireWidthFactor: number;
+  /** Per-axle kinematics (motion ratio, camber, roll centre, anti-geometry). */
+  kinematics: { front: AxleKinematics; rear: AxleKinematics };
 }
 export type BodyBuilder = 'sport' | 'offroad';
 export type WheelStyle = 'spokes-lip' | 'steel-lugs';
@@ -46,6 +55,176 @@ export interface CarVisualData {
   shellChain: ShellStep[]; // external-asset attempts in order; [] = procedural-only
 }
 export type EngineLoop = 'engine_offroad_loop' | 'engine_kwid_loop';
+
+export interface EngineSpec {
+  /** Full-load torque curve, [rpm, N·m] ascending; linear interpolation, clamped at ends. */
+  torqueCurve: ReadonlyArray<readonly [number, number]>;
+  idleRpm: number;
+  /** Fuel cut: at/above it the throttle branch is skipped (legacy "redline"). */
+  limiterRpm: number;
+  /** Rpm clamp margin above the limiter (legacy 250). */
+  overrevRpm: number;
+  /** Closed-throttle drag, N·m per 1000 rpm (legacy 18). */
+  engineBrakePerKrpm: number;
+  /** Engine + flywheel + gearbox input [kg·m²], reflected through the gear (legacy 0). */
+  inertia: number;
+  /** brake > 0.3 && throttle < 0.05 → reflected inertia and engine brake off (legacy false). */
+  declutchOnBrake: boolean;
+}
+export interface GearboxSpec {
+  /** Forward gears, 1st first. */
+  ratios: readonly number[];
+  reverseRatio: number;
+  finalDrive: number;
+  /** Legacy 0.92. */
+  efficiency: number;
+  /** [throttle 0, throttle 1], linear in throttle. */
+  shiftUpRpm: readonly [number, number];
+  shiftDownRpm: readonly [number, number];
+  /** Predicted-rpm guard (legacy 0). */
+  hysteresisRpm: number;
+  /** [s] (legacy 0.45). */
+  cooldown: number;
+  /** [s] of residual torque (legacy 0.15). */
+  cutTime: number;
+  /** Legacy 0.12. */
+  cutResidual: number;
+  /** [s] linear restore after the cut (legacy 0). */
+  cutRamp: number;
+  /** Cut on change of direction (legacy false). */
+  reverseCut: boolean;
+  /** [m/s²]; 0 = off (legacy 0). */
+  cruiseUpshiftAccel: number;
+  /**
+   * Load-aware upshift gate (legacy false): with throttle applied, an upshift
+   * is only taken if the next gear, at the current throttle, still delivers
+   * the estimated road load (no deceleration into a kickdown on a grade).
+   */
+  loadAwareUpshift: boolean;
+}
+export interface BrakeSpec {
+  /** N·m total at full pedal (legacy 6400, × P.brakeStrength). */
+  maxTorque: number;
+  /** Share per front wheel (legacy 0.31). */
+  shareFront: number;
+  /** Share per rear wheel (legacy 0.19). */
+  shareRear: number;
+  /** N·m per rear wheel (legacy 4200). */
+  handbrakeTorque: number;
+}
+export interface TireSpec {
+  /** Longitudinal/lateral friction ratio (legacy 1). */
+  muLongScale: number;
+}
+export interface AidsSpec {
+  abs: { lockSlip: number; reapplySlip: number; releaseRate: number; applyRate: number; minSpeed: number };
+  tcs: {
+    slip: number;
+    torqueGain: number;
+    torqueDownRate: number;
+    torqueUpRate: number;
+    brakeGain: number;
+    brakeMax: number;
+  };
+  esp: {
+    understeerGradient: number;
+    muRef: number;
+    minSpeed: number;
+    osThr: number;
+    osThrRel: number;
+    betaMax: number;
+    osGain: number;
+    osBrakeMax: number;
+    usThr: number;
+    usThrRel: number;
+    usGain: number;
+    usBrakeMax: number;
+    torqueFloor: number;
+  };
+  hsa: { minGrade: number; holdTime: number; holdTorque: number; releaseTime: number };
+}
+export interface EngineAudioSpec {
+  /** Legacy 900/6800/0.55/1.75. */
+  rpmIdle: number;
+  rpmMax: number;
+  rateMin: number;
+  rateSpan: number;
+  /** 0 = no duck (legacy). */
+  cutDuck: number;
+  synth: { order: number; halfOrderMix: number; rockDepthIdle: number; gain: number } | null;
+}
+export interface HudSpec {
+  tachMinRpm: number;
+  tachMaxRpm: number;
+  redZoneRpm: number | null;
+}
+
+// --- Legacy constants (design §2.2): exact transcription of the pre-E2-S2
+// globals in drivetrain.ts, vehicle.ts, gameAudio.ts and panel.ts. Shared by
+// reference wherever cars shared the globals. ---
+
+export const LEGACY_ENGINE: EngineSpec = {
+  torqueCurve: [
+    [700, 130],
+    [1200, 215],
+    [2000, 285],
+    [3000, 322],
+    [4300, 340],
+    [5200, 328],
+    [6000, 298],
+    [6800, 252],
+    [7400, 190],
+  ],
+  idleRpm: 900,
+  limiterRpm: 6800,
+  overrevRpm: 250,
+  engineBrakePerKrpm: 18,
+  inertia: 0,
+  declutchOnBrake: false,
+};
+
+export const LEGACY_GEARBOX: GearboxSpec = {
+  ratios: [3.55, 2.2, 1.6, 1.22, 1.0, 0.82],
+  reverseRatio: 3.9,
+  finalDrive: 3.62,
+  efficiency: 0.92,
+  shiftUpRpm: [6250, 6250],
+  shiftDownRpm: [2350, 2350],
+  hysteresisRpm: 0,
+  cooldown: 0.45,
+  cutTime: 0.15,
+  cutResidual: 0.12,
+  cutRamp: 0,
+  reverseCut: false,
+  cruiseUpshiftAccel: 0,
+  loadAwareUpshift: false,
+};
+
+export const LEGACY_BRAKES: BrakeSpec = {
+  maxTorque: 6400,
+  shareFront: 0.31,
+  shareRear: 0.19,
+  handbrakeTorque: 4200,
+};
+
+export const LEGACY_TIRE: TireSpec = { muLongScale: 1 };
+
+export const LEGACY_ENGINE_AUDIO: EngineAudioSpec = {
+  rpmIdle: 900,
+  rpmMax: 6800,
+  rateMin: 0.55,
+  rateSpan: 1.75,
+  cutDuck: 0,
+  synth: null,
+};
+
+export const LEGACY_HUD: HudSpec = { tachMinRpm: 0, tachMaxRpm: 6800, redZoneRpm: null };
+
+/** The shared double-wishbone kinematics, referenced by identity. */
+export const LEGACY_KINEMATICS: { front: AxleKinematics; rear: AxleKinematics } = {
+  front: FRONT_KINEMATICS,
+  rear: REAR_KINEMATICS,
+};
 
 export interface CarSpec {
   id: CarId;
@@ -81,6 +260,14 @@ export interface CarSpec {
   suspension: CarSuspensionData;
   visual: CarVisualData;
   engineLoop: EngineLoop | null; // null = silent EV
+  engine: EngineSpec;
+  gearbox: GearboxSpec;
+  brakes: BrakeSpec;
+  tire: TireSpec;
+  /** Driver aids; null = none (every aid call site is skipped). */
+  aids: AidsSpec | null;
+  engineAudio: EngineAudioSpec;
+  hud: HudSpec;
 }
 
 export const SPORT_CONTACTS: Array<[number, number, number]> = [
@@ -112,23 +299,134 @@ const OFFROAD_CONTACTS: Array<[number, number, number]> = [
 ];
 
 /**
- * Kwid Outsider: crossover urbano de tracción delantera (medidas reales del
- * modelo Blender `public/assets/cars/kwid.glb`: batalla 2.42 m, vía 1.42 m,
- * rueda r=0.325 m, ejedelantero +1.02 / trasero -1.40 -> frontShare 0.578).
- * Los contactos cuelgan ~3 cm bajo la geometría (bajos -0.41).
+ * Kwid Outsider low points, body frame from the CoM (design §4.3): settled
+ * ground at y ≈ −0.557; sills give the 185 mm OEM clearance (R13); bumper
+ * corners follow the 24.1° approach / 41.7° departure lines from the
+ * 704 / 604 mm overhangs (front tip z +1.649, rear tip z −2.082).
  */
 const KWID_CONTACTS: Array<[number, number, number]> = [
-  [0, -0.45, 1.62],
-  [-0.55, -0.42, 1.58],
-  [0.55, -0.42, 1.58],
-  [-0.79, -0.41, 0.5],
-  [0.79, -0.41, 0.5],
-  [-0.79, -0.41, -0.4],
-  [0.79, -0.41, -0.4],
-  [0, -0.44, -1.88],
-  [-0.55, -0.42, -1.84],
-  [0.55, -0.42, -1.84],
+  [0, -0.29, 1.55],
+  [-0.55, -0.31, 1.5],
+  [0.55, -0.31, 1.5],
+  [-0.72, -0.37, 0.45],
+  [0.72, -0.37, 0.45],
+  [-0.72, -0.37, -0.4],
+  [0.72, -0.37, -0.4],
+  [0, -0.26, -1.8],
+  [-0.55, -0.14, -1.95],
+  [0.55, -0.14, -1.95],
 ];
+
+/** Kwid per-axle kinematics (R16): MacPherson front, twist-beam rear. */
+export const KWID_KINEMATICS: { front: AxleKinematics; rear: AxleKinematics } = {
+  front: KWID_MACPHERSON,
+  rear: KWID_TWIST_BEAM,
+};
+
+/**
+ * Kwid brakes (R21): ventilated front discs, rear drums; 77 % front bias
+ * (2 × 0.385). Handbrake acts on the light rear drums.
+ */
+export const KWID_BRAKES: BrakeSpec = {
+  maxTorque: 3600,
+  shareFront: 0.385,
+  shareRear: 0.115,
+  handbrakeTorque: 1500,
+};
+
+/** Economy 165/70 R14: braking peaks above steady cornering (design §4.6, R19/R22). */
+export const KWID_TIRE: TireSpec = { muLongScale: 1.15 };
+
+/**
+ * Kwid driver aids (design §5): ABS and hill-start assist are standard on the
+ * real car; TCS and ESP values are the design starting points (wired in T9),
+ * calibrated in T17 (ESP `muRef` tied to the measured K12 limit).
+ */
+export const KWID_AIDS: AidsSpec = {
+  // Two-threshold pressure modulator around the Pacejka peak (KAPPA_PEAK 0.115).
+  abs: { lockSlip: 0.14, reapplySlip: 0.07, releaseRate: 60, applyRate: 3, minSpeed: 1.39 },
+  tcs: { slip: 0.1, torqueGain: 4, torqueDownRate: 20, torqueUpRate: 2.5, brakeGain: 4000, brakeMax: 600 },
+  esp: {
+    // Measured (T9): ESP-off ramp-steer at 60 km/h, 0.26–0.39 g → 0.00089–0.00096
+    // rad/(m/s²); the design's 0.0015 estimate read the near-neutral car as oversteer.
+    understeerGradient: 0.0009,
+    // T17: the model's measured dry limit (K12 0.75 g at tireMu 0.74). At 1.0 the
+    // reference asked for more yaw than the tires give, so understeer braking
+    // on the inner rear (not ABS-modulated) locked it on grass (K15).
+    muRef: 0.75,
+    minSpeed: 4.17,
+    osThr: 0.06,
+    osThrRel: 0.12,
+    betaMax: 0.1,
+    osGain: 6000,
+    osBrakeMax: 1800,
+    usThr: 0.1,
+    usThrRel: 0.3,
+    usGain: 3000,
+    usBrakeMax: 700,
+    torqueFloor: 0.3,
+  },
+  // Holds up to ≈ 45 % grade (825·g·0.2·0.293 = 474 N·m at 20 %), 2 s (R26).
+  hsa: { minGrade: 0.05, holdTime: 2.0, holdTorque: 1200, releaseTime: 0.2 },
+};
+
+/**
+ * Kwid 1.0 SCe (B4D, 3-cyl, gasoline) full-load curve [rpm, N·m] (design §2.3):
+ * peak 92 N·m at 4250 rpm, 86.8 N·m at 5500 rpm → 49.99 kW peak power (R2/R3);
+ * 4000–5500 rpm stays within 0.94 of the peak. Absolute N·m: `enginePower` 1.0.
+ * Below 4000 rpm the curve is a port-injected NA 3-cyl shape (≈ 77 % of peak
+ * at 2500, 83 % at 3000; T17 calibration against K7, R12).
+ */
+export const KWID_ENGINE: EngineSpec = {
+  torqueCurve: [
+    [850, 55],
+    [1500, 61],
+    [2000, 66],
+    [2500, 71],
+    [3000, 76.5],
+    [3500, 83],
+    [4000, 89.5],
+    [4250, 92],
+    [4500, 91.5],
+    [5000, 89.5],
+    [5500, 86.8],
+    [6000, 78],
+    [6200, 74],
+    [6700, 55],
+  ],
+  idleRpm: 850, // R4 estimate (not published)
+  limiterRpm: 6200, // R4 estimate (not published)
+  overrevRpm: 150,
+  engineBrakePerKrpm: 3.5, // ~20 N·m closed-throttle drag at 6000 rpm (1.0 L)
+  inertia: 0.15, // flywheel + clutch 0.11, crank/pistons 0.02, gearbox input 0.02
+  declutchOnBrake: true,
+};
+
+/**
+ * Kwid 5-speed manual transaxle (OEM ratios, R5), shifted automatically with a
+ * manual-style torque cut (R7: 0.20 s open + 0.10 s ramp → 0.25 s below 50 %).
+ * Shift map (R6): full-throttle upshift at 5900 rpm (300 under the limiter);
+ * full-throttle kickdown at 2600 rpm, not design §2.3's 3000: with the 500 rpm
+ * hysteresis guard the post-upshift rpm into 2nd (5900 · 2.048/3.769 = 3206)
+ * must clear 2600 + 500, otherwise 1st sits on the limiter. The 500 rpm guard
+ * keeps 4th↔5th from hunting at 60 km/h.
+ */
+export const KWID_GEARBOX: GearboxSpec = {
+  ratios: [3.769, 2.048, 1.29, 0.949, 0.791],
+  reverseRatio: 3.09,
+  finalDrive: 4.214,
+  efficiency: 0.88, // FWD manual transaxle + CV joints (T17: §4.7 range floor)
+  shiftUpRpm: [2400, 5900],
+  shiftDownRpm: [1300, 2600],
+  hysteresisRpm: 500,
+  cooldown: 0.6,
+  cutTime: 0.2,
+  cutResidual: 0,
+  cutRamp: 0.1,
+  reverseCut: true,
+  cruiseUpshiftAccel: 0.25, // R11: take 5th once 4th stops pulling
+  loadAwareUpshift: true, // R6: no upshift hunting on grades
+};
 
 export const CARS: Record<CarId, CarSpec> = {
   sport: {
@@ -167,7 +465,10 @@ export const CARS: Record<CarId, CarSpec> = {
       tireVertDamp: 700,
       tireLoadSens: 0.15,
       enginePower: 1.65,
-      driveBias: 0.5,
+      // D13 retune: 0.5 → 0.57. With the rotation term counted once the
+      // big grass power drift recovered only by artificial yaw damping; a
+      // touch more front drive keeps the counter-steer recovery (T7a).
+      driveBias: 0.57,
       brakeStrength: 1.15,
       steerLock: 32,
     },
@@ -175,6 +476,7 @@ export const CARS: Record<CarId, CarSpec> = {
       front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
       rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
       tireWidthFactor: 1.0,
+      kinematics: LEGACY_KINEMATICS,
     },
     visual: {
       bodyBuilder: 'sport',
@@ -190,6 +492,13 @@ export const CARS: Record<CarId, CarSpec> = {
       ],
     },
     engineLoop: null,
+    engine: LEGACY_ENGINE,
+    gearbox: LEGACY_GEARBOX,
+    brakes: LEGACY_BRAKES,
+    tire: LEGACY_TIRE,
+    aids: null,
+    engineAudio: LEGACY_ENGINE_AUDIO,
+    hud: LEGACY_HUD,
   },
   offroad: {
     id: 'offroad',
@@ -215,12 +524,12 @@ export const CARS: Record<CarId, CarSpec> = {
       fSpring: 24,
       fBump: 2800,
       fRebound: 4300,
-      fArb: 8,
+      fArb: 6, // D13 retune (T7a): 8 → 6, total roll stiffness kept (6 + 10)
       fPreload: 12,
       rSpring: 27,
       rBump: 2700,
       rRebound: 4100,
-      rArb: 8,
+      rArb: 10, // D13 retune (T7a): 8 → 10, restores mid-corner understeer
       rPreload: 12,
       tireMu: 0.95,
       tireVertStiff: 170,
@@ -229,12 +538,14 @@ export const CARS: Record<CarId, CarSpec> = {
       enginePower: 1.15,
       driveBias: 0.5,
       brakeStrength: 1.1,
-      steerLock: 38,
+      steerLock: 30, // D13 retune (T7a): 38 → 30, pickup-like lock; was 38 to
+      // compensate the doubled turning slip
     },
     suspension: {
       front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
       rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
       tireWidthFactor: 1.22,
+      kinematics: LEGACY_KINEMATICS,
     },
     visual: {
       bodyBuilder: 'offroad',
@@ -247,73 +558,96 @@ export const CARS: Record<CarId, CarSpec> = {
       shellChain: [],
     },
     engineLoop: 'engine_offroad_loop',
+    engine: LEGACY_ENGINE,
+    gearbox: LEGACY_GEARBOX,
+    brakes: LEGACY_BRAKES,
+    tire: LEGACY_TIRE,
+    aids: null,
+    engineAudio: LEGACY_ENGINE_AUDIO,
+    hud: LEGACY_HUD,
   },
   kwid: {
     id: 'kwid',
     name: 'Kwid Outsider',
     badge: '🚗 Kwid · delantera',
     blurb: 'Crossover urbano de tracción delantera. Ligero y ágil.',
-    mass: 820,
-    comHeight: 0.57, // asentado 5 cm respecto al Tripo (0,62): el paso quedaba
-    // con ~10 cm de hueco frente a ~3 cm reales; sigue claramente por encima
-    // del sedán (0,50) y mantiene el balanceo visible en curva
-    wheelbase: 2.42,
-    track: 1.39, // cara externa del neumático a ras de carrocería (±0,79),
-    // como el Kwid real (vía 1,41 m, ancho 1,58 m)
-    wheelRadius: 0.31,
-    unsprungFront: 30,
-    unsprungRear: 28,
-    frontShare: 0.6,
-    wheelInertiaFront: 0.7,
-    wheelInertiaRear: 0.65,
-    inertia: [1300, 1600, 400],
-    dragArea: 0.72, // carrocería alta y estrecha
-    liftArea: 0.35, // sin fondo plano: a velocidad sustenta menos que el sedán
+    mass: 825, // OEM running weight, Outsider (R13)
+    comHeight: 0.57, // settles to ≈ 0.557 m on the tires (≈ 0.38 × 1.481 m height)
+    wheelbase: 2.423,
+    track: 1.385, // one value for 1387 / 1382 mm (R13 ±3 %)
+    wheelRadius: 0.293, // 165/70 R14 unloaded; loaded ≈ 0.280 m via tireVertStiff (R15)
+    unsprungFront: 28, // wheel+tire 14, knuckle/hub/disc/caliper 9, strut/arm/shaft 5
+    unsprungRear: 25, // wheel+tire 14, drum/hub 6, beam share 5
+    frontShare: 0.61, // transverse engine ahead of a short wheelbase (R14)
+    wheelInertiaFront: 0.55, // R9: 165/70 R14 on steel + cover, disc (design §4.1)
+    wheelInertiaRear: 0.5, // drum
+    inertia: [850, 1000, 270], // pitch / yaw / roll scaled from the Tesla (design §4.2)
+    // Cd ≈ 0.40 × ≈ 2.0 m² (R11, T17). Above the 0.74 estimate because the
+    // shared rolling-resistance term dissipates nothing on rolling wheels, so
+    // drag alone sets vmax (K6).
+    dragArea: 0.8,
+    liftArea: -0.1, // tall body, no flat floor: slight lift
     chassisContacts: KWID_CONTACTS,
-    hoodY: 1.17, // ojo 5 cm más bajo con el asentado
+    hoodY: 1.17,
     preset: {
-      fSpring: 20, // McPherson blando de utilitario: permite balanceo visible
-      fBump: 2600,
-      fRebound: 4000,
-      fArb: 14, // estabilizadora modesta delante…
+      // Ride 1.31 / 1.50 Hz, ζ ≈ 0.35 bump / 0.55 rebound, roll ≈ 5.3°/g (design §4.4)
+      fSpring: 17.5,
+      fBump: 1500,
+      fRebound: 2350,
+      fArb: 3.5,
       fPreload: 0,
-      rSpring: 17,
-      rBump: 2500,
-      rRebound: 3900,
-      rArb: 8, // …casi testimonial detrás (barra de torsión): el Kwid tumba
+      rSpring: 16,
+      rBump: 1200,
+      rRebound: 1850,
+      rArb: 2.5, // twist-beam torsion
       rPreload: 0,
-      tireMu: 0.92,
-      tireVertStiff: 200,
-      tireVertDamp: 700,
+      tireMu: 0.74, // economy 165 tire: 0.70–0.90 g lateral limit (R19)
+      tireVertStiff: 185,
+      tireVertDamp: 600,
       tireLoadSens: 0.15,
-      enginePower: 0.35,
+      enginePower: 1.0, // KWID_ENGINE is in absolute N·m
       driveBias: 1,
-      brakeStrength: 0.9,
-      steerLock: 36,
+      brakeStrength: 1.0,
+      steerLock: 34, // 10 m kerb-to-kerb turning circle (design §4.5, R18)
+      aidAbs: 1, // ABS, TCS and ESP default ON, as on the real car (R27)
+      aidTcs: 1,
+      aidEsp: 1,
     },
     suspension: {
-      front: { lateral: 0.52, height: 0.16, axleOffset: -0.1 },
-      rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
+      // Derived from track/2 = 0.6925 m (design §4.4), not copied from the Tesla.
+      front: { lateral: 0.59, height: 0.27, axleOffset: -0.04 },
+      rear: { lateral: 0.55, height: 0.14, axleOffset: -0.05 },
       tireWidthFactor: 1.0,
+      kinematics: KWID_KINEMATICS,
     },
     visual: {
       bodyBuilder: 'sport',
       wheelStyle: 'spokes-lip',
-      paint: 0x2456d0,
+      paint: 0xa8161c, // Vermelho Fogo, same sRGB as the GLB `Paint` material (R32)
       rimColor: 0xb9c2cc,
       springLen: 0.36,
       suspHardY: 0.17,
-      bodyShiftZ: -0.053,
-      // The design §2.2 `kwidBody‖kwidProcedural→sport` pair is two
-      // consecutive same-attach steps so the exact fallback order holds.
+      bodyShiftZ: 0, // fitted body is aligned to the physics hubs
       shellChain: [
         { loader: 'loadKwidShell', attach: 'kwid' },
-        { loader: 'loadKwidRaw', attach: 'raw' },
-        { loader: 'loadKwidBody', attach: 'sport' },
         { loader: 'loadKwidProceduralBody', attach: 'sport' },
       ],
     },
     engineLoop: 'engine_kwid_loop',
+    engine: KWID_ENGINE,
+    gearbox: KWID_GEARBOX,
+    brakes: KWID_BRAKES,
+    tire: KWID_TIRE,
+    aids: KWID_AIDS,
+    engineAudio: {
+      rpmIdle: 850,
+      rpmMax: 6200,
+      rateMin: 850 / 2400,
+      rateSpan: 5350 / 2400,
+      cutDuck: 0.55,
+      synth: { order: 1.5, halfOrderMix: 0.35, rockDepthIdle: 0.5, gain: 0.5 },
+    },
+    hud: { tachMinRpm: 850, tachMaxRpm: 6200, redZoneRpm: 5600 },
   },
 };
 

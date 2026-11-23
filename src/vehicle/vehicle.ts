@@ -17,14 +17,13 @@
  */
 import * as THREE from 'three';
 import type { ParamStore } from './params';
-import { CARS, chassisVectors, type CarId, type CarSpec } from './cars';
+import { CARS, LEGACY_BRAKES, LEGACY_TIRE, chassisVectors, type CarId, type CarSpec } from './cars';
+import { DriverAids } from './aids';
 import { Drivetrain, splitAxleTorqueInto, type DrivetrainConfig, type WheelTorques } from './drivetrain';
 import { tireForces, type TireConfig, type TireForces } from './tire';
 import {
   BUMP_LIMIT,
   DROOP_LIMIT,
-  FRONT_KINEMATICS,
-  REAR_KINEMATICS,
   camberAt,
   damperForce,
   stopForce,
@@ -106,10 +105,8 @@ const STATIC_LOCK_SPEED = 0.5;
  * (τ ≈ 33 ms, imperceptible al volante) y amortigua el modo numérico.
  */
 const SLIP_RATE_MIN = 30;
-const MAX_BRAKE_TORQUE = 6400; // N·m totales
 /** Velocidad máxima marcha atrás [m/s] (~30 km/h, como una reversa real). */
 const MAX_REVERSE_SPEED = 8.5;
-const HANDBRAKE_TORQUE = 4200; // N·m en el eje trasero
 /**
  * Tope absoluto de demanda lateral que permite la asistencia de dirección [g].
  * NO es física: es la ayuda al conductor de teclado (equivalente al
@@ -262,6 +259,19 @@ export interface VehicleTelemetry {
   pitch: number; // grados
   /** Superficie bajo el centro del coche ('asphalt' | 'dirt' | 'grass'). */
   surface: string;
+  /** Shift torque multiplier currently applied, 0..1 (1 = no cut). */
+  driveCut: number;
+  /** Positive crank torque as a fraction of full-load torque, 0..1 (audio gain). */
+  engineLoad: number;
+  /**
+   * Driver-aid activity: seconds since ABS / TCS / ESP / hill-start assist last
+   * intervened (0 while active). Infinity when the aid never acted or the car
+   * has no aids (`CarSpec.aids === null`).
+   */
+  aidAbs: number;
+  aidTcs: number;
+  aidEsp: number;
+  aidHsa: number;
   wheels: WheelTelemetry[];
 }
 
@@ -292,8 +302,8 @@ function makeCornerState(): CornerState {
  * Builds the four suspension corner defs from CarSpec data (cold path only:
  * called from `setCar`, never from `step`). Hardpoint per design §2.1:
  * (±lateral / height / axleZ + axleOffset); `x = ±spec.track/2`;
- * `kin` by axle (front pair → FRONT_KINEMATICS, rear pair →
- * REAR_KINEMATICS — axle data, not car identity).
+ * `kin` by axle from `spec.suspension.kinematics` (front pair → `.front`,
+ * rear pair → `.rear` — axle data, not car identity).
  */
 export function buildCornerDefs(
   spec: CarSpec,
@@ -307,6 +317,8 @@ export function buildCornerDefs(
   const half = spec.track / 2;
   const f = spec.suspension.front;
   const r = spec.suspension.rear;
+  const kinF = spec.suspension.kinematics.front;
+  const kinR = spec.suspension.kinematics.rear;
   return [
     {
       index: 0,
@@ -318,7 +330,7 @@ export function buildCornerDefs(
       unsprungMass: spec.unsprungFront,
       wheelInertia: spec.wheelInertiaFront,
       staticLoad: loadF,
-      kin: FRONT_KINEMATICS,
+      kin: kinF,
     },
     {
       index: 1,
@@ -330,7 +342,7 @@ export function buildCornerDefs(
       unsprungMass: spec.unsprungFront,
       wheelInertia: spec.wheelInertiaFront,
       staticLoad: loadF,
-      kin: FRONT_KINEMATICS,
+      kin: kinF,
     },
     {
       index: 2,
@@ -342,7 +354,7 @@ export function buildCornerDefs(
       unsprungMass: spec.unsprungRear,
       wheelInertia: spec.wheelInertiaRear,
       staticLoad: loadR,
-      kin: REAR_KINEMATICS,
+      kin: kinR,
     },
     {
       index: 3,
@@ -354,7 +366,7 @@ export function buildCornerDefs(
       unsprungMass: spec.unsprungRear,
       wheelInertia: spec.wheelInertiaRear,
       staticLoad: loadR,
-      kin: REAR_KINEMATICS,
+      kin: kinR,
     },
   ];
 }
@@ -386,11 +398,14 @@ export class Vehicle {
   }));
 
   private readonly drivetrain = new Drivetrain();
+  /** Driver aids of the active car; null when `CarSpec.aids === null` (every hook skipped). */
+  private aids: DriverAids | null = null;
   /** Config por rueda (sin asignaciones en el bucle): cada una lleva su μ de superficie. */
   private readonly cornerTireCfg: TireConfig[] = [0, 1, 2, 3].map(() => ({
     mu: 1.05,
     loadSens: 0.25,
     fzNominal: 4000,
+    muLongScale: LEGACY_TIRE.muLongScale,
   }));
   private readonly tf: TireForces = { fx: 0, fy: 0 };
   private readonly inertia = new THREE.Vector3(2200, 2750, 620); // Ixx pitch, Iyy yaw, Izz roll
@@ -415,6 +430,13 @@ export class Vehicle {
   liftArea = DEFAULT_LIFT_AREA;
   /** Altura del ojo del conductor para la cámara del capó. */
   hoodY = 1.18;
+  /** Brake data of the active car (`CarSpec.brakes`), cached on the cold path. */
+  private brakeMaxTorque = LEGACY_BRAKES.maxTorque;
+  private brakeShareFront = LEGACY_BRAKES.shareFront;
+  private brakeShareRear = LEGACY_BRAKES.shareRear;
+  private handbrakeTorque = LEGACY_BRAKES.handbrakeTorque;
+  /** Longitudinal friction scale of the active car (`CarSpec.tire`), mirrored into `cornerTireCfg`. */
+  tireMuLongScale = LEGACY_TIRE.muLongScale;
 
   // --- acumuladores ---
   private readonly forceAccum = new THREE.Vector3();
@@ -452,9 +474,17 @@ export class Vehicle {
   /** Par de freno motor por rueda [N·m, ≤0], repartido como el par motriz. */
   private readonly engineBrakeTorques: number[] = [0, 0, 0, 0];
   /** Resultado del tren motriz: única instancia propiedad del Vehicle (vía updateInto, sin asignar). */
-  private readonly drivetrainState: WheelTorques = { rpm: 0, gearIndex: 0, driveTorque: 0, engineBrakeTorque: 0 };
+  private readonly drivetrainState: WheelTorques = {
+    rpm: 0,
+    gearIndex: 0,
+    driveTorque: 0,
+    engineBrakeTorque: 0,
+    reflectedInertia: 0,
+    driveCut: 1,
+    engineLoad: 0,
+  };
   /** Configuración del tren motriz reutilizada (evita un literal por substep). */
-  private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false };
+  private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false, brake: 0, sinGrade: 0 };
   /** Per-substep surface memo (E3-S2): 4 wheel slots + center slot, allocated once here (D6 idiom). */
   private readonly surfaceMemo: SurfaceMemoEntry[] = [
     { step: -1, kind: 'asphalt', mu: 1 },
@@ -484,10 +514,25 @@ export class Vehicle {
       roll: 0,
       pitch: 0,
       surface: 'asphalt',
+      driveCut: 1,
+      engineLoad: 0,
+      aidAbs: Infinity,
+      aidTcs: Infinity,
+      aidEsp: Infinity,
+      aidHsa: Infinity,
       wheels: [],
     };
 
     this.setCar(carId);
+  }
+
+  /**
+   * Test-only gear hold (R12, cold): pins the forward gear to index `i`
+   * (0 = 1st) and bypasses the auto-shift; `-1` restores automatic shifting.
+   * Nothing in `src/main.ts` calls it.
+   */
+  setGearHold(i: number): void {
+    this.drivetrain.holdGear = i;
   }
 
   /** Cambia de coche: reconstruye esquinas con la nueva geometría y reaparece. */
@@ -508,8 +553,17 @@ export class Vehicle {
     this.liftArea = spec.liftArea;
     this.chassisContacts = chassisVectors(spec);
     this.hoodY = spec.hoodY;
-
+    this.brakeMaxTorque = spec.brakes.maxTorque;
+    this.brakeShareFront = spec.brakes.shareFront;
+    this.brakeShareRear = spec.brakes.shareRear;
+    this.handbrakeTorque = spec.brakes.handbrakeTorque;
+    this.tireMuLongScale = spec.tire.muLongScale;
+    this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius, spec.mass);
+    for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
+    this.aids = spec.aids !== null
+      ? new DriverAids(spec.aids, spec.mass, spec.wheelRadius, spec.wheelbase, defs.map((d) => d.x))
+      : null;
 
     this.corners.length = 0;
     this.cornerStates.length = 0;
@@ -553,6 +607,8 @@ export class Vehicle {
     this.omega.set(0, 0, 0);
     this.reversing = false;
     this.drivetrain.reset();
+    if (this.aids !== null) this.aids.reset();
+    this.publishAids();
 
     for (let i = 0; i < this.corners.length; i++) {
       const st = this.cornerStates[i];
@@ -685,7 +741,8 @@ export class Vehicle {
     // derrape siga siendo posible, como haría un conductor real). En hierba
     // (μ≈0,4) el tope cae a ~0,9 g: no se piden 4× el agarre disponible.
     const lockRad = ((P.steerLock * Math.PI) / 180) * input.steer;
-    const vSteer = Math.max(this.velocity.length(), STEER_FULL_LOCK_SPEED);
+    const vMag = this.velocity.length();
+    const vSteer = Math.max(vMag, STEER_FULL_LOCK_SPEED);
     const muEst =
       0.25 *
       (this.cornerTireCfg[0].mu +
@@ -755,18 +812,33 @@ export class Vehicle {
     this.drivetrainCfg.frontTorqueShare = frontShare;
     this.drivetrainCfg.powerScale = P.enginePower;
     this.drivetrainCfg.reverse = this.reversing;
+    // In R the brake pedal is the throttle: never a declutch request there.
+    this.drivetrainCfg.brake = this.reversing ? 0 : input.brake;
+    // Path grade from the velocity (the body pitch carries squat/dive too).
+    this.drivetrainCfg.sinGrade = vMag > 1 ? this.velocity.y / vMag : this.fwdWorld.y;
     this.drivetrain.updateInto(dt, this.reversing ? reverseThrottle : input.throttle, drivenOmega, this.drivetrainCfg, this.drivetrainState);
     const dtv = this.drivetrainState;
+    const aids = this.aids;
+    // TCS / ESP engine-torque reduction (design §5.1 hook 1). Cars without
+    // aids keep the raw drive torque (bit-exact legacy path).
+    let driveTorque = dtv.driveTorque;
+    if (aids !== null) {
+      aids.preDrive(
+        dt, P, input.brake, vMag, dtv.driveTorque, this.fwdWorld.y,
+        fwdSpeed, sigma, this.omega.y, steerInput, P.tireMu > 0 ? muEst / P.tireMu : 1, frontShare,
+      );
+      driveTorque *= aids.torqueFactor;
+    }
 
     splitAxleTorqueInto(
-      dtv.driveTorque * frontShare,
+      driveTorque * frontShare,
       this.cornerStates[0].wheelOmega,
       this.cornerStates[1].wheelOmega,
       this.driveTorques,
       0,
     );
     splitAxleTorqueInto(
-      dtv.driveTorque * (1 - frontShare),
+      driveTorque * (1 - frontShare),
       this.cornerStates[2].wheelOmega,
       this.cornerStates[3].wheelOmega,
       this.driveTorques,
@@ -792,11 +864,15 @@ export class Vehicle {
       2,
     );
 
-    const brakeBase = (this.reversing ? 0 : input.brake) * MAX_BRAKE_TORQUE * P.brakeStrength;
-    const brakeFL = brakeBase * 0.31;
-    const brakeFR = brakeBase * 0.31;
-    const brakeRL = brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0);
-    const brakeRR = brakeBase * 0.19 + (input.handbrake ? HANDBRAKE_TORQUE : 0);
+    const brakeBase = (this.reversing ? 0 : input.brake) * this.brakeMaxTorque * P.brakeStrength;
+    const brakeFL = brakeBase * this.brakeShareFront;
+    const brakeFR = brakeBase * this.brakeShareFront;
+    const brakeRL = brakeBase * this.brakeShareRear + (input.handbrake ? this.handbrakeTorque : 0);
+    const brakeRR = brakeBase * this.brakeShareRear + (input.handbrake ? this.handbrakeTorque : 0);
+    // Aid path only: service-brake and handbrake parts kept apart (ABS
+    // modulates the pedal, never the handbrake).
+    const pedalRear = brakeBase * this.brakeShareRear;
+    const handbrakeRear = input.handbrake ? this.handbrakeTorque : 0;
 
     // Hoisted axle params (zero-alloc: no per-corner key strings).
     const fSpringRate = P.fSpring * 1000; // N/mm -> N/m
@@ -856,8 +932,11 @@ export class Vehicle {
       st.arbForce = fArb;
 
       // --- velocidad del centro de la rueda ---
+      // Starts from the chassis velocity: vAttach already contains
+      // ω × (pAttach − pos), so starting from it double-counted the body
+      // rotation and roughly doubled turning slip (D13).
       this.vWheel
-        .copy(this.vAttach)
+        .copy(this.velocity)
         .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
         .addScaledVector(this.upWorld, st.sdot);
 
@@ -964,18 +1043,29 @@ export class Vehicle {
       // solo desaparece el modo numérico. La sensibilidad efectiva de κ a ω
       // atraviesa el filtro de relajación (slipRate).
       const slopeOmega = (f.slopeFx ?? 0) * (this.wheelRadius / vRef) * slipRate;
-      const denom = 1 + (dt * slopeOmega * this.wheelRadius) / c.wheelInertia;
+      // Reflected engine inertia (E2-S2 §3.4): the driven axle pair shares
+      // `refl` by its torque share. The `refl > 0` guard keeps the legacy
+      // path free of even the add, so legacy data stays bit-exact.
+      const refl = dtv.reflectedInertia;
+      const iw = refl > 0 ? c.wheelInertia + refl * (i < 2 ? frontShare : 1 - frontShare) * 0.5 : c.wheelInertia;
+      const denom = 1 + (dt * slopeOmega * this.wheelRadius) / iw;
       st.wheelOmega +=
-        ((this.driveTorques[i] - fx * this.wheelRadius) / c.wheelInertia) * dt / denom;
+        ((this.driveTorques[i] - fx * this.wheelRadius) / iw) * dt / denom;
       const engBrake = this.engineBrakeTorques[i];
       if (engBrake < 0 && Math.abs(st.wheelOmega) > 1e-3) {
         // Freno motor: se opone al giro sin invertirlo (como los frenos).
-        const dOmega = (-engBrake * dt) / c.wheelInertia;
+        const dOmega = (-engBrake * dt) / iw;
         st.wheelOmega -= Math.sign(st.wheelOmega) * Math.min(dOmega, Math.abs(st.wheelOmega));
       }
-      const brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
+      let brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
+      if (aids !== null) {
+        // ABS pressure on the pedal part plus hill-hold, TCS and ESP torque (design §5.1 hook 2).
+        brakeTorque = i < 2
+          ? aids.wheelBrake(i, dt, brakeFL, kappaTarget, vLong, st.alpha, fTz)
+          : aids.wheelBrake(i, dt, pedalRear, kappaTarget, vLong, st.alpha, fTz) + handbrakeRear;
+      }
       if (brakeTorque > 0) {
-        const dOmega = (brakeTorque * dt) / c.wheelInertia;
+        const dOmega = (brakeTorque * dt) / iw;
         if (Math.abs(st.wheelOmega) <= dOmega) st.wheelOmega = 0;
         else st.wheelOmega -= Math.sign(st.wheelOmega) * dOmega;
       }
@@ -1150,11 +1240,32 @@ export class Vehicle {
       return;
     }
 
+    if (aids !== null) aids.endStep(dt);
     this.updateTelemetry();
+    this.publishAids();
     this.telemetry.rpm = dtv.rpm;
     this.telemetry.gear = this.reversing ? 0 : dtv.gearIndex + 1;
+    this.telemetry.driveCut = dtv.driveCut;
+    this.telemetry.engineLoad = dtv.engineLoad;
     this.telemetry.speed = speed;
     this.telemetry.speedKph = speed * 3.6;
+  }
+
+  /** Copies the aid activity timers into telemetry (Infinity without aids). */
+  private publishAids(): void {
+    const t = this.telemetry;
+    const aids = this.aids;
+    if (aids === null) {
+      t.aidAbs = Infinity;
+      t.aidTcs = Infinity;
+      t.aidEsp = Infinity;
+      t.aidHsa = Infinity;
+    } else {
+      t.aidAbs = aids.absIdle;
+      t.aidTcs = aids.tcsIdle;
+      t.aidEsp = aids.espIdle;
+      t.aidHsa = aids.hsaIdle;
+    }
   }
 
   /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */

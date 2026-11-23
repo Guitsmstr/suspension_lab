@@ -13,7 +13,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const ASSET_URL = '/assets/cars/sport.glb';
 const TESLA_ASSET_URL = '/assets/cars/tesla.glb';
-const KWID_ASSET_URL = '/assets/cars/kwid_tripo.glb';
+const KWID_ASSET_URL = '/assets/cars/kwid_body.glb';
 const KWID_PROCEDURAL_URL = '/assets/cars/kwid.glb';
 /** Ruedas del Kwid: neumático `Wheel_*` + rin `Hub_*` (generadas por
  * `scripts/kwid_wheels_export.py`: centradas en el buje, eje en Z). */
@@ -53,11 +53,6 @@ async function loadBodyFrom(url: string): Promise<THREE.Group | null> {
 
 export function loadSportBody(): Promise<THREE.Group | null> {
   return loadBodyFrom(ASSET_URL);
-}
-
-/** Cáscara del Kwid Outsider (`kwid_tripo.glb`, reconstruido con Tripo). */
-export function loadKwidBody(): Promise<THREE.Group | null> {
-  return loadBodyFrom(KWID_ASSET_URL);
 }
 
 /** Rueda separada en Blender (nodos `Wheel_*` del mismo `glb`). */
@@ -143,14 +138,6 @@ export async function loadRawBody(url: string): Promise<{
     });
   }
   return { body, wheels, droppedRims };
-}
-
-export function loadKwidRaw(): Promise<{
-  body: THREE.Group;
-  wheels: KwidWheelNode[];
-  droppedRims: boolean;
-} | null> {
-  return loadRawBody(KWID_ASSET_URL);
 }
 
 /** Tesla Model 3 con sus propias ruedas (reemplazo del deportivo). */
@@ -296,7 +283,7 @@ function wheelRadialRange(node: THREE.Object3D, rot: THREE.Matrix4): { min: numb
 }
 
 /**
- * Cáscara Tripo sin sus ruedas + ruedas (`kwid_wheels.glb`, generadas por
+ * Cáscara reconstruida (`kwid_body.glb`) + ruedas R14 + ruedas (`kwid_wheels.glb`, generadas por
  * `scripts/kwid_wheels_export.py`: `Wheel_FL…` + `Hub_FL…`).
  * El glb viene en frame Y-up del exportador (X=largo, Y=arriba, Z=ancho,
  * eje de la rueda en Z): se rota −90° sobre Y al frame del juego
@@ -313,23 +300,23 @@ export async function loadKwidShell(wheelRadius: number): Promise<{
   body: THREE.Group;
   wheels: KwidWheelPart[];
 } | null> {
-  let tripoRoot: THREE.Group;
+  let bodyRoot: THREE.Group;
   let wheelsRoot: THREE.Group;
   try {
-    const [tripoRes, wheelsRes] = await Promise.all([fetch(KWID_ASSET_URL), fetch(KWID_WHEELS_URL)]);
-    if (!tripoRes.ok || !wheelsRes.ok) return null;
-    const [tripoGltf, wheelsGltf] = await Promise.all([
-      new GLTFLoader().parseAsync(await tripoRes.arrayBuffer(), KWID_ASSET_URL),
+    const [bodyRes, wheelsRes] = await Promise.all([fetch(KWID_ASSET_URL), fetch(KWID_WHEELS_URL)]);
+    if (!bodyRes.ok || !wheelsRes.ok) return null;
+    const [bodyGltf, wheelsGltf] = await Promise.all([
+      new GLTFLoader().parseAsync(await bodyRes.arrayBuffer(), KWID_ASSET_URL),
       new GLTFLoader().parseAsync(await wheelsRes.arrayBuffer(), KWID_WHEELS_URL),
     ]);
-    tripoRoot = tripoGltf.scene as unknown as THREE.Group;
+    bodyRoot = bodyGltf.scene as unknown as THREE.Group;
     wheelsRoot = wheelsGltf.scene as unknown as THREE.Group;
   } catch {
     return null;
   }
 
   const body = new THREE.Group();
-  for (const child of [...tripoRoot.children]) {
+  for (const child of [...bodyRoot.children]) {
     if (!child.name.startsWith('Wheel')) body.add(child);
   }
   if (body.children.length === 0) return null;
@@ -340,7 +327,7 @@ export async function loadKwidShell(wheelRadius: number): Promise<{
   const wheels: KwidWheelPart[] = [];
   const rot = new THREE.Matrix4().makeRotationY(-Math.PI / 2);
   /** Flanco al 50 %: cuánto se comprime el perfil hacia la banda. */
-  const PROFILE_KEEP = 0.5;
+  const PROFILE_KEEP = 1.0; // modeled at the true 70 % profile (R30/R31)
   for (const suffix of ['FL', 'FR', 'RL', 'RR']) {
     const tireNode = wheelsRoot.getObjectByName(`Wheel_${suffix}`);
     if (!tireNode) return null;
@@ -373,7 +360,8 @@ export async function loadKwidShell(wheelRadius: number): Promise<{
   body.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh) {
-      mesh.castShadow = true;
+      // Glass (BLEND) neither casts a shadow nor writes depth (glTF loader).
+      mesh.castShadow = !(mesh.material as THREE.Material).transparent;
       mesh.receiveShadow = true;
     }
   });

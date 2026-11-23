@@ -11,6 +11,8 @@ export interface ParamSpec {
   step: number;
   def: number;
   group: string;
+  /** UI control: 'range' slider (default) or 0/1 'toggle' checkbox. */
+  kind?: 'range' | 'toggle';
 }
 
 export type ParamValues = Record<string, number>;
@@ -125,7 +127,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     key: 'tireMu',
     label: 'Agarre del compuesto μ',
     unit: '',
-    min: 0.8,
+    min: 0.6,
     max: 1.6,
     step: 0.01,
     def: 1.05,
@@ -214,6 +216,42 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.05,
     def: 0.5,
     group: 'Dirección y entorno',
+  },
+
+  // ---- Driver aids (E2-S2 R27): 0/1 toggles, global default off; aid-equipped
+  // cars switch them on in their preset. Cars with `aids: null` ignore them. ----
+  {
+    key: 'aidAbs',
+    label: 'ABS',
+    unit: '',
+    min: 0,
+    max: 1,
+    step: 1,
+    def: 0,
+    group: 'Ayudas a la conducción',
+    kind: 'toggle',
+  },
+  {
+    key: 'aidTcs',
+    label: 'Control de tracción',
+    unit: '',
+    min: 0,
+    max: 1,
+    step: 1,
+    def: 0,
+    group: 'Ayudas a la conducción',
+    kind: 'toggle',
+  },
+  {
+    key: 'aidEsp',
+    label: 'ESP',
+    unit: '',
+    min: 0,
+    max: 1,
+    step: 1,
+    def: 0,
+    group: 'Ayudas a la conducción',
+    kind: 'toggle',
   },
 ];
 

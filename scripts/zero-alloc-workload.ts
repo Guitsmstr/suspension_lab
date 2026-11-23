@@ -56,7 +56,10 @@
  * decisions; repetitions must agree EXACTLY (determinism), and each must
  * match the GOLDEN fixture within tolerance. Golden provenance: captured
  * from this workload on the Wave A/B tree (op-order-preserving refactor,
- * full suite green) — it locks future behavior, R14.
+ * full suite green) — it locks future behavior, R14. Re-captured once by
+ * E2-S2 T7a after the wheel-centre velocity fix (ADR D13) from the
+ * GOLDEN-PREVIEW output (GOLDEN_POS emptied; full-precision rpm/speed),
+ * two runs identical.
  */
 
 import * as THREE from 'three';
@@ -69,6 +72,7 @@ import { Minimap } from '../src/render/minimap';
 import { CameraRig, type CameraMode } from '../src/render/cameraRig';
 import { CarVisual } from '../src/render/carMesh';
 import { RaceDirector } from '../src/world/race';
+import { CARS } from '../src/vehicle/cars';
 import { TRACKS, trackCenterline, trackLength, trackSpawn } from '../src/world/track';
 
 declare const process: { memoryUsage(): { heapUsed: number } };
@@ -80,20 +84,23 @@ const M_FRAMES = 360;
 const POS_TOL = 1e-6;
 const REL_TOL = 1e-9;
 
-/** GOLDEN fixture (R14) — captured from the Wave A/B tree, see provenance above. */
+/**
+ * GOLDEN fixture (R14) — re-captured once by E2-S2 T7a on the corrected
+ * physics (ADR D13), see provenance above.
+ */
 const GOLDEN_POS: number[] = [
-  -136.31437243574257, 1.1476392683653178, -1.9491990045165706,
-  -136.7604958900851, 0.9640169286649785, -44.290046656186284,
-  -137.3120936400684, 0.42592479740630085, -120.63868962786032,
-  -137.86875395710595, 0.04890478267465098, -212.09660498759715,
-  -137.82767002042542, 0.3620034497260733, -298.9185417078054,
-  0.0008803736936556263, 0.47019851515841227, 0.0021029001804648857,
-  -0.0005215997262995674, 0.4803850844069012, -5.439652675937381,
-  -0.05113941269942232, 0.11958173961579131, -25.70861929415278,
-  -0.07446514231869243, 0.006011656030124684, -33.90266927431861,
-  -0.07805501317883912, 0.0051616395525638, -33.90513719963196,
+  -136.32252001332594, 1.1495022811687399, -2.3643894945782935,
+  -136.78943758242977, 0.9491727551089616, -45.28504260235085,
+  -137.35529442009747, 0.4345273664766791, -122.13260219117177,
+  -137.68612088330963, 0.02628748529941609, -214.01181862792703,
+  -136.92483168586554, 0.38166275271060324, -300.9606574253194,
+  -0.0001273065102115224, 0.47002222210720007, 0.014622891547993335,
+  -0.0002607283746458203, 0.4803863497067818, -5.429781499575018,
+  -0.05145286972831963, 0.11963564544572135, -25.700684422753152,
+  -0.0714873120049994, 0.006129037288318066, -33.887238999398775,
+  -0.07502627921339346, 0.0052869288977473936, -33.88875067738583,
 ];
-const GOLDEN_SCALAR: number[] = [0, 900, 0.0011189768993128842];
+const GOLDEN_SCALAR: number[] = [0, 900, 0.0011178494227707322];
 const GOLDEN_INT: number[] = [0];
 
 interface Ctx {
@@ -669,4 +676,164 @@ export function runZeroAllocWorkload(
   } finally {
     proto.updateArm = origUpdateArm;
   }
+}
+
+// ---------------------------------------------------------------- E2-S2 T18: Kwid aids workload (K20, K22)
+// The Kwid "aids gauntlet" (design §8.5): one 9000-substep run exercising the
+// shift logic and every driver aid on a single reused vehicle. The terrain is a
+// module-level mutable sampler (grade and grip are switched between phases,
+// never allocated). Used twice: K20 hashes it (determinism, via `onSecond`),
+// K22 brackets it with forced GCs (zero heapUsed delta).
+const KW_SUBSTEPS = 9000;
+const kwTerrain = {
+  grade: 0,
+  mu: 1,
+  kind: 'asphalt',
+  heightAt(_x: number, z: number): number { return this.grade * z; },
+  surfaceMuAt(): number { return this.mu; },
+  surfaceKindAt(): string { return this.kind; },
+};
+
+export interface KwidCov {
+  steps: number;
+  shifts: number;
+  abs: number;
+  tcs: number;
+  esp: number;
+  hsa: number;
+  lastGear: number;
+}
+
+export function newKwidCov(): KwidCov {
+  return { steps: 0, shifts: 0, abs: 0, tcs: 0, esp: 0, hsa: 0, lastGear: -9 };
+}
+
+export function resetKwidCov(c: KwidCov): void {
+  c.steps = 0; c.shifts = 0; c.abs = 0; c.tcs = 0; c.esp = 0; c.hsa = 0; c.lastGear = -9;
+}
+
+export function makeKwidVehicle(): Vehicle {
+  const params = new ParamStore();
+  params.applyPreset(CARS.kwid.preset);
+  return new Vehicle(params, kwTerrain, undefined, 'kwid');
+}
+
+/** Phase driver: `sine` > 0 applies the FMVSS-126-shaped sine-with-dwell steer. */
+function kwSteps(v: Vehicle, c: KwidCov, n: number, thr: number, brk: number, sine: boolean,
+  onSecond: ((v: Vehicle) => void) | null): void {
+  inp.throttle = thr;
+  inp.brake = brk;
+  inp.handbrake = false;
+  for (let i = 0; i < n; i++) {
+    if (sine) {
+      const tt = i * DT_PHYS - 0.5;
+      const t34 = 0.75 / 0.7;
+      let st = 0;
+      if (tt > 0 && tt < t34) st = 0.8 * Math.sin(2 * Math.PI * 0.7 * tt);
+      else if (tt >= t34 && tt < t34 + 0.5) st = -0.8;
+      else if (tt >= t34 + 0.5 && tt < 1 / 0.7 + 0.5) st = 0.8 * Math.sin(2 * Math.PI * 0.7 * (tt - 0.5));
+      inp.steer = st;
+    } else {
+      inp.steer = 0;
+    }
+    v.step(DT_PHYS, inp);
+    c.steps++;
+    const g = readGear(v);
+    if (g !== c.lastGear) { if (c.lastGear !== -9) c.shifts++; c.lastGear = g; }
+    const t = v.telemetry;
+    if (t.aidAbs === 0) c.abs++;
+    if (t.aidTcs === 0) c.tcs++;
+    if (t.aidEsp === 0) c.esp++;
+    if (t.aidHsa === 0) c.hsa++;
+    if (onSecond !== null && c.steps % 300 === 0) onSecond(v);
+  }
+}
+
+/** Launches the Kwid straight ahead at `mps` (body and wheels), no allocation. */
+function kwLaunchAt(v: Vehicle, mps: number): void {
+  v.velocity.set(0, 0, mps);
+  const w = CARS.kwid.wheelRadius;
+  for (let i = 0; i < v.cornerStates.length; i++) v.cornerStates[i].wheelOmega = mps / w;
+}
+
+/** 9000 substeps: 0-100 with shifts, ABS stop, grass launch (TCS), sine-with-dwell (ESP), hill hold (HSA). */
+export function runKwidGauntlet(v: Vehicle, c: KwidCov, onSecond: ((v: Vehicle) => void) | null): void {
+  kwTerrain.grade = 0; kwTerrain.mu = 1; kwTerrain.kind = 'asphalt';
+  v.setSpawn(0, 0, 0);
+  kwSteps(v, c, 300, 0, 0, false, onSecond); // settle the spawn drop
+  kwSteps(v, c, 2700, 1, 0, false, onSecond); // 0-100 style launch, upshifts
+  kwSteps(v, c, 900, 0, 1, false, onSecond); // full-brake stop (ABS)
+  kwTerrain.mu = 0.4; kwTerrain.kind = 'grass';
+  v.setSpawn(0, 0, 0);
+  kwSteps(v, c, 300, 0, 0, false, onSecond);
+  kwSteps(v, c, 900, 1, 0, false, onSecond); // grass launch (TCS)
+  kwTerrain.mu = 1; kwTerrain.kind = 'asphalt';
+  v.setSpawn(0, 0, 0);
+  kwSteps(v, c, 300, 0, 0, false, onSecond);
+  kwLaunchAt(v, 80 / 3.6);
+  kwSteps(v, c, 1800, 0, 0, true, onSecond); // sine-with-dwell at 80 km/h (ESP)
+  kwSteps(v, c, 300, 0, 1, false, onSecond); // brake
+  kwTerrain.grade = 0.08;
+  v.setSpawn(0, 0, 0);
+  kwSteps(v, c, 900, 0, 0.4, false, onSecond); // settle on the slope holding the brake
+  kwSteps(v, c, 600, 0, 0, false, onSecond); // release: hill-start hold (HSA)
+  kwTerrain.grade = 0;
+}
+
+export function runKwidAidsWorkload(
+  report: (name: string, ok: boolean, detail?: string) => void,
+): void {
+  const pending: Array<[string, boolean, string]> = [];
+  for (let i = 0; i < 24; i++) pending.push(['', false, '']);
+  let pc = 0;
+  const gcFn = (globalThis as unknown as { gc?: () => void }).gc;
+  if (typeof gcFn !== 'function') {
+    report('e2-s2 kwid workload: GC expuesto (--expose-gc)', false, 'heap tripwire needs forced gc()');
+    return;
+  }
+  const gc = gcFn as () => void;
+  const v = makeKwidVehicle();
+  const c = newKwidCov();
+  let ok = true;
+  try {
+    const pin = new Function('fn', '%NeverOptimizeFunction(fn)') as (fn: (...a: never[]) => unknown) => void;
+    pin(runKwidGauntlet as (...a: never[]) => unknown);
+    pin(resetKwidCov as (...a: never[]) => unknown);
+    pin(gc3 as (...a: never[]) => unknown);
+  } catch {
+    ok = false;
+  }
+  if (!ok) { report('e2-s2 kwid workload: JIT fijado', false, 'falta node --allow-natives-syntax'); return; }
+
+  // Unmeasured warmup (same instance, same maps), then settle until one full
+  // gauntlet is heap-flat, then 3 measured reps (the D8 method).
+  for (let i = 0; i < 12; i++) { resetKwidCov(c); runKwidGauntlet(v, c, null); }
+  let settled = false;
+  let settledAt = 0;
+  for (let cycle = 0; cycle < 10; cycle++) {
+    resetKwidCov(c);
+    gc3(gc);
+    const ha = process.memoryUsage().heapUsed;
+    runKwidGauntlet(v, c, null);
+    gc3(gc);
+    const hb = process.memoryUsage().heapUsed;
+    if (cycle >= 2 && hb === ha) { settled = true; settledAt = cycle; break; }
+  }
+  pending[pc++] = ['e2-s2 kwid warmup: heap estable', settled, settled ? `plano en ciclo ${settledAt}` : 'sin asentar en 10 ciclos'];
+  // rep 0 is an unmeasured mirror (same brackets and post-window string work as
+  // the D8 reps) so rep 1 starts with the same heap history as reps 2-3.
+  for (let rep = 0; rep <= 3; rep++) {
+    resetKwidCov(c);
+    gc3(gc);
+    const h0 = process.memoryUsage().heapUsed;
+    runKwidGauntlet(v, c, null);
+    gc3(gc);
+    const h1 = process.memoryUsage().heapUsed;
+    if (rep === 0) { pc = 1; continue; }
+    pending[pc++] = [`K22 kwid rep ${rep}: heap delta cero`, h1 - h0 === 0, `Δ=${h1 - h0} B, ${c.steps} subpasos`];
+    pending[pc++] = [`K22 kwid rep ${rep}: ayudas y cambios activos`,
+      c.steps === KW_SUBSTEPS && c.shifts > 0 && c.abs > 0 && c.tcs > 0 && c.esp > 0 && c.hsa > 0,
+      `shifts=${c.shifts}, ABS=${c.abs}, TCS=${c.tcs}, ESP=${c.esp}, HSA=${c.hsa} substeps`];
+  }
+  for (let i = 0; i < pc; i++) report(pending[i][0], pending[i][1], pending[i][2]);
 }

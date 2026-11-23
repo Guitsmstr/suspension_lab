@@ -363,7 +363,13 @@ async function boot(): Promise<void> {
         audio.setCar(id);
         params.applyPreset(spec.preset);
         panel.syncFromStore();
-        panel.setSprungMasses(vehicle.sprungMassFront, vehicle.sprungMassRear);
+        panel.setCar(spec);
+        panel.setRideModel(
+          vehicle.sprungMassFront,
+          vehicle.sprungMassRear,
+          spec.suspension.kinematics.front,
+          spec.suspension.kinematics.rear,
+        );
         panel.setCarLabel(spec.name);
         scene.remove(car.group);
         const next = await CarVisual.create(carId);

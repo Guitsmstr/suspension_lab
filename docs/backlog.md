@@ -24,6 +24,32 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 
 - [ ] **E2-S1 · Next physics/model iteration** · `draft`
   - No scoped item yet. Candidates surface from driving sessions.
+- [x] **E2-S2 · Realistic Renault Kwid** · `done` (2026-11-22; validator PASS-WITH-NOTES, findings fixed in a40ea43–25c2af6; stakeholder approved merge)
+  - 2026-11-22: stakeholder asked to make the Kwid as realistic as possible. Branch `feat/e2-s2-kwid-realism` (26 commits on top of `main` before T19; merge `--no-ff` at converge). Artifacts: `docs/specs/e2-s2-kwid-realism/`. ADRs D14–D19 (D13 is the wheel-centre velocity fix, which also changes Tesla/4x4 handling).
+  - Scope (stakeholder 2026-11-22): engine + gearbox, chassis + suspension + tires, brakes + driver aids, visual + sound. Reference: Kwid Outsider 1.0 SCe (Brazil/Colombia). Gearbox: real 5-speed manual ratios with automatic shifting by the game (manual-style torque cut).
+  - Evidence, T17 calibration (`pnpm test:physics` Kwid block, tasks.md T17 notes): K3 0–100 km/h 14.35 s (band 12.5–15.5); K6 terminal 155.17 km/h (145–160); K7 80–120 km/h in 5th 21.40 s (20–32); K11 turning circle 10.04 m (10 ± 0.5); K12 skidpad 0.752 g (0.70–0.90); K13 understeer Δ = 0.239°, stable; K14 ABS 100–0 40.91 m in 2.91 s; K15 ABS on grass 55.90 m with steer; K16 TCS grass max excess 0.126; K17 ESP peak |β| 4.1° vs 12.0° ESP off; K18 hill hold ends by 2.3 s and rolls back; K19 aids null on Tesla/4x4. K9 for stakeholder review: wheel inertia 0.55 / 0.50 kg·m², post-upshift settle 0.303 s, 0 rpm/s rise in 1st during the spawn drop.
+  - Evidence, T18 determinism and parity (`pnpm test` run at T19): K20 gauntlet run twice, 30 per-second hashes identical (`200052a31911c867`); K21 Tesla/4x4 `all 24 sequences hash bit-exactly — 132 checkpoints, mismatches: none`; K22 `heap delta cero — Δ=0 B` on reps 1–3 over 9000 Kwid substeps with shifts, ABS, TCS, ESP and HSA active; `ℹ pass 33` / `ℹ fail 0`; `✅ TODAS LAS PRUEBAS PASAN`. Gate: see T19 notes.
+  - Remaining gate before `done`: (1) validator report (R1–R47, K1–K22, zero console/page errors); (2) stakeholder functional review: Kwid on `pnpm dev` and on the phone via LAN (feel, look, sound, HUD, aids toggles); Tesla/4x4 (new 30° 4x4 steer lock; D13 handling change). Not yet done.
+  - Known gaps: shared generic torque curve (340 N·m × 0.35) and 6-speed auto in `src/vehicle/drivetrain.ts`; wheel radius 0.31 m vs ~0.293 m real; inertias high; suspension hardpoints copied from the 1.6 m-track Tesla; shared brake split. Several are closed by E2-S2; the shared-code follow-ups below are not.
+- [ ] **E2-S3 · Rolling resistance as wheel torque** · `draft`
+  - Rolling resistance does not dissipate energy on rolling wheels: `src/vehicle/vehicle.ts` ~1027–1031 subtracts it from the tire `fx`, and the wheel spin balance (~1050–1051) feeds `fx·R` back, so the slip absorbs it. At vmax the Kwid drive force is 918 N against 923 N of drag, with nothing left for 112 N of rolling resistance (E2-S2 T17 notes).
+  - Scope: apply rolling resistance as a wheel torque; then restore the Kwid `dragArea` to about 0.74 (now 0.80) and the torque curve to the §2.3 shape. Affects Tesla/4x4 parity: re-capture the fixtures once (ADR D13 precedent).
+  - Questions: which fixtures and scenarios move; does the Tesla/4x4 handling change need stakeholder sign-off?
+- [ ] **E2-S4 · Spawn height double-counts contact depth (all cars)** · `draft`
+  - `Vehicle.reset` (`src/vehicle/vehicle.ts` ~599–604) takes `ground = max(heightAt − p.y)` over the chassis contacts and then adds `comHeight + 0.02`, so the contact depth is counted twice. Cars spawn about 0.37–0.44 m high and drop; TCS fires in the air; the K9 rpm-rise proxy reads 0 (E2-S2 T17 notes).
+  - Scope: correct the spawn height for every car. A Kwid-data-only fix is not enough, because it breaks R13 clearance. Re-check the K9 proxy and the Tesla/4x4 spawn-dependent fixtures.
+  - Questions: acceptable spawn settle time; do the parity fixtures need re-capture?
+- [ ] **E2-S5 · Rear anti-roll bar effect is inverted** · `draft`
+  - A stiffer rear ARB produces more understeer, which is the wrong direction. Investigate the load-transfer distribution before any tuning.
+  - Scope: investigate the front/rear roll-stiffness split and the lateral load-transfer term; fix shared code, or document why the sign is correct.
+  - Questions: does the Tesla balance scenario (understeer, stable) need retuning after the fix?
+- [ ] **E2-S6 · Kwid visual polish** · `draft`
+  - Tripo paint-panel waviness on the doors and rear quarters; glass pane edges slightly jagged. Optional per-car `tireProfileKeep` field (design §6) instead of the loader constant.
+  - Questions: acceptance by stakeholder screenshot or by a geometry check?
+- [ ] **E2-S7 · Launch RPM floor / clutch slip** · `draft`
+  - Launch rpm stays at idle because there is no clutch-slip model. Consider a launch-rpm floor or a clutch-slip model.
+  - Questions: physically faithful clutch slip (more DOF, higher cost) or a data-driven launch floor?
+
 
 ## E3 — Technical debt (from the 2026-10-14 technical diagnosis · prioritized)
 

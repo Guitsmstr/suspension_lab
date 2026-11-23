@@ -93,7 +93,7 @@ await page.screenshot({ path: `${OUT}/02-loaded.png` });
 const CAR_MODEL_URLS = {
   sport: ['/assets/cars/tesla.glb', '/assets/cars/sport.glb'],
   offroad: [],
-  kwid: ['/assets/cars/kwid_tripo.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
+  kwid: ['/assets/cars/kwid_body.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
 };
 
 // --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---
@@ -256,26 +256,28 @@ check('la cámara no se aleja más del 5% al acelerar', camChase.sep <= (camChas
   `separación ${camChase.sep.toFixed(2)} m con distancia ${camChase.dist.toFixed(2)} m a ${camChase.speed.toFixed(1)} m/s`);
 
 // --- 5. maniobra: giro + frenada ---
-// Rumbo del morro (componente x del +Z rotado por el cuaternión): girar a la
-// derecha desde +Z lo hace negativo.
-const headingX = () => page.evaluate(() => {
+// Turn measured relative to the car's own starting heading, so it holds for
+// any spawn direction (the monaco spawn faces -Z; the old world-X check only
+// passed when the car spun past 180°, see E2-S2/D13). Forward vector is +Z
+// rotated by the quaternion; a right turn makes (f0 × f1).y negative.
+const forward = () => page.evaluate(() => {
   const q = window.__sim.vehicle.quaternion;
-  return 2 * (q.x * q.z + q.w * q.y);
+  return [2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)];
 });
+const turnY = (f0, f1) => f0[1] * f1[0] - f0[0] * f1[1];
 await page.keyboard.down('w');
-const headBefore = await headingX();
+const fwdBefore = await forward();
 await page.keyboard.down('d');
-// Bucle hasta ver el giro (máx ~6 s): con render por software a 3-5 fps el
-// tiempo simulado por segundo real varía mucho; se mantiene el mismo umbral,
-// solo se espera lo necesario en vez de un tiempo fijo.
-let headAfter = headBefore;
-for (let i = 0; i < 15 && !(headAfter < headBefore - 0.02); i++) {
+// Loop until the turn shows up (max ~6 s): with software rendering at 3-5 fps
+// simulated time per real second varies a lot; same threshold, wait only as needed.
+let turn = 0;
+for (let i = 0; i < 15 && !(turn < -0.02); i++) {
   await page.waitForTimeout(400);
-  headAfter = await headingX();
+  turn = turnY(fwdBefore, await forward());
 }
 await page.keyboard.up('d');
-check('D gira a la derecha en el navegador', headAfter < headBefore - 0.02,
-  `morro x: ${headBefore.toFixed(3)} → ${headAfter.toFixed(3)}`);
+check('D gira a la derecha en el navegador', turn < -0.02,
+  `giro relativo (f0×f1).y: ${turn.toFixed(3)}`);
 await page.keyboard.down(' ');
 await page.waitForTimeout(1200);
 await page.keyboard.up(' ');
@@ -623,6 +625,70 @@ await page.evaluate(() => {
 });
 await page.waitForTimeout(1800);
 await page.screenshot({ path: `${OUT}/07-front.png` });
+
+// --- 5e. E2-S2 T10 (R27/R28/R29/R38/R39): aids HUD, tachometer and gear per car ---
+// Cycles cars with V (sport → offroad → kwid) and reads the real DOM.
+const hudAids = () => page.evaluate(() => {
+  const vis = (id) => {
+    const el = document.getElementById(id);
+    return el ? getComputedStyle(el).visibility : 'missing';
+  };
+  const toggles = [...document.querySelectorAll('#params input[type=checkbox]')];
+  return {
+    car: window.__sim.carId(),
+    abs: vis('aid-abs'), tc: vis('aid-tc'), esp: vis('aid-esp'),
+    redline: vis('rpm-redline'),
+    redLeft: document.getElementById('rpm-redline')?.style.left ?? '',
+    toggleCount: toggles.length,
+    togglesShown: toggles.filter((el) => el.parentElement?.offsetParent !== null).length,
+    labels: [...document.querySelectorAll('#params .param')]
+      .filter((el) => el.querySelector('input[type=checkbox]'))
+      .map((el) => el.querySelector('.label')?.textContent),
+  };
+});
+const switchCar = async (id) => {
+  for (let i = 0; i < 3 && (await page.evaluate(() => window.__sim.carId())) !== id; i++) {
+    await page.keyboard.press('v');
+    await page.waitForTimeout(1500);
+  }
+  await page.waitForFunction((want) => window.__sim.carId() === want, id, { timeout: 15000 }).catch(() => undefined);
+  await page.waitForTimeout(800);
+};
+await page.keyboard.press('r');
+for (const id of ['sport', 'offroad']) {
+  await switchCar(id);
+  const h = await hudAids();
+  check(`${id}: #aids y #rpm-redline ocultos, sin interruptores de ayudas (R29/R38)`,
+    h.car === id && h.abs === 'hidden' && h.tc === 'hidden' && h.esp === 'hidden'
+    && h.redline === 'hidden' && h.togglesShown === 0,
+    `abs=${h.abs} tc=${h.tc} esp=${h.esp} redline=${h.redline} interruptores visibles=${h.togglesShown}/${h.toggleCount}`);
+}
+await switchCar('kwid');
+{
+  const h = await hudAids();
+  check('kwid: marcador de zona roja visible al 88.8 % (R38)',
+    h.car === 'kwid' && h.redline === 'visible' && Math.abs(parseFloat(h.redLeft) - 88.785) < 0.05,
+    `redline=${h.redline} left=${h.redLeft}`);
+  check('kwid: interruptores ABS / Control de tracción / ESP visibles (R27)',
+    h.togglesShown === 3 && JSON.stringify(h.labels) === JSON.stringify(['ABS', 'Control de tracción', 'ESP']),
+    `${h.togglesShown} visibles: ${h.labels.join(', ')}`);
+  const on = await page.evaluate(() => ['aidAbs', 'aidTcs', 'aidEsp'].map((k) => window.__sim.params.get(k)));
+  check('kwid: ABS, TCS y ESP activados por defecto (R27)', on.every((v) => v === 1), on.join(','));
+  // Drive and sample the gear: only 1–5 or R, with more than one distinct value.
+  const gears = new Set();
+  await page.keyboard.down('w');
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(250);
+    gears.add(await page.evaluate(() => document.getElementById('gear')?.textContent ?? '?'));
+  }
+  await page.keyboard.up('w');
+  const gearList = [...gears].sort();
+  check('kwid: la marcha del HUD es 1–5 o R (R39)',
+    gearList.length >= 2 && gearList.every((g) => /^[1-5R]$/.test(g)), `vistas=[${gearList.join(',')}]`);
+  const rpmFill = await page.evaluate(() => document.getElementById('rpm-fill')?.style.width ?? '');
+  check('kwid: la barra de rpm se escala con su rango (R38)', parseFloat(rpmFill) >= 0 && parseFloat(rpmFill) <= 100, rpmFill);
+  await page.screenshot({ path: `${OUT}/09-kwid-hud.png` });
+}
 
 // --- 6. sin errores de consola ni de página ---
 const errors = findings.filter((f) => f.level === 'error');

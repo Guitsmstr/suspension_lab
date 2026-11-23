@@ -11,7 +11,7 @@
  * Ficheros: `public/sfx/` (generados por scripts/gen-sounds.mjs, ver
  * `manifest.json` para ganancias y frecuencia base de cada bucle).
  */
-import { CAR_ORDER, CARS, type CarId } from '../vehicle/cars';
+import { CAR_ORDER, CARS, type CarId, type EngineAudioSpec } from '../vehicle/cars';
 import type { Vehicle } from '../vehicle/vehicle';
 
 const SFX_DIR = '/sfx';
@@ -80,6 +80,50 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+/** Normalised engine rpm for the per-car audio map (pure, allocation-free). */
+export function engineRpmN(ea: EngineAudioSpec, rpm: number): number {
+  return clamp((rpm - ea.rpmIdle) / (ea.rpmMax - ea.rpmIdle), -0.1, 1.15);
+}
+
+/** Engine loop playbackRate for a given rpm (pure, allocation-free). */
+export function engineRate(ea: EngineAudioSpec, rpm: number): number {
+  return ea.rateMin + ea.rateSpan * Math.max(0, engineRpmN(ea, rpm));
+}
+
+/** Loop gain multiplier during a shift cut (pure; 1 when the car has no duck, i.e. cutDuck 0). */
+export function cutDuckFactor(ea: EngineAudioSpec, driveCut: number): number {
+  return ea.cutDuck > 0 && driveCut < 0.5 ? ea.cutDuck : 1;
+}
+
+/** Synth layer gain multiplier during a shift cut. */
+const SYNTH_CUT_DUCK = 0.25;
+/** Shift-cut duck time constant [s]. */
+const DUCK_TAU = 0.015;
+
+/** Firing-order partial amplitudes (harmonics 1..5, odd ones emphasised for rasp). */
+const FIRING_HARMONICS = [1, 0.55, 0.35, 0.2, 0.12];
+
+/** Soft-clip curve (tanh-like), built once on the cold path. */
+function makeSoftClip(): Float32Array<ArrayBuffer> {
+  const n = 1024;
+  const curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = Math.tanh(2.2 * x);
+  }
+  return curve;
+}
+
+/** Cold-built Kwid three-cylinder synth chain (R36/R37). */
+interface SynthRig {
+  oscFire: OscillatorNode;
+  oscHalf: OscillatorNode;
+  oscRock: OscillatorNode;
+  rockDepth: GainNode;
+  filter: BiquadFilterNode;
+  out: GainNode;
+}
+
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
@@ -100,8 +144,12 @@ export class GameAudio {
   private readonly loops = new Map<LoopName, LoopLayer>();
   private ready = false;
   private carId: CarId = 'sport';
+  /** Per-car engine audio data, cached on the cold path (`setCar` / `loadEssential`). */
+  private ea: EngineAudioSpec = CARS.sport.engineAudio;
   /** Motor del coche activo, resuelto una vez en `setCar` (vía fría); null = EV en silencio. */
   private activeEngine: LoopName | null = null;
+  /** Synth layer, built once by `ensureSynth()` (cold); null until needed / without a context. */
+  private synth: SynthRig | null = null;
   /**
    * Cold-only: per-layer decode timestamps (same clock as `performance.now()`)
    * for the post-first-frame ordering oracle (`__sim.audio`, wired in T7).
@@ -197,6 +245,8 @@ export class GameAudio {
    * throws outward so boot's try → `loader.fail` stays the visible path (FR-07).
    */
   async loadEssential(carId: CarId): Promise<void> {
+    this.ea = CARS[carId].engineAudio;
+    this.ensureSynth();
     const loop: LoopName | null = CARS[carId].engineLoop;
     if (loop === null) return;
     const ctx = this.ctx;
@@ -281,6 +331,66 @@ export class GameAudio {
   }
 
   /**
+   * Cold-only: build the three-cylinder synth chain the first time the active
+   * car's `engineAudio.synth` is non-null. Nodes are created once and never
+   * stopped; per-frame code only schedules `setTargetAtTime` on their params.
+   * Chain: (fire PeriodicWave -> AM gain <- 1.0-order LFO) + 0.5-order sine
+   * -> soft-clip -> lowpass -> layer gain -> master.
+   */
+  private ensureSynth(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || this.synth || this.ea.synth === null) return;
+    try {
+      const spec = this.ea.synth;
+      const real = new Float32Array(FIRING_HARMONICS.length + 1);
+      const imag = new Float32Array(FIRING_HARMONICS.length + 1);
+      for (let i = 0; i < FIRING_HARMONICS.length; i++) {
+        imag[i + 1] = FIRING_HARMONICS[i] * (i % 2 === 0 ? 1.15 : 1);
+      }
+      const oscFire = ctx.createOscillator();
+      oscFire.setPeriodicWave(ctx.createPeriodicWave(real, imag));
+      oscFire.frequency.value = 0;
+      const oscHalf = ctx.createOscillator();
+      oscHalf.type = 'sine';
+      oscHalf.frequency.value = 0;
+      const oscRock = ctx.createOscillator();
+      oscRock.type = 'sine';
+      oscRock.frequency.value = 0;
+
+      const am = ctx.createGain();
+      am.gain.value = 1;
+      const rockDepth = ctx.createGain();
+      rockDepth.gain.value = 0;
+      oscRock.connect(rockDepth);
+      rockDepth.connect(am.gain);
+      const half = ctx.createGain();
+      half.gain.value = spec.halfOrderMix;
+
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = makeSoftClip();
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 600;
+      const out = ctx.createGain();
+      out.gain.value = 0;
+
+      oscFire.connect(am);
+      am.connect(shaper);
+      oscHalf.connect(half);
+      half.connect(shaper);
+      shaper.connect(filter);
+      filter.connect(out);
+      out.connect(this.master);
+      oscFire.start();
+      oscHalf.start();
+      oscRock.start();
+      this.synth = { oscFire, oscHalf, oscRock, rockDepth, filter, out };
+    } catch {
+      this.synth = null; // silent degrade: the recorded loop still plays
+    }
+  }
+
+  /**
    * Cold-only: true once the given car's engine loop is decoded (silent EVs
    * with `engineLoop === null` are trivially ready).
    */
@@ -292,7 +402,13 @@ export class GameAudio {
   setCar(id: CarId): void {
     if (id === this.carId) return;
     this.carId = id;
+    this.ea = CARS[id].engineAudio;
     this.activeEngine = CARS[id].engineLoop;
+    this.ensureSynth();
+    // Synth layer: ramp to 0 (not stopped) when leaving a synth car.
+    if (this.synth && this.ctx && this.ea.synth === null) {
+      this.synth.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
+    }
     // Los bucles de motor de los demás coches se apagan YA: no deben quedar
     // congelados con la última ganancia que tuvieron (se superponían).
     for (const name of ENGINE_LOOPS) {
@@ -386,12 +502,36 @@ export class GameAudio {
     // ---- Motor: tono por rpm (buclado por encendido) + carga ----
     // Solo el bucle del coche activo recibe ganancia; los otros dos se escriben
     // a 0 cada frame (si no, conservan la última ganancia y se superponen).
-    const rpmN = clamp((t.rpm - 900) / (6800 - 900), -0.1, 1.15);
-    const rate = 0.55 + 1.75 * Math.max(0, rpmN);
-    const engineTarget = paused ? 0 : MIX.engine * (0.42 + 0.58 * smoothstep(-0.1, 0.55, rpmN));
+    const rpmN = engineRpmN(this.ea, t.rpm);
+    const rate = this.ea.rateMin + this.ea.rateSpan * Math.max(0, rpmN);
+    const cutF = cutDuckFactor(this.ea, t.driveCut);
+    const engineTarget = paused ? 0 : MIX.engine * (0.42 + 0.58 * smoothstep(-0.1, 0.55, rpmN)) * cutF;
     const activeEngine = this.activeEngine;
     for (const name of ENGINE_LOOPS) {
-      this.setLoop(name, name === activeEngine ? engineTarget : 0, rate);
+      this.setLoop(name, name === activeEngine ? engineTarget : 0, rate, cutF < 1 ? DUCK_TAU : 0.06);
+    }
+
+    // ---- Synth de orden de encendido (solo coches con `ea.synth`) ----
+    const synth = this.synth;
+    if (synth) {
+      const spec = this.ea.synth;
+      const now = ctx.currentTime;
+      if (spec === null || paused) {
+        synth.out.gain.setTargetAtTime(0, now, 0.03);
+      } else {
+        const rps = Math.max(t.rpm, 0) / 60;
+        const fFire = spec.order * rps;
+        synth.oscFire.frequency.setTargetAtTime(fFire, now, 0.03);
+        synth.oscHalf.frequency.setTargetAtTime(fFire / 3, now, 0.03);
+        synth.oscRock.frequency.setTargetAtTime(rps, now, 0.03);
+        // Rocking: full depth at idle, fading to 0.05 by 3000 rpm.
+        const rock = 0.05 + (spec.rockDepthIdle - 0.05) * (1 - smoothstep(this.ea.rpmIdle, 3000, t.rpm));
+        synth.rockDepth.gain.setTargetAtTime(rock, now, 0.06);
+        synth.filter.frequency.setTargetAtTime(600 + 0.6 * t.rpm, now, 0.05);
+        const load = clamp(t.engineLoad, 0, 1);
+        const target = MIX.engine * spec.gain * (0.35 + 0.65 * load) * (t.driveCut < 0.5 ? SYNTH_CUT_DUCK : 1);
+        synth.out.gain.setTargetAtTime(target, now, t.driveCut < 0.5 ? DUCK_TAU : 0.05);
+      }
     }
 
     // ---- Rodadura: superficie cruzada + volumen por velocidad ----
@@ -529,12 +669,12 @@ export class GameAudio {
   }
 
   /** Fija objetivo de ganancia/tono de un bucle (suavizado, sin allocs). */
-  private setLoop(name: LoopName, gain: number, rate: number): void {
+  private setLoop(name: LoopName, gain: number, rate: number, tau = 0.06): void {
     const layer = this.loops.get(name);
     const ctx = this.ctx;
     if (!layer || !ctx) return;
     const now = ctx.currentTime;
-    layer.gain.gain.setTargetAtTime(gain, now, 0.06);
+    layer.gain.gain.setTargetAtTime(gain, now, tau);
     if (Math.abs(layer.rate - rate) > 0.001) {
       layer.rate = rate;
       layer.src?.playbackRate.setTargetAtTime(rate, now, 0.05);
