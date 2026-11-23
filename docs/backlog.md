@@ -24,7 +24,7 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 
 - [ ] **E2-S1 · Next physics/model iteration** · `draft`
   - No scoped item yet. Candidates surface from driving sessions.
-- [ ] **E2-S2 · Realistic Renault Kwid** · `in progress` (implementation complete; validator and functional review pending)
+- [x] **E2-S2 · Realistic Renault Kwid** · `done` (2026-11-22; validator PASS-WITH-NOTES, findings fixed in a40ea43–25c2af6; stakeholder approved merge)
   - 2026-11-22: stakeholder asked to make the Kwid as realistic as possible. Branch `feat/e2-s2-kwid-realism` (26 commits on top of `main` before T19; merge `--no-ff` at converge). Artifacts: `docs/specs/e2-s2-kwid-realism/`. ADRs D14–D19 (D13 is the wheel-centre velocity fix, which also changes Tesla/4x4 handling).
   - Scope (stakeholder 2026-11-22): engine + gearbox, chassis + suspension + tires, brakes + driver aids, visual + sound. Reference: Kwid Outsider 1.0 SCe (Brazil/Colombia). Gearbox: real 5-speed manual ratios with automatic shifting by the game (manual-style torque cut).
   - Evidence, T17 calibration (`pnpm test:physics` Kwid block, tasks.md T17 notes): K3 0–100 km/h 14.35 s (band 12.5–15.5); K6 terminal 155.17 km/h (145–160); K7 80–120 km/h in 5th 21.40 s (20–32); K11 turning circle 10.04 m (10 ± 0.5); K12 skidpad 0.752 g (0.70–0.90); K13 understeer Δ = 0.239°, stable; K14 ABS 100–0 40.91 m in 2.91 s; K15 ABS on grass 55.90 m with steer; K16 TCS grass max excess 0.126; K17 ESP peak |β| 4.1° vs 12.0° ESP off; K18 hill hold ends by 2.3 s and rolls back; K19 aids null on Tesla/4x4. K9 for stakeholder review: wheel inertia 0.55 / 0.50 kg·m², post-upshift settle 0.303 s, 0 rpm/s rise in 1st during the spawn drop.
