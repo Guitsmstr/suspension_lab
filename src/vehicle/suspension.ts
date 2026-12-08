@@ -77,7 +77,7 @@ export const BUMPSTOP_START = 0.055;
 export const DROOPSTOP_START = -0.05;
 
 /** Rigidez progresiva de los topes [N/m²] (cuadrática): ~4 kN al llegar al límite. */
-const STOP_STIFFNESS = 2_600_000;
+export const STOP_STIFFNESS = 2_600_000;
 
 export function motionRatioAt(kin: AxleKinematics, s: number): number {
   return Math.max(0.4, kin.motionRatio + kin.motionRatioSlope * s);

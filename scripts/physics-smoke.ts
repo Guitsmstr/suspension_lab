@@ -2094,6 +2094,7 @@ console.log('\n▶ E2-S2 T4: drivetrain mechanics (synthetic spec)');
     engineBrakePerKrpm: 3.5,
     inertia: 0.15,
     declutchOnBrake: true,
+    idleGovernor: null,
   };
   const T4_GEARBOX: GearboxSpec = {
     ratios: [3.769, 2.048, 1.29, 0.949, 0.791],

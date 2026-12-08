@@ -19,6 +19,11 @@ import {
   REAR_KINEMATICS,
   KWID_MACPHERSON,
   KWID_TWIST_BEAM,
+  BUMP_LIMIT,
+  DROOP_LIMIT,
+  BUMPSTOP_START,
+  DROOPSTOP_START,
+  STOP_STIFFNESS,
   type AxleKinematics,
 } from './suspension';
 
@@ -29,6 +34,33 @@ export interface CornerHardpoints {
   height: number; // y of the damper top mount, body frame [m]
   axleOffset: number; // z relative to the axle line [m] (− = fore, + = aft)
 }
+/**
+ * Per-axle wheel travel (E2-S8 design §3.5). `s` is the compression from the
+ * static position [m]; the legacy values are the `suspension.ts` constants.
+ */
+export interface TravelSpec {
+  /** Hard limits of the wheel travel `s` [m]. */
+  bump: number;
+  droop: number;
+  /** Where the progressive stops start [m]. */
+  bumpStopStart: number;
+  droopStopStart: number;
+  /** Quadratic stop stiffness [N/m²]. */
+  stopStiffness: number;
+}
+/** Rigid (solid) axle data (E2-S8 design §3.1); `null` = independent corners. */
+export interface RigidAxleSpec {
+  /** Whole unsprung assembly incl. wheels, brakes and housing [kg]. */
+  axleMass: number;
+  /** About the axle centre, longitudinal axis [kg·m²]. */
+  rollInertia: number;
+  /** Lateral spacing of the coil seats [m] (< track). */
+  springBase: number;
+  /** Diff-housing bottom below the axle centre [m]. */
+  housingDrop: number;
+  /** Lateral offset of the housing [m]. */
+  housingX: number;
+}
 export interface CarSuspensionData {
   front: CornerHardpoints;
   rear: CornerHardpoints;
@@ -36,6 +68,45 @@ export interface CarSuspensionData {
   tireWidthFactor: number;
   /** Per-axle kinematics (motion ratio, camber, roll centre, anti-geometry). */
   kinematics: { front: AxleKinematics; rear: AxleKinematics };
+  /** Per-axle travel limits and stops (`LEGACY_TRAVEL` for the shared constants). */
+  travel: { front: TravelSpec; rear: TravelSpec };
+  /** Per-axle rigid-axle data (`LEGACY_RIGID` = both null: independent corners). */
+  rigid: { front: RigidAxleSpec | null; rear: RigidAxleSpec | null };
+}
+/** Axle differential lock factor per axle (`splitAxleTorqueInto`); 0 = open. */
+export interface DifferentialSpec {
+  front: number;
+  rear: number;
+}
+export interface TransferRange {
+  ratio: number;
+  efficiency: number;
+}
+/** Part-time transfer case (E2-S8 design §4); `CarSpec.transfer` null = none. */
+export interface TransferSpec {
+  /** 4H (and 2H). */
+  high: TransferRange;
+  /** 4L. */
+  low: TransferRange;
+  /** 2H ↔ 4H allowed below this speed [m/s]. */
+  onTheFlyMaxSpeed: number;
+  /** Into or out of 4L allowed below this speed [m/s]. */
+  lowShiftMaxSpeed: number;
+  /** ESP suspended in 4L (R42). */
+  espOffInLow: boolean;
+  /** TCS may cut engine torque in 4L (false: brake-only, R41). */
+  tcsTorqueCutInLow: boolean;
+  /** Idle governor enabled in 4L (R21). */
+  idleGovernorInLow: boolean;
+}
+/** Chassis integration data (E2-S8 design §3.7). */
+export interface ChassisSpec {
+  /**
+   * 'sprung' (legacy): the chassis translates with the sprung mass only.
+   * 'total': the component along body up uses the sprung mass, the rest the
+   * total mass (the links carry the rigid axles horizontally with the body).
+   */
+  translationalMass: 'sprung' | 'total';
 }
 export type BodyBuilder = 'sport' | 'offroad';
 export type WheelStyle = 'spokes-lip' | 'steel-lugs';
@@ -53,6 +124,8 @@ export interface CarVisualData {
   suspHardY: number; // visual damper-top height, body frame [m]
   bodyShiftZ: number; // shell placement correction [m]
   shellChain: ShellStep[]; // external-asset attempts in order; [] = procedural-only
+  /** Recolour the fitted shell's `Roof` material black (two-tone, E2-S8 §16). */
+  blackRoof: boolean;
 }
 export type EngineLoop = 'engine_offroad_loop' | 'engine_kwid_loop';
 
@@ -70,6 +143,8 @@ export interface EngineSpec {
   inertia: number;
   /** brake > 0.3 && throttle < 0.05 → reflected inertia and engine brake off (legacy false). */
   declutchOnBrake: boolean;
+  /** 4L idle governor (E2-S8 design §4.5); null = none (legacy). */
+  idleGovernor: { maxThrottle: number; gain: number } | null;
 }
 export interface GearboxSpec {
   /** Forward gears, 1st first. */
@@ -115,6 +190,26 @@ export interface BrakeSpec {
 export interface TireSpec {
   /** Longitudinal/lateral friction ratio (legacy 1). */
   muLongScale: number;
+  /** Per-surface grip multiplier on the surface μ (A/T tyres); null = none (legacy). */
+  surfaceGrip: { dirt: number; grass: number } | null;
+}
+/** Hill descent control data (E2-S8 design §6.3). */
+export interface HdcSpec {
+  /** Target speeds in 4H / 4L [m/s]. */
+  targetHigh: number;
+  targetLow: number;
+  /** Inactive at or above this speed [m/s]. */
+  maxSpeed: number;
+  /** Engages only while descending steeper than this (sine of the grade). */
+  minSinGrade: number;
+  /** PI gains [pedal per m/s], [pedal per m] and integrator clamp [pedal]. */
+  kp: number;
+  ki: number;
+  iMax: number;
+  /** Pedal-equivalent brake cap. */
+  brakeMax: number;
+  /** Per-wheel braking slip cap below the ABS speed floor. */
+  slipCap: number;
 }
 export interface AidsSpec {
   abs: { lockSlip: number; reapplySlip: number; releaseRate: number; applyRate: number; minSpeed: number };
@@ -142,6 +237,31 @@ export interface AidsSpec {
     torqueFloor: number;
   };
   hsa: { minGrade: number; holdTime: number; holdTorque: number; releaseTime: number };
+  /** Hill descent control; null = none. */
+  hdc: HdcSpec | null;
+}
+/**
+ * Engine synth layer (E2-S2 D18, generalised by E2-S8 design §7). The optional
+ * fields default to the pre-E2-S8 constants in `gameAudio.ts`.
+ */
+export interface EngineSynthSpec {
+  order: number;
+  halfOrderMix: number;
+  rockDepthIdle: number;
+  gain: number;
+  /** Harmonic amplitudes of the firing wave (default `FIRING_HARMONICS`). */
+  harmonics?: readonly number[];
+  /** Odd-harmonic emphasis (default 1.15). */
+  oddEmphasis?: number;
+  /** Sub-order oscillator at `fFire·subRatio` (default 1/3). */
+  subRatio?: number;
+  /** Low-pass cutoff `filterBase + filterPerRpm·rpm` [Hz] (default 600 + 0.6·rpm). */
+  filterBase?: number;
+  filterPerRpm?: number;
+  /** Rpm where the idle rock fades out (default 3000). */
+  rockFadeRpm?: number;
+  /** Multiplier on the recorded loop's gain (default 1). */
+  loopMix?: number;
 }
 export interface EngineAudioSpec {
   /** Legacy 900/6800/0.55/1.75. */
@@ -151,7 +271,7 @@ export interface EngineAudioSpec {
   rateSpan: number;
   /** 0 = no duck (legacy). */
   cutDuck: number;
-  synth: { order: number; halfOrderMix: number; rockDepthIdle: number; gain: number } | null;
+  synth: EngineSynthSpec | null;
 }
 export interface HudSpec {
   tachMinRpm: number;
@@ -181,6 +301,7 @@ export const LEGACY_ENGINE: EngineSpec = {
   engineBrakePerKrpm: 18,
   inertia: 0,
   declutchOnBrake: false,
+  idleGovernor: null,
 };
 
 export const LEGACY_GEARBOX: GearboxSpec = {
@@ -207,7 +328,32 @@ export const LEGACY_BRAKES: BrakeSpec = {
   handbrakeTorque: 4200,
 };
 
-export const LEGACY_TIRE: TireSpec = { muLongScale: 1 };
+export const LEGACY_TIRE: TireSpec = { muLongScale: 1, surfaceGrip: null };
+
+/** The shared travel constants of `suspension.ts`, by reference (E2-S8 design §3.5). */
+const LEGACY_AXLE_TRAVEL: TravelSpec = {
+  bump: BUMP_LIMIT,
+  droop: DROOP_LIMIT,
+  bumpStopStart: BUMPSTOP_START,
+  droopStopStart: DROOPSTOP_START,
+  stopStiffness: STOP_STIFFNESS,
+};
+export const LEGACY_TRAVEL: { front: TravelSpec; rear: TravelSpec } = {
+  front: LEGACY_AXLE_TRAVEL,
+  rear: LEGACY_AXLE_TRAVEL,
+};
+
+/** Independent corners on both axles. */
+export const LEGACY_RIGID: { front: RigidAxleSpec | null; rear: RigidAxleSpec | null } = {
+  front: null,
+  rear: null,
+};
+
+/** The shared limited-slip lock factor (`splitAxleTorqueInto` default 0.35). */
+export const LEGACY_DIFF: DifferentialSpec = { front: 0.35, rear: 0.35 };
+
+/** Sprung-mass-only chassis translation. */
+export const LEGACY_CHASSIS: ChassisSpec = { translationalMass: 'sprung' };
 
 export const LEGACY_ENGINE_AUDIO: EngineAudioSpec = {
   rpmIdle: 900,
@@ -266,6 +412,12 @@ export interface CarSpec {
   tire: TireSpec;
   /** Driver aids; null = none (every aid call site is skipped). */
   aids: AidsSpec | null;
+  /** Axle differential lock factors (`LEGACY_DIFF` = the shared 0.35). */
+  differential: DifferentialSpec;
+  /** Part-time transfer case; null = fixed `driveBias` split (legacy). */
+  transfer: TransferSpec | null;
+  /** Chassis integration data (`LEGACY_CHASSIS`). */
+  chassis: ChassisSpec;
   engineAudio: EngineAudioSpec;
   hud: HudSpec;
 }
@@ -335,7 +487,7 @@ export const KWID_BRAKES: BrakeSpec = {
 };
 
 /** Economy 165/70 R14: braking peaks above steady cornering (design §4.6, R19/R22). */
-export const KWID_TIRE: TireSpec = { muLongScale: 1.15 };
+export const KWID_TIRE: TireSpec = { muLongScale: 1.15, surfaceGrip: null };
 
 /**
  * Kwid driver aids (design §5): ABS and hill-start assist are standard on the
@@ -368,6 +520,7 @@ export const KWID_AIDS: AidsSpec = {
   },
   // Holds up to ≈ 45 % grade (825·g·0.2·0.293 = 474 N·m at 20 %), 2 s (R26).
   hsa: { minGrade: 0.05, holdTime: 2.0, holdTorque: 1200, releaseTime: 0.2 },
+  hdc: null,
 };
 
 /**
@@ -400,6 +553,7 @@ export const KWID_ENGINE: EngineSpec = {
   engineBrakePerKrpm: 3.5, // ~20 N·m closed-throttle drag at 6000 rpm (1.0 L)
   inertia: 0.15, // flywheel + clutch 0.11, crank/pistons 0.02, gearbox input 0.02
   declutchOnBrake: true,
+  idleGovernor: null,
 };
 
 /**
@@ -477,6 +631,8 @@ export const CARS: Record<CarId, CarSpec> = {
       rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
       tireWidthFactor: 1.0,
       kinematics: LEGACY_KINEMATICS,
+      travel: LEGACY_TRAVEL,
+      rigid: LEGACY_RIGID,
     },
     visual: {
       bodyBuilder: 'sport',
@@ -490,6 +646,7 @@ export const CARS: Record<CarId, CarSpec> = {
         { loader: 'loadTeslaBody', attach: 'raw' },
         { loader: 'loadSportBody', attach: 'sport' },
       ],
+      blackRoof: false,
     },
     engineLoop: null,
     engine: LEGACY_ENGINE,
@@ -497,6 +654,9 @@ export const CARS: Record<CarId, CarSpec> = {
     brakes: LEGACY_BRAKES,
     tire: LEGACY_TIRE,
     aids: null,
+    differential: LEGACY_DIFF,
+    transfer: null,
+    chassis: LEGACY_CHASSIS,
     engineAudio: LEGACY_ENGINE_AUDIO,
     hud: LEGACY_HUD,
   },
@@ -546,6 +706,8 @@ export const CARS: Record<CarId, CarSpec> = {
       rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
       tireWidthFactor: 1.22,
       kinematics: LEGACY_KINEMATICS,
+      travel: LEGACY_TRAVEL,
+      rigid: LEGACY_RIGID,
     },
     visual: {
       bodyBuilder: 'offroad',
@@ -556,6 +718,7 @@ export const CARS: Record<CarId, CarSpec> = {
       suspHardY: 0.3,
       bodyShiftZ: 0,
       shellChain: [],
+      blackRoof: false,
     },
     engineLoop: 'engine_offroad_loop',
     engine: LEGACY_ENGINE,
@@ -563,6 +726,9 @@ export const CARS: Record<CarId, CarSpec> = {
     brakes: LEGACY_BRAKES,
     tire: LEGACY_TIRE,
     aids: null,
+    differential: LEGACY_DIFF,
+    transfer: null,
+    chassis: LEGACY_CHASSIS,
     engineAudio: LEGACY_ENGINE_AUDIO,
     hud: LEGACY_HUD,
   },
@@ -619,6 +785,8 @@ export const CARS: Record<CarId, CarSpec> = {
       rear: { lateral: 0.55, height: 0.14, axleOffset: -0.05 },
       tireWidthFactor: 1.0,
       kinematics: KWID_KINEMATICS,
+      travel: LEGACY_TRAVEL,
+      rigid: LEGACY_RIGID,
     },
     visual: {
       bodyBuilder: 'sport',
@@ -632,6 +800,7 @@ export const CARS: Record<CarId, CarSpec> = {
         { loader: 'loadKwidShell', attach: 'kwid' },
         { loader: 'loadKwidProceduralBody', attach: 'sport' },
       ],
+      blackRoof: false,
     },
     engineLoop: 'engine_kwid_loop',
     engine: KWID_ENGINE,
@@ -639,6 +808,9 @@ export const CARS: Record<CarId, CarSpec> = {
     brakes: KWID_BRAKES,
     tire: KWID_TIRE,
     aids: KWID_AIDS,
+    differential: LEGACY_DIFF,
+    transfer: null,
+    chassis: LEGACY_CHASSIS,
     engineAudio: {
       rpmIdle: 850,
       rpmMax: 6200,
