@@ -11,7 +11,7 @@
  * Ficheros: `public/sfx/` (generados por scripts/gen-sounds.mjs, ver
  * `manifest.json` para ganancias y frecuencia base de cada bucle).
  */
-import { CAR_ORDER, CARS, type CarId, type EngineAudioSpec } from '../vehicle/cars';
+import { CAR_ORDER, CARS, type CarId, type EngineAudioSpec, type EngineSynthSpec } from '../vehicle/cars';
 import type { Vehicle } from '../vehicle/vehicle';
 
 const SFX_DIR = '/sfx';
@@ -102,6 +102,68 @@ const DUCK_TAU = 0.015;
 
 /** Firing-order partial amplitudes (harmonics 1..5, odd ones emphasised for rasp). */
 const FIRING_HARMONICS = [1, 0.55, 0.35, 0.2, 0.12];
+/** Default odd-harmonic emphasis of the firing wave (E2-S2 Kwid). */
+const ODD_EMPHASIS = 1.15;
+/** Default low-pass cutoff `FILTER_BASE + FILTER_PER_RPM·rpm` [Hz]. */
+const FILTER_BASE = 600;
+const FILTER_PER_RPM = 0.6;
+/** Default rpm where the idle rock has faded to its floor. */
+const ROCK_FADE_RPM = 3000;
+/** Rock depth floor above the fade rpm. */
+const ROCK_FLOOR = 0.05;
+
+/**
+ * Firing-wave Fourier coefficients for a synth spec (cold; allocates). The
+ * optional fields default to the E2-S2 constants (`FIRING_HARMONICS`, odd
+ * emphasis 1.15), so a spec that omits them gets the same coefficients.
+ */
+export function synthWaveCoefficients(spec: EngineSynthSpec): { real: Float32Array<ArrayBuffer>; imag: Float32Array<ArrayBuffer> } {
+  const harmonics = spec.harmonics ?? FIRING_HARMONICS;
+  const odd = spec.oddEmphasis ?? ODD_EMPHASIS;
+  const real = new Float32Array(harmonics.length + 1);
+  const imag = new Float32Array(harmonics.length + 1);
+  for (let i = 0; i < harmonics.length; i++) {
+    imag[i + 1] = harmonics[i] * (i % 2 === 0 ? odd : 1);
+  }
+  return { real, imag };
+}
+
+/** Per-frame synth targets (caller-owned out param, no allocations). */
+export interface SynthFrame {
+  /** Firing-order frequency [Hz]. */
+  fire: number;
+  /** Sub-order oscillator frequency [Hz]. */
+  sub: number;
+  /** Crank-rate rock LFO frequency [Hz]. */
+  rock: number;
+  /** Rock depth (AM). */
+  rockDepth: number;
+  /** Low-pass cutoff [Hz]. */
+  filter: number;
+}
+
+/**
+ * Pure per-frame synth targets for `rpm` (allocation-free). With the optional
+ * fields omitted every value is the same double as the E2-S2 expressions
+ * (`fFire/3`, `600 + 0.6·rpm`, fade to 3000 rpm).
+ */
+export function synthFrameInto(ea: EngineAudioSpec, spec: EngineSynthSpec, rpm: number, out: SynthFrame): SynthFrame {
+  const rps = Math.max(rpm, 0) / 60;
+  const fFire = spec.order * rps;
+  out.fire = fFire;
+  out.sub = spec.subRatio === undefined ? fFire / 3 : fFire * spec.subRatio;
+  out.rock = rps;
+  const fade = spec.rockFadeRpm ?? ROCK_FADE_RPM;
+  out.rockDepth = ROCK_FLOOR + (spec.rockDepthIdle - ROCK_FLOOR) * (1 - smoothstep(ea.rpmIdle, fade, rpm));
+  out.filter = (spec.filterBase ?? FILTER_BASE) + (spec.filterPerRpm ?? FILTER_PER_RPM) * rpm;
+  return out;
+}
+
+/** Recorded-loop gain multiplier of the synth spec (default 1). */
+export function loopMixOf(ea: EngineAudioSpec): number {
+  const spec = ea.synth;
+  return spec === null || spec.loopMix === undefined ? 1 : spec.loopMix;
+}
 
 /** Soft-clip curve (tanh-like), built once on the cold path. */
 function makeSoftClip(): Float32Array<ArrayBuffer> {
@@ -114,14 +176,63 @@ function makeSoftClip(): Float32Array<ArrayBuffer> {
   return curve;
 }
 
-/** Cold-built Kwid three-cylinder synth chain (R36/R37). */
-interface SynthRig {
+/** Cold-built engine synth chain (Kwid R36/R37, generalised by E2-S8 §7). */
+export interface SynthRig {
   oscFire: OscillatorNode;
   oscHalf: OscillatorNode;
   oscRock: OscillatorNode;
   rockDepth: GainNode;
+  half: GainNode;
   filter: BiquadFilterNode;
   out: GainNode;
+}
+
+/**
+ * Builds the synth chain for `spec` into `dest` (cold; pure, any context, so
+ * an `OfflineAudioContext` probe can render the same graph). Chain: (fire
+ * PeriodicWave -> AM gain <- crank-rate LFO) + sub-order sine -> soft-clip ->
+ * lowpass -> layer gain -> dest. Oscillators start at 0 Hz, layer gain 0.
+ */
+export function buildSynthChain(ctx: BaseAudioContext, spec: EngineSynthSpec, dest: AudioNode, wave?: PeriodicWave): SynthRig {
+  const coeffs = wave === undefined ? synthWaveCoefficients(spec) : null;
+  const oscFire = ctx.createOscillator();
+  oscFire.setPeriodicWave(wave ?? ctx.createPeriodicWave(coeffs!.real, coeffs!.imag));
+  oscFire.frequency.value = 0;
+  const oscHalf = ctx.createOscillator();
+  oscHalf.type = 'sine';
+  oscHalf.frequency.value = 0;
+  const oscRock = ctx.createOscillator();
+  oscRock.type = 'sine';
+  oscRock.frequency.value = 0;
+
+  const am = ctx.createGain();
+  am.gain.value = 1;
+  const rockDepth = ctx.createGain();
+  rockDepth.gain.value = 0;
+  oscRock.connect(rockDepth);
+  rockDepth.connect(am.gain);
+  const half = ctx.createGain();
+  half.gain.value = spec.halfOrderMix;
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = makeSoftClip();
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = FILTER_BASE;
+  const out = ctx.createGain();
+  out.gain.value = 0;
+
+  oscFire.connect(am);
+  am.connect(shaper);
+  oscHalf.connect(half);
+  half.connect(shaper);
+  shaper.connect(filter);
+  filter.connect(out);
+  out.connect(dest);
+  oscFire.start();
+  oscHalf.start();
+  oscRock.start();
+  return { oscFire, oscHalf, oscRock, rockDepth, half, filter, out };
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -150,6 +261,11 @@ export class GameAudio {
   private activeEngine: LoopName | null = null;
   /** Synth layer, built once by `ensureSynth()` (cold); null until needed / without a context. */
   private synth: SynthRig | null = null;
+  /** Cold per-spec cache of firing waves; the rig swaps wave on `setCar` only when it differs. */
+  private readonly waves = new Map<EngineSynthSpec, PeriodicWave>();
+  private activeWave: PeriodicWave | null = null;
+  /** Per-frame synth targets (preallocated out param for `synthFrameInto`). */
+  private readonly frame: SynthFrame = { fire: 0, sub: 0, rock: 0, rockDepth: 0, filter: 0 };
   /**
    * Cold-only: per-layer decode timestamps (same clock as `performance.now()`)
    * for the post-first-frame ordering oracle (`__sim.audio`, wired in T7).
@@ -330,63 +446,53 @@ export class GameAudio {
     return out;
   }
 
+  /** Cold: the active context's firing wave for `spec`, built once per spec. */
+  private waveFor(ctx: AudioContext, spec: EngineSynthSpec): PeriodicWave {
+    let wave = this.waves.get(spec);
+    if (wave === undefined) {
+      const { real, imag } = synthWaveCoefficients(spec);
+      wave = ctx.createPeriodicWave(real, imag);
+      this.waves.set(spec, wave);
+    }
+    return wave;
+  }
+
   /**
-   * Cold-only: build the three-cylinder synth chain the first time the active
-   * car's `engineAudio.synth` is non-null. Nodes are created once and never
-   * stopped; per-frame code only schedules `setTargetAtTime` on their params.
-   * Chain: (fire PeriodicWave -> AM gain <- 1.0-order LFO) + 0.5-order sine
-   * -> soft-clip -> lowpass -> layer gain -> master.
+   * Cold-only: build the synth chain the first time the active car's
+   * `engineAudio.synth` is non-null (`buildSynthChain`). Nodes are created
+   * once and never stopped; per-frame code only schedules `setTargetAtTime`
+   * on their params. Later car switches swap the cached firing wave and the
+   * sub-order mix of the same rig (`applySynthSpec`).
    */
   private ensureSynth(): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master || this.synth || this.ea.synth === null) return;
+    if (!ctx || !this.master || this.ea.synth === null) return;
+    if (this.synth) {
+      this.applySynthSpec(ctx, this.ea.synth);
+      return;
+    }
     try {
-      const spec = this.ea.synth;
-      const real = new Float32Array(FIRING_HARMONICS.length + 1);
-      const imag = new Float32Array(FIRING_HARMONICS.length + 1);
-      for (let i = 0; i < FIRING_HARMONICS.length; i++) {
-        imag[i + 1] = FIRING_HARMONICS[i] * (i % 2 === 0 ? 1.15 : 1);
-      }
-      const oscFire = ctx.createOscillator();
-      oscFire.setPeriodicWave(ctx.createPeriodicWave(real, imag));
-      oscFire.frequency.value = 0;
-      const oscHalf = ctx.createOscillator();
-      oscHalf.type = 'sine';
-      oscHalf.frequency.value = 0;
-      const oscRock = ctx.createOscillator();
-      oscRock.type = 'sine';
-      oscRock.frequency.value = 0;
-
-      const am = ctx.createGain();
-      am.gain.value = 1;
-      const rockDepth = ctx.createGain();
-      rockDepth.gain.value = 0;
-      oscRock.connect(rockDepth);
-      rockDepth.connect(am.gain);
-      const half = ctx.createGain();
-      half.gain.value = spec.halfOrderMix;
-
-      const shaper = ctx.createWaveShaper();
-      shaper.curve = makeSoftClip();
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 600;
-      const out = ctx.createGain();
-      out.gain.value = 0;
-
-      oscFire.connect(am);
-      am.connect(shaper);
-      oscHalf.connect(half);
-      half.connect(shaper);
-      shaper.connect(filter);
-      filter.connect(out);
-      out.connect(this.master);
-      oscFire.start();
-      oscHalf.start();
-      oscRock.start();
-      this.synth = { oscFire, oscHalf, oscRock, rockDepth, filter, out };
+      const wave = this.waveFor(ctx, this.ea.synth);
+      this.synth = buildSynthChain(ctx, this.ea.synth, this.master, wave);
+      this.activeWave = wave;
     } catch {
       this.synth = null; // silent degrade: the recorded loop still plays
+    }
+  }
+
+  /** Cold (car switch): per-car wave and sub-order mix on the existing rig. */
+  private applySynthSpec(ctx: AudioContext, spec: EngineSynthSpec): void {
+    const synth = this.synth;
+    if (!synth) return;
+    try {
+      const wave = this.waveFor(ctx, spec);
+      if (wave !== this.activeWave) {
+        synth.oscFire.setPeriodicWave(wave);
+        this.activeWave = wave;
+      }
+      synth.half.gain.setTargetAtTime(spec.halfOrderMix, ctx.currentTime, 0.03);
+    } catch {
+      // silent degrade: keep the previous wave
     }
   }
 
@@ -505,9 +611,10 @@ export class GameAudio {
     const rpmN = engineRpmN(this.ea, t.rpm);
     const rate = this.ea.rateMin + this.ea.rateSpan * Math.max(0, rpmN);
     const cutF = cutDuckFactor(this.ea, t.driveCut);
-    const engineTarget = paused ? 0 : MIX.engine * (0.42 + 0.58 * smoothstep(-0.1, 0.55, rpmN)) * cutF;
+    const engineTarget = paused ? 0 : MIX.engine * (0.42 + 0.58 * smoothstep(-0.1, 0.55, rpmN)) * cutF * loopMixOf(this.ea);
     const activeEngine = this.activeEngine;
-    for (const name of ENGINE_LOOPS) {
+    for (let i = 0; i < ENGINE_LOOPS.length; i++) {
+      const name = ENGINE_LOOPS[i];
       this.setLoop(name, name === activeEngine ? engineTarget : 0, rate, cutF < 1 ? DUCK_TAU : 0.06);
     }
 
@@ -519,15 +626,13 @@ export class GameAudio {
       if (spec === null || paused) {
         synth.out.gain.setTargetAtTime(0, now, 0.03);
       } else {
-        const rps = Math.max(t.rpm, 0) / 60;
-        const fFire = spec.order * rps;
-        synth.oscFire.frequency.setTargetAtTime(fFire, now, 0.03);
-        synth.oscHalf.frequency.setTargetAtTime(fFire / 3, now, 0.03);
-        synth.oscRock.frequency.setTargetAtTime(rps, now, 0.03);
-        // Rocking: full depth at idle, fading to 0.05 by 3000 rpm.
-        const rock = 0.05 + (spec.rockDepthIdle - 0.05) * (1 - smoothstep(this.ea.rpmIdle, 3000, t.rpm));
-        synth.rockDepth.gain.setTargetAtTime(rock, now, 0.06);
-        synth.filter.frequency.setTargetAtTime(600 + 0.6 * t.rpm, now, 0.05);
+        const f = synthFrameInto(this.ea, spec, t.rpm, this.frame);
+        synth.oscFire.frequency.setTargetAtTime(f.fire, now, 0.03);
+        synth.oscHalf.frequency.setTargetAtTime(f.sub, now, 0.03);
+        synth.oscRock.frequency.setTargetAtTime(f.rock, now, 0.03);
+        // Rocking: full depth at idle, fading to 0.05 by `rockFadeRpm`.
+        synth.rockDepth.gain.setTargetAtTime(f.rockDepth, now, 0.06);
+        synth.filter.frequency.setTargetAtTime(f.filter, now, 0.05);
         const load = clamp(t.engineLoad, 0, 1);
         const target = MIX.engine * spec.gain * (0.35 + 0.65 * load) * (t.driveCut < 0.5 ? SYNTH_CUT_DUCK : 1);
         synth.out.gain.setTargetAtTime(target, now, t.driveCut < 0.5 ? DUCK_TAU : 0.05);

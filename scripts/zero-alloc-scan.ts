@@ -87,6 +87,9 @@ const REGIONS: Region[] = [
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.endStep', pattern: /^  endStep\(/m },
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.tractionControl', pattern: /^  private tractionControl\(/m },
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.stability', pattern: /^  private stability\(/m },
+  { file: 'src/audio/gameAudio.ts', method: 'GameAudio.update', pattern: /^  update\(/m },
+  { file: 'src/audio/gameAudio.ts', method: 'synthFrameInto', pattern: /^export function synthFrameInto\(/m },
+  { file: 'src/audio/gameAudio.ts', method: 'loopMixOf', pattern: /^export function loopMixOf\(/m },
 ];
 
 /** Region count for gate summaries (scripts/physics-smoke.ts): import this instead of hardcoding. */
