@@ -102,3 +102,31 @@ Rejected:
 - A new engine recording. The stakeholder chose synthesis.
 
 From the E2-S8 spec (`docs/specs/e2-s8-suzuki-jimny/spec.md`).
+
+## D22 — Opt-in rigid-axle suspension (2-DOF axle, vertical pre-pass) · 2026-12-08 · accepted
+
+Cars may declare `suspension.rigid` per axle. A rigid axle is one unsprung body with heave and roll, integrated in a vertical pre-pass before the corner loop. Springs and dampers act at the coil seats (`springBase`), and wheel camber follows axle roll; the tyre receives road-relative camber. The travel clamp pivots the axle about the other wheel. The diff housings are axle-carried ground contacts. Per-car `suspension.travel` replaces the module travel constants through a same-shaped stop expression. Corners without a rigid axle run today's statements verbatim behind a baked boolean, so the Tesla, 4x4 and Kwid stay bit-exact. Rejected: zero camber gain on independent corners; a full multibody link model; integrating the axle inside the corner loop. From E2-S8 design §3.
+
+## D23 — Transfer case: centre-lock velocity projection, effective final drive, 4L idle governor · 2026-12-08 · accepted
+
+`CarSpec.transfer` (null for the other cars) adds 2H/4H/4L state on `Vehicle`. Mode requests come only from cold paths (key, touch, panel) and are gated by speed: 2H↔4H below 100 km/h, 4L only below 1 km/h. In 4H/4L, a momentum-conserving projection after wheel-spin integration equalises the front and rear carrier speeds while keeping the left/right differences; wind-up emerges from tyre slip. Low range rewrites the stored effective final drive (gearbox final × 2.002) on mode change only. In 4L, an idle governor holds idle while a drive-intent latch is set; the throttle sets the latch, and the brake, reverse or leaving 4L clear it. Rejected: a torsional spring centre coupling, which adds a stiff mode; a fixed 50/50 split, which is not a lock. From E2-S8 design §4.
+
+## D24 — Per-car differential lock factor, A/T surface grip, total translational mass for rigid-axle cars · 2026-12-08 · accepted
+
+`CarSpec.differential` passes the lock factor per axle: legacy 0.35 (equal to the old default argument), Jimny 0, open. `tire.surfaceGrip` scales μ on dirt and grass (Jimny A/T; null elsewhere). `chassis.translationalMass: 'total'` divides the horizontal force by the full mass for rigid-axle cars, because the links carry the axles with the body. `'sprung'` keeps the legacy expression. All three are identity at their legacy values. From E2-S8 design §3.7 and §5.
+
+## D25 — Brake LSD, ESP suspension in low range, hill descent control in DriverAids · 2026-12-08 · accepted
+
+The TCS brake path doubles as a brake LSD with Jimny gains. In 4L it is brake-only (no torque cut), and ESP is suspended (`espSuspended` drives the "ESP OFF" HUD flag). HDC (`aids.hdc`, null for the Kwid) is a PI controller producing an internal brake pedal, maxed with the driver's brake so ABS modulates it. It has its own slip cap below the ABS speed floor and is overridden by any pedal. Default off; it holds 10 km/h in 4H and 5 km/h in 4L. From E2-S8 design §6.
+
+## D26 — Jimny asset: procedural Blender build via MCP, fitted-shell loader, ≤ 1.6 MB · 2026-12-08 · accepted
+
+The Jimny is an original model built procedurally in Blender through the MCP from a checked-in, deterministic build script, `scripts/jimny_build.py`. Its source is `modeling/cars/jimny.blend` (not shipped, D12). The model has named material zones (`Paint`, `Roof`, `Black`, `Glass`, `Lamp`, `LampRed`, `Rim`, `Tyre`, `AxleBlack`), no logos or text, and it is exported by `scripts/jimny_export.py` to `jimny_body.glb` and `jimny_wheels.glb`, ≤ 1.6 MB total, loaded lazily. `generate_3d` is not used for shipped geometry (topology, material zones, licence clarity). `loadKwidShell` is generalised into a fitted-shell loader with identical Kwid behaviour. A three.js procedural `'jimny'` builder is the fallback. The black roof is a data flag (`visual.blackRoof`, default `false`) that recolours the `Roof` zone; the choice is deferred to the functional review. From E2-S8 design §9.
+
+## D27 — Generalised engine synth spec with per-car cached waves · 2026-12-08 · accepted
+
+`EngineAudioSpec.synth` gains optional `harmonics`, `oddEmphasis`, `subRatio`, `filterBase`, `filterPerRpm`, `rockFadeRpm` and `loopMix`. Their defaults equal today's constants, so the Kwid sounds and computes the same. The periodic wave is cached per car and swapped on car change (cold). The Jimny is a 2nd-order inline-4 layer (no half-orders) over the existing CC0 4-cylinder loop, re-mapped to the 2nd order, with no new recordings (D21). A test-only offline probe checks the peak: Jimny 100 Hz and Kwid 75 Hz at 3000 rpm. From E2-S8 design §7.
+
+## D28 — Visible rigid axles (render only) · 2026-12-08 · accepted
+
+Stakeholder resolution on the E2-S8 design: the Jimny draws its axle tubes and differential housings (`Axle_F`/`Axle_R` in `jimny_wheels.glb`, material `AxleBlack`). Each frame they are posed from the interpolated hub positions (midpoint plus roll angle), so heave and articulation are visible. The housing geometry matches the physics contact (`housingX`, `housingDrop`). The axle nodes are gated on `suspension.rigid`, so the other cars build nothing and pay no per-frame cost. The procedural fallback draws the same axles. The physics is unchanged. From E2-S8 design §9.5.
