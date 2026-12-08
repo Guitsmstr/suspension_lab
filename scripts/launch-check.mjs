@@ -88,12 +88,14 @@ await page.screenshot({ path: `${OUT}/02-loaded.png` });
 
 // E3-S5 R9/R10: fixture coche → URLs de modelo — mapa loader→URL en
 // `src/render/sportBody.ts:14-20`, cadenas por coche en `src/vehicle/cars.ts`
-// (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster fijo en 3 por D10;
-// la comprobación de cobertura falla en cerrado si aparece un id nuevo.
+// (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster de 4 (E2-S8 R68);
+// la comprobación de cobertura falla en cerrado si aparece un id nuevo. El
+// Jimny es procedural hasta que llegue su cáscara (E2-S8 T10).
 const CAR_MODEL_URLS = {
   sport: ['/assets/cars/tesla.glb', '/assets/cars/sport.glb'],
   offroad: [],
   kwid: ['/assets/cars/kwid_body.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
+  jimny: [],
 };
 
 // --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---
@@ -413,6 +415,8 @@ const waitCarId = async (id) => {
   }
 };
 const roster = await page.evaluate(() => window.__sim.roster());
+check('el garaje ofrece 4 coches con el Jimny al final (E2-S8 R61/R68)',
+  roster.length === 4 && roster.join(',') === 'sport,offroad,kwid,jimny', roster.join(','));
 const startId = await page.evaluate(() => window.__sim.carId());
 const startIdx = roster.indexOf(startId);
 const comHeights = [await page.evaluate(() => window.__sim.vehicle.comHeight)];
@@ -627,7 +631,7 @@ await page.waitForTimeout(1800);
 await page.screenshot({ path: `${OUT}/07-front.png` });
 
 // --- 5e. E2-S2 T10 (R27/R28/R29/R38/R39): aids HUD, tachometer and gear per car ---
-// Cycles cars with V (sport → offroad → kwid) and reads the real DOM.
+// Cycles cars with V (sport → offroad → kwid → jimny) and reads the real DOM.
 const hudAids = () => page.evaluate(() => {
   const vis = (id) => {
     const el = document.getElementById(id);
@@ -647,7 +651,8 @@ const hudAids = () => page.evaluate(() => {
   };
 });
 const switchCar = async (id) => {
-  for (let i = 0; i < 3 && (await page.evaluate(() => window.__sim.carId())) !== id; i++) {
+  const n = await page.evaluate(() => window.__sim.roster().length);
+  for (let i = 0; i < n && (await page.evaluate(() => window.__sim.carId())) !== id; i++) {
     await page.keyboard.press('v');
     await page.waitForTimeout(1500);
   }
@@ -688,6 +693,16 @@ await switchCar('kwid');
   const rpmFill = await page.evaluate(() => document.getElementById('rpm-fill')?.style.width ?? '');
   check('kwid: la barra de rpm se escala con su rango (R38)', parseFloat(rpmFill) >= 0 && parseFloat(rpmFill) <= 100, rpmFill);
   await page.screenshot({ path: `${OUT}/09-kwid-hud.png` });
+}
+// E2-S8 T7 (R59): the Jimny's tach range and red zone come from its own data.
+await switchCar('jimny');
+{
+  const h = await hudAids();
+  const want = ((6000 - 800) / (6400 - 800)) * 100;
+  check('jimny: marcador de zona roja visible al 92.9 % (R59)',
+    h.car === 'jimny' && h.redline === 'visible' && Math.abs(parseFloat(h.redLeft) - want) < 0.05,
+    `redline=${h.redline} left=${h.redLeft}`);
+  await page.screenshot({ path: `${OUT}/09b-jimny-hud.png` });
 }
 
 // --- 6. sin errores de consola ni de página ---

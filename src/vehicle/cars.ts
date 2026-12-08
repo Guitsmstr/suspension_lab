@@ -27,7 +27,7 @@ import {
   type AxleKinematics,
 } from './suspension';
 
-export type CarId = 'sport' | 'offroad' | 'kwid';
+export type CarId = 'sport' | 'offroad' | 'kwid' | 'jimny';
 
 export interface CornerHardpoints {
   lateral: number; // |x| of the damper top mount [m]
@@ -582,6 +582,92 @@ export const KWID_GEARBOX: GearboxSpec = {
   loadAwareUpshift: true, // R6: no upshift hunting on grades
 };
 
+/**
+ * Jimny body/frame low points, body frame from the CoM (design §3.6). First
+ * estimate with the settled ground at y ≈ −0.64: bumper corners on the 37° /
+ * 49° approach / departure lines from the contact patches (overhangs 0.60 /
+ * 0.63 m from the axles at z +1.0125 / −1.2375), frame rails at the 28°
+ * breakover clearance (L/2)·tan 14° = 0.28 m at mid-wheelbase. Verified by
+ * J13 once the rigid axles land (T8).
+ */
+const JIMNY_CONTACTS: Array<[number, number, number]> = [
+  [0, -0.19, 1.61],
+  [-0.55, -0.19, 1.58],
+  [0.55, -0.19, 1.58],
+  [-0.45, -0.36, 0.3],
+  [0.45, -0.36, 0.3],
+  [-0.45, -0.36, -0.1125],
+  [0.45, -0.36, -0.1125],
+  [-0.45, -0.36, -0.55],
+  [0.45, -0.36, -0.55],
+  [0, 0.08, -1.86],
+  [-0.55, 0.08, -1.83],
+  [0.55, 0.08, -1.83],
+];
+
+/**
+ * Jimny rigid-axle link kinematics (design §2.2): coil directly on the axle
+ * (motion ratio 1, no camber curve), roll centre at the Panhard / lateral-link
+ * height, trailing-link anti-dive / anti-squat.
+ */
+const JIMNY_KINEMATICS: { front: AxleKinematics; rear: AxleKinematics } = {
+  front: { motionRatio: 1, motionRatioSlope: 0, camberStatic: 0, camberGain: 0, rollCenter: 0.45, antiGeometry: 0.25 },
+  rear: { motionRatio: 1, motionRatioSlope: 0, camberStatic: 0, camberGain: 0, rollCenter: 0.48, antiGeometry: 0.35 },
+};
+
+/**
+ * Jimny K15B 1.5 L NA inline-4 full-load curve [rpm, N·m] (design §4.1, R2–R4):
+ * peak 130 N·m @ 4000 rpm, 75.0 kW @ 6000 rpm, T(2000)/T_peak 0.815. Below
+ * 3000 rpm the points may move ±5 % in calibration (J3, T15).
+ */
+const JIMNY_ENGINE: EngineSpec = {
+  torqueCurve: [
+    [800, 88],
+    [1500, 98],
+    [2000, 106],
+    [2500, 113],
+    [3000, 120],
+    [3500, 126],
+    [4000, 130],
+    [4500, 129],
+    [5000, 127],
+    [5500, 124],
+    [6000, 119.4],
+    [6400, 108],
+    [6800, 80],
+  ],
+  idleRpm: 800, // R4 estimate (not published)
+  limiterRpm: 6400, // R4 estimate (not published)
+  overrevRpm: 150,
+  engineBrakePerKrpm: 11, // ≈ 25 N·m at 2300 rpm: 4L descent hold (design §4.5, J9)
+  inertia: 0.19, // 1.5 L flywheel + clutch, crank/pistons, gearbox input (R9)
+  declutchOnBrake: true,
+  idleGovernor: null, // 4L idle governor lands with the transfer case (T11)
+};
+
+/**
+ * Jimny 5-speed manual (OEM ratios, R5) shifted automatically with the Kwid's
+ * manual-style cut (R7). Full-throttle upshift at 6100 rpm (300 under the
+ * limiter); post-upshift rpm into 2nd 6100 · 2.304/4.425 = 3176 clears the
+ * 2600 kickdown + 500 hysteresis guard (Kwid map pattern).
+ */
+const JIMNY_GEARBOX: GearboxSpec = {
+  ratios: [4.425, 2.304, 1.674, 1.19, 1.0],
+  reverseRatio: 5.151,
+  finalDrive: 4.09,
+  efficiency: 0.86, // ladder-frame RWD/4WD driveline with a transfer case
+  shiftUpRpm: [2200, 6100],
+  shiftDownRpm: [1200, 2600],
+  hysteresisRpm: 500,
+  cooldown: 0.6,
+  cutTime: 0.2,
+  cutResidual: 0,
+  cutRamp: 0.1,
+  reverseCut: true,
+  cruiseUpshiftAccel: 0.25,
+  loadAwareUpshift: true,
+};
+
 export const CARS: Record<CarId, CarSpec> = {
   sport: {
     id: 'sport',
@@ -821,9 +907,101 @@ export const CARS: Record<CarId, CarSpec> = {
     },
     hud: { tachMinRpm: 850, tachMaxRpm: 6200, redZoneRpm: 5600 },
   },
+  jimny: {
+    id: 'jimny',
+    name: 'Jimny',
+    badge: '🚙 Jimny · 4x4',
+    blurb: 'Todoterreno compacto con chasis de largueros, ejes rígidos y reductora. Lento en asfalto, imparable en el monte.',
+    mass: 1095, // OEM kerb weight (R24)
+    comHeight: 0.65, // tall ladder-frame body (R25)
+    wheelbase: 2.25,
+    track: 1.4, // within ±2 % of both 1395 / 1405 mm (R24)
+    wheelRadius: 0.3465, // 195/80 R15 unloaded; loaded ≈ 0.335 m via tireVertStiff 190 (R26)
+    unsprungFront: 48.5, // half the 97 kg front axle assembly (design §2.2)
+    unsprungRear: 44, // half the 88 kg rear axle assembly
+    frontShare: 0.55, // R25
+    wheelInertiaFront: 1.2, // R9: 195/80 R15 on steel (≈ 22 kg) plus disc, heavier than the Kwid's 0.55
+    wheelInertiaRear: 1.15, // drum
+    inertia: [880, 950, 330], // sprung box estimate × 0.75, engine and frame long and low (design §3.8)
+    dragArea: 1.26, // Cd·A start point (R11; D20 stand-in up to ≈ 1.40 allowed with an ADR)
+    liftArea: -0.15, // tall, boxy body: slight lift
+    chassisContacts: JIMNY_CONTACTS,
+    hoodY: 1.4,
+    preset: {
+      // Ride ≈ 1.42 / 1.50 Hz with the coil on the axle (design §3.8)
+      fSpring: 20,
+      fBump: 1900,
+      fRebound: 3000,
+      fArb: 0, // none published (design §2.2)
+      fPreload: 0,
+      rSpring: 18,
+      rBump: 1600,
+      rRebound: 2550,
+      rArb: 0,
+      rPreload: 0,
+      tireMu: 0.78, // 195/80 R15 A/T
+      tireVertStiff: 190,
+      tireVertDamp: 750,
+      tireLoadSens: 0.15,
+      enginePower: 1.0, // JIMNY_ENGINE is in absolute N·m
+      driveBias: 0, // 2H: rear-wheel drive (the transfer case takes over in T9)
+      brakeStrength: 1.0,
+      steerLock: 33, // 10 m kerb-to-kerb start point (design §3.8, J15)
+      aidAbs: 1,
+      aidTcs: 1,
+      aidEsp: 1,
+    },
+    suspension: {
+      // Interim independent corners on the axle data until the rigid axles land (T8).
+      front: { lateral: 0.475, height: 0.2, axleOffset: 0 },
+      rear: { lateral: 0.475, height: 0.2, axleOffset: 0 },
+      tireWidthFactor: 1.1, // 195/80 R15 A/T: chunky sidewall (visual only)
+      kinematics: JIMNY_KINEMATICS,
+      travel: LEGACY_TRAVEL,
+      rigid: { front: null, rear: null },
+    },
+    visual: {
+      // Interim: the 4x4's procedural body until the Jimny shell lands (T10).
+      bodyBuilder: 'offroad',
+      wheelStyle: 'steel-lugs',
+      paint: 0x3f5b3a, // Jungle Green placeholder (T10 takes the model's `Paint` sRGB)
+      rimColor: 0x3a3f45,
+      springLen: 0.44,
+      suspHardY: 0.3,
+      bodyShiftZ: 0,
+      shellChain: [],
+      blackRoof: false,
+    },
+    engineLoop: 'engine_kwid_loop', // CC0 4-cylinder recording (design §7, D21)
+    engine: JIMNY_ENGINE,
+    gearbox: JIMNY_GEARBOX,
+    brakes: { maxTorque: 5000, shareFront: 0.34, shareRear: 0.16, handbrakeTorque: 1800 }, // 68 % front (R38)
+    tire: { muLongScale: 1.1, surfaceGrip: { dirt: 1.18, grass: 1.22 } }, // A/T (R34)
+    // Kwid aids for now (own objects); the Jimny block lands in T13.
+    aids: {
+      abs: { ...KWID_AIDS.abs },
+      tcs: { ...KWID_AIDS.tcs },
+      esp: { ...KWID_AIDS.esp },
+      hsa: { ...KWID_AIDS.hsa },
+      hdc: null,
+    },
+    differential: { front: 0, rear: 0 }, // open axle differentials (R23)
+    transfer: null, // part-time transfer case lands in T9
+    chassis: { translationalMass: 'sprung' }, // 'total' with the rigid axles (T8)
+    // Kwid synth for now; the Jimny inline-4 block lands in T12.
+    engineAudio: {
+      rpmIdle: 800,
+      rpmMax: 6400,
+      rateMin: 800 / 2400,
+      rateSpan: 5600 / 2400,
+      cutDuck: 0.55,
+      synth: { order: 1.5, halfOrderMix: 0.35, rockDepthIdle: 0.5, gain: 0.5 },
+    },
+    hud: { tachMinRpm: 800, tachMaxRpm: 6400, redZoneRpm: 6000 },
+  },
 };
 
-export const CAR_ORDER: CarId[] = ['sport', 'offroad', 'kwid'];
+export const CAR_ORDER: CarId[] = ['sport', 'offroad', 'kwid', 'jimny'];
 
 /** Contactos como vectores three.js (la física los necesita en ese formato). */
 export function chassisVectors(spec: CarSpec): THREE.Vector3[] {

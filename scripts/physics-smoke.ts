@@ -2069,15 +2069,15 @@ console.log('\n▶ Synthetic fourth car: one data entry suffices (T7)');
     `[${ENGINE_LOOPS.join(', ')}]`);
 
   // (4) Roster counting — shared pure helper over a roster array (mirrors E2E).
-  check('shipped roster stays 3 cars in order',
-    CAR_ORDER.length === 3 &&
-    CAR_ORDER[0] === 'sport' && CAR_ORDER[1] === 'offroad' && CAR_ORDER[2] === 'kwid',
+  check('shipped roster stays 4 cars in order (E2-S8 R61)',
+    CAR_ORDER.length === 4 &&
+    CAR_ORDER[0] === 'sport' && CAR_ORDER[1] === 'offroad' && CAR_ORDER[2] === 'kwid' && CAR_ORDER[3] === 'jimny',
     `[${CAR_ORDER.join(', ')}]`);
-  check('shipped CARS holds exactly the 3 cars (synth not added)',
-    Object.keys(CARS).length === 3 && !(SYNTH.id in CARS));
-  check('extended roster counts 4 via the shared helper',
-    countRoster(CAR_ORDER) === 3 && countRoster([...CAR_ORDER, SYNTH.id]) === 4,
-    `3 → ${countRoster([...CAR_ORDER, SYNTH.id])}`);
+  check('shipped CARS holds exactly the 4 cars (synth not added)',
+    Object.keys(CARS).length === 4 && !(SYNTH.id in CARS));
+  check('extended roster counts 5 via the shared helper',
+    countRoster(CAR_ORDER) === 4 && countRoster([...CAR_ORDER, SYNTH.id]) === 5,
+    `4 → ${countRoster([...CAR_ORDER, SYNTH.id])}`);
 }
 
 // ---------------- E2-S2 T4: drivetrain mechanics on a cold synthetic spec ----------------
@@ -3153,6 +3153,157 @@ console.log('\n▶ E2-S2 T9: driver aids (K16 traction control, K17 ESP)');
     check('K17 gentle 0.3 g corner (40/60/80/100 km/h): ESP and TCS stay idle (R25)',
       hits.length === 0 && latMin > 0.25 && latMax < 0.35,
       `lateral ${latMin.toFixed(2)}–${latMax.toFixed(2)} g, active at ${hits.join(', ') || 'none'}`);
+  }
+}
+
+// ---------------- E2-S8 T7: Jimny roster entry (J1 read-back, J2 sweep, J3/J5 measured) ----------------
+// Design §2.2, §4.1 on the shipped Jimny data, flat dry road, default preset
+// (R71), 2H. J3/J5 are calibration targets (T15): they print `[MEAS]` lines
+// and are not asserted here.
+console.log('\n▶ E2-S8 T7: Jimny roster entry (J1 read-back, J2 sweep, J3/J5 measured)');
+{
+  const JM = CARS.jimny;
+  const ENG = JM.engine;
+  const BOX = JM.gearbox;
+  const RPM_PER_OMEGA = 60 / (2 * Math.PI);
+  const within = (x: number, ref: number, rel: number): boolean => Math.abs(x - ref) <= ref * rel;
+  const measure = (name: string, value: number, lo: number, hi: number, unit: string): void => {
+    const ok = value >= lo && value <= hi;
+    print(`  [MEAS ${ok ? 'IN ' : 'OUT'}] ${name}: ${value.toFixed(2)} ${unit} (band ${lo}–${hi}, calibrated in T15)`);
+  };
+  const jimny = (): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(JM.preset);
+    const v = new Vehicle(params, FLAT_TERRAIN, undefined, 'jimny');
+    v.setSpawn(0, 0, 0);
+    return v;
+  };
+
+  // J1 (R1, R5, R24–R26, R62): cold data read-back and own objects.
+  {
+    check('J1 Jimny is the 4th garage entry with the R61 copy',
+      CAR_ORDER.indexOf('jimny') === 3 && JM.id === 'jimny' && JM.name === 'Jimny' && JM.badge === '🚙 Jimny · 4x4' &&
+        JM.blurb === 'Todoterreno compacto con chasis de largueros, ejes rígidos y reductora. Lento en asfalto, imparable en el monte.');
+    const want = [4.425, 2.304, 1.674, 1.19, 1.0];
+    check('J1 5 forward ratios, reverse 5.151, final 4.090 (exact data)',
+      BOX.ratios.length === 5 && want.every((r, i) => BOX.ratios[i] === r) &&
+        BOX.reverseRatio === 5.151 && BOX.finalDrive === 4.09);
+    const d = new Drivetrain(ENG, BOX, JM.wheelRadius);
+    const cfg = { frontTorqueShare: 0, powerScale: 1 };
+    const o = d.update(DT, 0, 0, cfg);
+    let worst = 0;
+    for (let g = 0; g < 5; g++) {
+      d.holdGear = g;
+      const omega = 3000 / (want[g] * 4.09 * RPM_PER_OMEGA);
+      d.updateInto(DT, 0.3, omega, cfg, o);
+      worst = Math.max(worst, Math.abs(o.rpm / (omega * RPM_PER_OMEGA) / (want[g] * 4.09) - 1));
+    }
+    check('J1 read-back: rpm ÷ wheel rpm = ratio · final in every gear (± 0.1 %)', worst <= 1e-3,
+      `max relative error ${worst.toExponential(2)}`);
+    check('J1 mass 1095 ±3 %, wheelbase 2.250 ±1 %, track within ±2 % of 1.395 / 1.405',
+      within(JM.mass, 1095, 0.03) && within(JM.wheelbase, 2.25, 0.01) &&
+        within(JM.track, 1.395, 0.02) && within(JM.track, 1.405, 0.02),
+      `${JM.mass} kg, L ${JM.wheelbase} m, t ${JM.track} m`);
+    const v = jimny();
+    run(v, 3, NO_INPUT);
+    const loads = v.cornerStates.map((st) => st.tireLoad);
+    const share = (loads[0] + loads[1]) / loads.reduce((a, b) => a + b, 0);
+    check('J1 settled front axle share 0.52–0.58 (settled tire loads)', share >= 0.52 && share <= 0.58,
+      `${(share * 100).toFixed(1)} % (${loads.map((l) => l.toFixed(0)).join('/')} N)`);
+    const comY = v.position.y - FLAT_TERRAIN.heightAt(v.position.x, v.position.z);
+    check('J1 settled CoM height 0.60–0.70 m', comY >= 0.6 && comY <= 0.7, `${comY.toFixed(4)} m`);
+    const defl = v.cornerStates.reduce((a, st) => a + st.tireDeflection, 0) / 4;
+    const loaded = JM.wheelRadius - defl;
+    check('J1 radius 0.3465 ± 0.005 m unloaded, 0.33–0.34 m loaded',
+      Math.abs(JM.wheelRadius - 0.3465) <= 0.005 && loaded >= 0.33 && loaded <= 0.34,
+      `unloaded ${JM.wheelRadius}, loaded ${loaded.toFixed(4)} m (mean deflection ${(defl * 1000).toFixed(1)} mm)`);
+    const own = (k: keyof CarSpec): boolean =>
+      CAR_ORDER.every((id) => id === 'jimny' || CARS[id][k] !== JM[k]);
+    const keys: Array<keyof CarSpec> = [
+      'engine', 'gearbox', 'brakes', 'tire', 'aids', 'differential', 'chassis', 'preset', 'suspension',
+      'chassisContacts', 'visual', 'engineAudio', 'hud',
+    ];
+    const shared = keys.filter((k) => !own(k));
+    const aids = JM.aids;
+    const aidsOwn = aids !== null && CAR_ORDER.every((id) => {
+      const a = CARS[id].aids;
+      return id === 'jimny' || a === null || (a.abs !== aids.abs && a.tcs !== aids.tcs && a.esp !== aids.esp && a.hsa !== aids.hsa);
+    });
+    check('J1 per-car objects are not shared with the other cars (R62)', shared.length === 0 && aidsOwn,
+      shared.length === 0 ? `${keys.length} blocks own` : `shared: ${shared.join(', ')}`);
+    check('J1 open differentials front/rear 0 (R23); 4L, rigid axles and HDC not yet wired',
+      JM.differential.front === 0 && JM.differential.rear === 0 && JM.transfer === null &&
+        JM.suspension.rigid.front === null && JM.suspension.rigid.rear === null && aids !== null && aids.hdc === null);
+    const bias = 2 * JM.brakes.shareFront / (2 * JM.brakes.shareFront + 2 * JM.brakes.shareRear);
+    check('J1 brakes: 68 % front, 5000 N·m, handbrake 1800 N·m (R38)',
+      Math.abs(bias - 0.68) < 1e-9 && JM.brakes.maxTorque === 5000 && JM.brakes.handbrakeTorque === 1800,
+      `${(bias * 100).toFixed(1)} % front`);
+    check('J1 HUD tach 800–6400, red zone 6000 (R59)',
+      JM.hud.tachMinRpm === 800 && JM.hud.tachMaxRpm === 6400 && JM.hud.redZoneRpm === 6000);
+  }
+
+  // J2 (R2–R4): full-load sweep idle → limiter through the drivetrain (1st, held).
+  {
+    const d = new Drivetrain(ENG, BOX, JM.wheelRadius);
+    d.holdGear = 0;
+    const cfg = { frontTorqueShare: 0, powerScale: 1 };
+    const o = d.update(DT, 0, 0, cfg);
+    const k = BOX.ratios[0] * BOX.finalDrive * BOX.efficiency;
+    let pMax = 0, pRpm = 0, tMax = 0, tRpm = 0, t2000 = 0, t6000 = 0;
+    for (let rpm = ENG.idleRpm; rpm < ENG.limiterRpm; rpm++) {
+      d.updateInto(DT, 1, rpm / (BOX.ratios[0] * BOX.finalDrive * RPM_PER_OMEGA), cfg, o);
+      const tq = o.driveTorque / k;
+      const pw = (tq * rpm) / RPM_PER_OMEGA / 1000;
+      if (pw > pMax) { pMax = pw; pRpm = rpm; }
+      if (tq > tMax) { tMax = tq; tRpm = rpm; }
+      if (rpm === 2000) t2000 = tq;
+      if (rpm === 6000) t6000 = tq;
+    }
+    check('J2 peak power 71.25–78.75 kW at 5750–6250 rpm',
+      pMax >= 71.25 && pMax <= 78.75 && pRpm >= 5750 && pRpm <= 6250, `${pMax.toFixed(2)} kW @ ${pRpm} rpm`);
+    check('J2 peak torque 123.5–136.5 N·m at 3750–4250 rpm',
+      tMax >= 123.5 && tMax <= 136.5 && tRpm >= 3750 && tRpm <= 4250, `${tMax.toFixed(2)} N·m @ ${tRpm} rpm`);
+    check('J2 T(6000)/T_peak 0.88–0.96', t6000 / tMax >= 0.88 && t6000 / tMax <= 0.96,
+      `${(t6000 / tMax).toFixed(4)} (${t6000.toFixed(2)} N·m)`);
+    check('J2 T(2000)/T_peak 0.75–0.90', t2000 / tMax >= 0.75 && t2000 / tMax <= 0.9,
+      `${(t2000 / tMax).toFixed(4)} (${t2000.toFixed(2)} N·m)`);
+    check('J2 idle 700–900 rpm, limiter in (6000, 6600]',
+      ENG.idleRpm >= 700 && ENG.idleRpm <= 900 && ENG.limiterRpm > 6000 && ENG.limiterRpm <= 6600,
+      `idle ${ENG.idleRpm}, limiter ${ENG.limiterRpm}`);
+  }
+
+  // J3 / J5 (measured only): one 180 s full-throttle run from rest in 2H.
+  {
+    const v = jimny();
+    const steps = Math.round(180 / DT);
+    let t100 = -1;
+    let maxRpm = 0;
+    const gears: number[] = [v.telemetry.gear];
+    const shiftKph: number[] = [];
+    const cutLens: number[] = [];
+    let cutRun = 0;
+    const speeds: number[] = [];
+    for (let i = 0; i < steps; i++) {
+      const prevGear = v.telemetry.gear;
+      v.step(DT, { throttle: 1, brake: 0, steer: 0, handbrake: false });
+      const tm = v.telemetry;
+      maxRpm = Math.max(maxRpm, tm.rpm);
+      if (t100 < 0 && tm.speedKph >= 100) t100 = (i + 1) * DT;
+      if (tm.gear > prevGear) { gears.push(tm.gear); shiftKph.push(tm.speedKph); }
+      if (tm.driveCut < 0.5) cutRun++;
+      else if (cutRun > 0) { cutLens.push(cutRun * DT); cutRun = 0; }
+      speeds.push(tm.speedKph);
+    }
+    const win = Math.round(5 / DT);
+    let vTerm = NaN;
+    for (let i = win; i < speeds.length; i++) {
+      if (Math.abs(speeds[i] - speeds[i - win]) < 0.05) { vTerm = speeds[i]; break; }
+    }
+    console.log(`  gears ${gears.join('→')}, upshifts at ${shiftKph.map((x) => x.toFixed(1)).join(' / ')} km/h, ` +
+      `cuts ${cutLens.map((c) => c.toFixed(3)).join(' / ')} s, max rpm ${maxRpm.toFixed(0)}`);
+    measure('J3 0–100 km/h (2H)', t100 < 0 ? Infinity : t100, 11.5, 14, 's');
+    measure('J5 terminal speed (Δv < 0.05 km/h over 5 s)', vTerm, 138, 150, 'km/h');
+    print(`  [MEAS] J5 final gear ${v.telemetry.gear}, ${v.telemetry.rpm.toFixed(0)} rpm (limiter ${ENG.limiterRpm})`);
   }
 }
 
