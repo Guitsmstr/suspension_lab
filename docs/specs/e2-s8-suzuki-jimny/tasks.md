@@ -1,0 +1,386 @@
+# E2-S8 — Suzuki Jimny, 4th car · tasks
+
+- Story: E2-S8 · Suzuki Jimny JB74 (4th car)
+- Branch: `feat/e2-s8-suzuki-jimny` (the whole story lives on it; `git merge --no-ff` into `main` at converge)
+- Approved basis: `docs/specs/e2-s8-suzuki-jimny/spec.md` (R1–R71, checks J1–J27) and `design.md` (§§0–16, verification map §14). ADRs D21–D28.
+- Source of truth: `docs/spec.md` (RNF-01, RNF-02, RNF-04, RNF-05)
+- Status: **approved by stakeholder 2026-12-08**
+- Every task is one conventional commit and ends with `./scripts/validate.sh` (fix before moving on).
+- **Parity line.** From T2 on, every task that touches `src/vehicle/`, `src/audio/` or the physics scripts ends with this check (design §10):
+  - `E2S2_PARITY` (Tesla, 4x4), the D8 GOLDEN and `E2S8_KWID_PARITY` (T1) reproduce **bit-exactly**;
+  - the Kwid K1–K22 printed values equal the T1 snapshot;
+  - heap Δ = 0 B × 3 reps for the D8 Tesla and K22 Kwid workloads, plus the Jimny workload once T16 adds it.
+  
+  No fixture is ever re-captured (R66). A parity failure is a bug in the task, not a fixture to update.
+- Model tiers: `[haiku]` mechanical/bookkeeping · `[sonnet]` routine code · `[opus]` Blender/3D or hard physics.
+- Evidence is quoted from tooling output (README rule), never paraphrased.
+
+## Waves
+
+| Wave | Tasks | Notes |
+|---|---|---|
+| W0 | T1 | Kwid golden, before any `src/` change |
+| W1 | T2 · T3 [P] | T3 is Blender/`scripts/jimny_build.py` only |
+| W2 | T4 · T5 [P] · T6 [P] | T6 follows T3 (one Blender instance) |
+| W3 | T7 | Jimny enters the roster |
+| W4 | T8 | Rigid axles |
+| W5 | T9 · T10 [P] | T10 follows T3 + T6 + T8 |
+| W6 | T11 · T12 [P] | T12 follows T5 + T7 + T10 (`launch-check.mjs`) |
+| W7 | T13 | Aids |
+| W8 | T14 | UI, HUD, input, touch |
+| W9 | T15 | Calibration |
+| W10 | T16 | Determinism, allocation, cost, final parity |
+| W11 | T17 | Full gate |
+| W12 | T18 | ADR/backlog bookkeeping, validator and functional-review hand-off |
+
+`[P]` tasks in one wave touch disjoint file sets, with two exceptions:
+- `src/vehicle/cars.ts`: each task edits only its own named block of the Jimny entry (`visual`, `engineAudio`, `engine`/`transfer`).
+- `scripts/physics-smoke.ts`: each task adds its own clearly delimited J-section.
+
+Rebase conflicts in those files are mechanical.
+
+**Blender tasks (T3, T6) and git.** `.blend` and `.blend1` files are gitignored (D12): the authoring sources live untracked in the main checkout's `modeling/cars/`. The rules for these tasks:
+- **Checkout.** They run in the main checkout, never in a worktree, using the user's live Blender through the MCP.
+- **What they commit.** Their deterministic build scripts, their `tasks.md` tick and the evidence they quote. The shipped GLBs are committed by T10.
+- **Order.** They run one at a time (T3 → T6), because they share one Blender instance.
+
+## Coverage mapping (R → tasks)
+
+| Requirement | Tasks |
+|---|---|
+| R1–R4 engine | T7, T15 |
+| R5–R8 gearbox, shifts, reverse | T7, T9, T15 |
+| R9–R11 inertias, performance, drag | T7, T15 |
+| R12–R20 transfer, modes, gating, notices, state | T9, T14 |
+| R21 4L idle governor and engine braking | T11, T15 |
+| R22 climbing | T9, T15 |
+| R23 open differentials | T4, T7 |
+| R24–R26 mass, geometry, wheels | T7 |
+| R27–R31 rigid axles, opt-in, housings, travel, articulation | T4, T8, T15 |
+| R32–R37 ride, roll, steering, grip, rollover, rough road | T4, T8, T15 |
+| R38–R39 brakes | T7, T15 |
+| R40–R47 aids (LSD, ESP in 4L, HHC, HDC, toggles, indicators, isolation) | T13, T14, T15 |
+| R48–R55 visual (incl. visible axles, D28) | T3, T6, T10 |
+| R56–R58 audio | T5, T12 |
+| R59–R61 tach, garage copy | T7, T12, T14 |
+| R62–R63 params, driveBias hiding | T14 |
+| R64–R67 determinism, allocations, parity, cost | T1, every `src/` task's parity line, T16 |
+| R68–R69 suites to 4 cars | T7, T10, T12, T14, T17 |
+| R70–R71 docs/spec.md amendment, ADRs, gate | T17, T18 |
+
+## Tasks
+
+### W0
+
+- [ ] **T1 — Kwid golden on the unchanged tree** `[sonnet]`
+  - Files:
+    - `scripts/physics-smoke.ts`: extend `--capture-parity` to the Kwid, and add an assertion block that reads the new fixture;
+    - `scripts/fixtures/e2s8-parity.ts` (new, generated): `E2S8_KWID_PARITY`.
+  - Work (design §10 item 1):
+    - Kwid on flat and world terrain, the same six sequences as `E2S2_PARITY`, at 1 s checkpoints, plus the K20 gauntlet hash list.
+    - Also snapshot the printed K1–K22 values from this run into the fixture.
+    - Capture twice; the two outputs must be byte-identical. Record the provenance (commit `bc1f1f3`, date, command) in the fixture header.
+    - `E2S2_PARITY`, `E2S2_KWID_BASELINE` and the D8 GOLDEN are untouched.
+  - Covers: R66, J26 (basis).
+  - Evidence:
+    - both capture outputs quoted, and their diff empty;
+    - `pnpm test` green with the new block;
+    - `git diff --stat` shows no `src/` change.
+  - Commit: `test(e2-s8): record pre-story Kwid parity golden and K-series snapshot`
+
+### W1
+
+- [ ] **T2 — Data model and legacy transcription** `[opus]`
+  - Files:
+    - `src/vehicle/cars.ts`: types `TravelSpec`, `RigidAxleSpec`, `DifferentialSpec`, `TransferSpec`, `EngineSpec.idleGovernor`, `TireSpec.surfaceGrip`, `AidsSpec.hdc`, `CarSpec.chassis`, `CarSpec.transfer`, `visual.blackRoof`, and the optional `EngineAudioSpec.synth` fields; exported `LEGACY_TRAVEL`, `LEGACY_RIGID`, `LEGACY_DIFF`;
+    - `src/vehicle/suspension.ts`: export the travel constants so `LEGACY_TRAVEL` references the same numbers.
+  - Work (design §2.1):
+    - The Tesla, the 4x4 and the Kwid get the legacy values by reference: `rigid {null, null}`, `transfer null`, `idleGovernor null`, `surfaceGrip null`, `hdc null` (the Kwid too), `translationalMass 'sprung'`, `blackRoof false`.
+    - Types and data only: no physics code reads the new fields yet.
+  - Covers: R28, R62 (foundation).
+  - Evidence: parity line; `pnpm typecheck`.
+  - Commit: `refactor(vehicle): per-car travel, rigid-axle, differential and transfer data with legacy values`
+
+- [ ] **T3 [P] — Blender: procedural Jimny body** `[opus]`
+  - Self-contained brief for a fresh agent with the Blender MCP. Start with `get_addon_status` and `get_scene_info`.
+  - **Files:**
+    - `scripts/jimny_build.py` (new, committed): deterministic. Run via `execute_blender_code` or `blender -b --python`, it wipes and rebuilds the scene from scratch.
+    - `modeling/cars/jimny.blend` (new, gitignored).
+    - No `src/` change.
+  - **Read first:**
+    - design §9.1–9.3 and §3.6;
+    - spec R48–R51 and R55;
+    - research "Dimensions" and "Visual cues";
+    - the E2-S2 frame precedent in `docs/specs/e2-s2-kwid-realism/tasks.md` T13 evidence and in `scripts/kwid_wheels_export.py`.
+  - **Frame:**
+    - Blender frame as in the Kwid body: X width, −Y forward, Z up. The origin is the settled CoM; the ground is at z = −0.65.
+    - The glTF export (+Y up) must give the game frame: X width, Y up, +Z forward. Prove it with a trial export to the scratchpad.
+    - Axle lines are 1.0125 m ahead of and 1.2375 m behind the CoM (front share 0.55, wheelbase 2.25).
+  - **Dimensions (± 3 %, R48):**
+    - length 3.480 m without the spare, 3.645 m with it;
+    - width 1.645 m without mirrors; height 1.720 m;
+    - wheelbase 2.250 m; track 1.40 m;
+    - overhangs ≈ 0.60 m front, ≈ 0.63 m rear (sum 1.23 m);
+    - the bumper corners and mid-frame low point sit on the 37° approach, 28° breakover and 49° departure lines from the tyre contact patches (tyre radius 0.3465 m).
+  - **Arches:** the inner clearance above each hub is ≥ 0.48 m (tyre 0.3465 + bump 0.11 + 0.025).
+  - **Build:**
+    - the steps in design §9.2 items 1–6 and 8, as quad-based geometry with controlled bevels;
+    - no `generate_3d`, no imported assets.
+  - **Material zones (exact names):**
+    - `Paint`: Jungle Green; record its sRGB value for `cars.ts` `visual.paint`.
+    - `Roof`: the roof panel only, exported in the Paint colour; T10 recolours it when `visual.blackRoof`.
+    - `Black`: flares, bumpers, grille, skid plate, door handles, spare cover.
+    - `Glass`, `Lamp`, `LampRed`.
+  - **Budget:** body ≤ 50 k triangles; trial export ≤ 1.0 MB (the total budget, 1.6 MB, is shared with T6).
+  - **Provenance (R50):** put a `LEEME` text block in the `.blend` and a header in `jimny_build.py` stating authorship (procedural, this project), the date and that no third-party geometry is used.
+  - **Look acceptance (R49, R55):** `look` material previews from the front, front ¾, side, rear ¾ and rear. Each of cues 1–9 must be recognisable:
+    1. boxy two-box body: flat sides, flat roof, upright windscreen;
+    2. two round headlamps;
+    3. a black grille with five vertical slots;
+    4. a flat clamshell bonnet;
+    5. black fender flares on all four arches, and black bumpers;
+    6. roof drip rails;
+    7. a 3-door body (one side door per side);
+    8. a side-hinged rear door with a full-size spare and a half cover;
+    9. rear lamps in the rear bumper.
+    
+    There must be no text, badge, emblem or logo anywhere. Cue 10 (the wheels) is T6.
+  - Covers: R48, R49 (cues 1–9), R50, R51 (paint and roof zones).
+  - **Evidence:**
+    - a background read-back of the saved file quoted (length, width, height, wheelbase, overhangs, approach/breakover/departure angles, triangle count, material list);
+    - the trial-export bounds and size;
+    - the `look` set.
+  - Commit: `feat(assets): procedural Jimny body build script with material zones`
+
+### W2
+
+- [ ] **T4 — Per-car travel, differential, surface grip and translational mass hooks** `[opus]`
+  - Files:
+    - `src/vehicle/vehicle.ts`: bake `diffFront`/`diffRear`, travel and capability booleans on `setCar`; pass `lockFactor` explicitly into the four `splitAxleTorqueInto` calls (`:830-860`); add the `surfaceGrip` μ branch (`:900-904`) and the `translationalMass` integration branch;
+    - `src/vehicle/suspension.ts`: `stopForceFor(s, travel)`, same expression shape.
+  - Work (design §3.5, §3.7, §5): data-only refactors behind legacy-identity values. The independent-corner clamp reads the baked legacy limits. There is no rigid-axle code yet.
+  - Covers: R23, R30, R34 (plumbing), R66.
+  - Parity: **parity line** (the critical one: legacy values must give bit-identical arithmetic). Also Layer A scan clean.
+  - Commit: `refactor(vehicle): per-car differential lock, travel limits, surface grip and translational mass`
+
+- [ ] **T5 [P] — Audio: generalised synth spec and per-car wave cache** `[sonnet]`
+  - Files: `src/audio/gameAudio.ts` (read the optional synth fields with defaults equal to `FIRING_HARMONICS`, 1.15, 1/3, 600, 0.6, 3000 and 1; cold `Map` wave cache; `setPeriodicWave` on `setCar`; factor out `buildSynthChain(ctx: BaseAudioContext, spec, dest)`).
+  - Work (design §7): the Kwid spec omits the new fields, so its per-frame values are the same doubles as today.
+  - Covers: R57, R58 (mechanism).
+  - Evidence:
+    - the existing audio unit tests are unchanged and green;
+    - a new unit test shows the Kwid wave coefficients and per-frame `engineRate`/filter values equal the pre-change constants;
+    - the parity line holds (`gameAudio.update` stays in the Layer A regions).
+  - Commit: `refactor(audio): data-driven synth harmonics, sub-order, filter and loop mix`
+
+- [ ] **T6 [P] — Blender: A/T wheels and visible axles** `[opus]`
+  - Self-contained brief for a fresh agent with the Blender MCP. It runs after T3, in the same Blender instance.
+  - **Files:**
+    - `scripts/jimny_wheels_build.py` (new, committed, deterministic);
+    - `modeling/cars/jimny_wheels.blend` (new, gitignored).
+  - **Read first:**
+    - design §9.2 item 7, §9.3 and §9.5;
+    - the Kwid wheel contract in `docs/specs/e2-s2-kwid-realism/tasks.md` T15 evidence;
+    - `scripts/kwid_wheels_export.py`.
+  - **Frame:** the same as the Kwid wheels file: X length (+X forward), Y width (+Y left), Z up. The origin is the CoM, the ground is at z = −0.65, and the axle runs along Y. Hubs:
+    - x = +1.0125 (front) and −1.2375 (rear);
+    - y = ±0.70;
+    - z = −0.315 (loaded radius 0.335).
+  - **Wheel (R26, R34, cue 10):**
+    - 195/80 R15: outer radius 0.3465, bead radius 0.1905, width 0.195;
+    - a steel wheel with lugs;
+    - an A/T tread: two staggered rows of blocks plus shoulder lugs, as geometry, with tall sidewalls;
+    - ≤ 8 k triangles per wheel.
+    
+    Nodes `Wheel_FL/FR/RL/RR` (tyre) and `Hub_FL/FR/RL/RR` (rim), as in the Kwid contract. The rim's max radius equals the bead.
+  - **Axles (D28):**
+    - nodes `Axle_F` and `Axle_R`, each with its origin at the axle centre on the hub line;
+    - a tube of radius 0.04 m (front) / 0.045 m (rear) spanning hub to hub minus the wheel offset;
+    - a differential housing at `housingX` +0.12 (front) / 0 (rear), with its bottom 0.125 m below the axle centre (ground clearance 0.21 m at static ride);
+    - ≤ 1.5 k triangles each.
+  - **Materials (exact names):** `Tyre`, `Rim`, `AxleBlack`. No text, logos or brand lettering on the tyre sidewalls.
+  - **Budget:** trial export ≤ 0.6 MB, so that body + wheels ≤ 1.6 MB.
+  - **Fit check:** against the T3 body (rotated into this frame, not saved), the tyre top at full bump must stay ≥ 0.025 m below the arch. Each tyre's outer face must sit inside the flare's outer face.
+  - **Look acceptance:**
+    - one wheel from the front, tread and ¾ views;
+    - wheels plus axles under the T3 body from a low side camera and a low rear camera;
+    - the axle tube visually reaches both hubs and the housing reads as a differential "pumpkin".
+  - **Provenance:** a `LEEME_wheels` text block plus the script header (as in T3).
+  - Covers: R26 (visual), R49 cue 10, R50, D28 (geometry).
+  - **Evidence:** a background read-back quoted (hub positions, radii, width, triangle counts per node, material lists, housing-bottom offset), the trial-export size and the `look` set.
+  - Commit: `feat(assets): procedural Jimny A/T wheels and rigid-axle meshes`
+
+### W3
+
+- [ ] **T7 — Jimny roster entry and base data** `[opus]`
+  - **Files:**
+    - `src/vehicle/cars.ts`: `CarId` gets `'jimny'`; `CAR_ORDER` gets `'jimny'` last; the Jimny entry with the design §2.2 data for mass, geometry, wheels, engine curve (§4.1), gearbox, brakes, tyre, preset, `differential {0, 0}`, `hud`, `name`, `badge` and `blurb` (R61 Spanish copy), and `engineAudio` with the Kwid synth for now. For now it also has `rigid {null, null}`, `transfer null`, `aids` as the Kwid's with `hdc null`, and a `visual` placeholder `bodyBuilder: 'offroad'` with no `shellChain`.
+    - `scripts/physics-smoke.ts`: the 3-car roster assertion (`:2013`) becomes 4.
+    - `scripts/launch-check.mjs`: `CAR_MODEL_URLS` gets `jimny: []`.
+  - **Work (design §2.2, §4.1, §8.5):**
+    - cold read-back checks J1 (ratios, mass, wheelbase, track, radius, no shared objects with other cars) and J2 (engine sweep);
+    - J3 and J5 are measured but not asserted (calibration is T15).
+  - Covers: R1–R7, R10, R23–R26, R38, R59–R61, R68.
+  - **Evidence:** J1 and J2 output quoted; the parity line; `pnpm check:launch` shows a roster of 4 and zero console errors.
+  - Commit: `feat(e2-s8): add Suzuki Jimny to the garage with OEM powertrain data`
+
+### W4
+
+- [ ] **T8 — Rigid-axle model** `[opus]`
+  - **Files:**
+    - `src/vehicle/vehicle.ts`: the `stepRigidAxles` pre-pass; per-corner scratch arrays; the `rigid` corner branch reusing `fTz`, `F_sus` and `groundY`; road-relative camber; the pivoting travel clamp; housing contacts and `applyObstacleContacts`;
+    - `src/vehicle/cars.ts`: the Jimny `suspension` block with rigid, travel and kinematics data (§2.2), `chassisContacts` (§3.6) and `translationalMass 'total'`;
+    - `scripts/physics-smoke.ts`: the J11–J14 and J18 sections plus the "Visual sincronizado" range;
+    - `scripts/zero-alloc-scan.ts`: a `stepRigidAxles` region.
+  - **Work (design §3.1–3.8):**
+    - **Legacy path:** corners without a rigid axle run today's statements verbatim behind the baked boolean.
+    - **Ramp sampler:** add `RampSampler` (test-only).
+  - **Covers:** R27–R33, R37, J11–J14, J18 (bands checked; final tuning in T15).
+  - **Parity:** the parity line (the highest-risk task). It runs before any other Jimny physics so that a regression is isolated.
+  - Commit: `feat(vehicle): opt-in rigid-axle suspension with axle-carried housing contacts`
+
+### W5
+
+- [ ] **T9 — Transfer case, effective final drive and centre lock** `[opus]`
+  - **Files:**
+    - `src/vehicle/vehicle.ts`: `transferMode`, `requestTransfer(mode): TransferResult`, the effective `frontShare`, the centre-lock projection after spin integration, mode reset on `setCar` and kept on `reset`;
+    - `src/vehicle/drivetrain.ts`: `setTransfer(ratio, efficiency)`, cold;
+    - `src/vehicle/cars.ts`: the Jimny `transfer` block;
+    - `scripts/physics-smoke.ts`: J1 transfer read-back (36.23, 42.18), J6, J7, J8 and J9 climbing;
+    - `scripts/zero-alloc-scan.ts`: the projection region.
+  - **Work:** design §4.2–4.4 and §4.6. Add the `MuPatchSampler` and `SlopeSampler(kind)` (test-only).
+  - **Covers:** R8, R12–R16 (codes), R19, R20, R22, J6–J8, J9 (climb part).
+  - **Parity:** the parity line (`transfer === null` path untouched).
+  - Commit: `feat(vehicle): part-time transfer case with low range and centre-lock coupling`
+
+- [ ] **T10 [P] — Jimny asset export, fitted-shell loader, procedural fallback and visible axles** `[opus]`
+  - **Files:**
+    - `scripts/jimny_export.py` (new; headless, mirrors `scripts/kwid_wheels_export.py`);
+    - `public/assets/cars/jimny_body.glb` and `jimny_wheels.glb` (new);
+    - `src/render/sportBody.ts`: extract `loadFittedShell`; `loadKwidShell` stays a thin wrapper with identical behaviour; add `loadJimnyShell`;
+    - `src/render/carMesh.ts`: the `'fitted'` attach (`'kwid'` kept as an alias); the `'jimny'` procedural builder (R55 cues 1–5 and 8); the `Roof` recolour on `visual.blackRoof`; per-frame axle posing from the hub positions with class temporaries, gated on `suspension.rigid`;
+    - `src/vehicle/cars.ts`: the Jimny `visual` block only (paint sRGB from T3, `bodyBuilder 'jimny'`, `shellChain`, `blackRoof false`);
+    - `scripts/launch-check.mjs`: `CAR_MODEL_URLS.jimny`;
+    - `scripts/physics-smoke.ts`: the visual-sync check for axle tube ends on the hubs ± 5 mm at the J12 pose.
+  - **Work:** design §9.3–9.5 and D28. Lazy per-car load (D12), no re-fetch on repeat switches, and no `.blend` or `.map` in `dist/`.
+  - **Covers:** R48–R55, D28, R68.
+  - **Evidence:**
+    - GLB inspection quoted: node and material names, bounding box vs R48 ± 3 %, no text or emblem nodes, `Axle_F`/`Axle_R` housing bottom ± 5 mm, total size ≤ 1.6 MB;
+    - `scripts/shot_car.mjs` five-view set plus a low-camera J12 ramp frame;
+    - `pnpm check:launch` green;
+    - the Kwid shell unchanged (launch Kwid model check green);
+    - the parity line (render only, so hashes are trivially equal).
+  - Commit: `feat(render): Jimny fitted shell, procedural fallback and articulated axles`
+
+### W6
+
+- [ ] **T11 — 4L idle governor and engine braking** `[opus]`
+  - **Files:**
+    - `src/vehicle/drivetrain.ts`: the `driveIntent` latch and governor law, enabled only in 4L;
+    - `src/vehicle/vehicle.ts`: pass mode, brake and reverse state;
+    - `src/vehicle/cars.ts`: Jimny `engine.idleGovernor` and `engineBrakePerKrpm`;
+    - `scripts/physics-smoke.ts`: the J9 crawl, brake-stop and descent sections, and the J4 15 km/h 4L case;
+    - `scripts/zero-alloc-scan.ts`: the governor region.
+  - **Work:** design §4.5. Add `DescentSampler` (test-only). Check explicitly that holding the brake at standstill still selects reverse.
+  - **Covers:** R9, R21, J4 (4L case), J9.
+  - **Parity:** the parity line (`idleGovernor === null` path untouched).
+  - Commit: `feat(drivetrain): Jimny 4L idle governor with drive-intent latch`
+
+- [ ] **T12 [P] — Audio: Jimny inline-4 synth and spectral probe** `[sonnet]`
+  - **Files:**
+    - `src/vehicle/cars.ts`: the Jimny `engineAudio` block only (design §7 values: rate map rpm/1800, `loopMix` 0.55);
+    - `src/main.ts`: `__sim.audioProbe(carId, rpm)`, test-only, using `buildSynthChain` on an `OfflineAudioContext`;
+    - `scripts/launch-check.mjs`: probe assertions.
+  - **Work:** design §7. There are no new audio files.
+  - **Covers:** R56–R58.
+  - **Evidence:**
+    - launch-check probe quoted: Jimny @ 3000 rpm at 100 ± 5 Hz and Kwid at 75 ± 5 Hz;
+    - zero console errors;
+    - parity line.
+  - Commit: `feat(audio): Jimny inline-4 engine synthesis with offline spectral probe`
+
+### W7
+
+- [ ] **T13 — Aids: brake LSD, ESP in 4L, HDC and hill hold** `[opus]`
+  - **Files:**
+    - `src/vehicle/aids.ts`: `lowRange` flag, the TCS torque factor held at 1 in 4L when `tcsTorqueCutInLow` is false, the ESP skip and `espSuspended`, the HDC controller and its slip cap, `hdcActive` telemetry;
+    - `src/vehicle/vehicle.ts`: `max(input.brake, hdcPedal)`, only when `hdcSpec !== null`;
+    - `src/vehicle/params.ts`: `aidHdc` toggle (default 0, capability `hdc`);
+    - `src/vehicle/cars.ts`: the Jimny `aids` block (TCS gains, ESP `muRef`, HSA `holdTorque` 1700, HDC data);
+    - `scripts/physics-smoke.ts`: J10, J17, J19–J23;
+    - `scripts/zero-alloc-scan.ts`: HDC and low-range regions.
+  - **Work:** design §6.
+  - **Covers:** R40–R47, J10, J17, J19–J23.
+  - **Parity:** the parity line (the Kwid `hdc === null`; the Tesla and 4x4 `aids === null`).
+  - Commit: `feat(aids): brake LSD, ESP suspension in low range and hill descent control`
+
+### W8
+
+- [ ] **T14 — Params, panel, HUD, `L` key and touch chip** `[sonnet]`
+  - **Files:**
+    - `src/vehicle/params.ts`: `kind: 'select'`, `options`, `capability`; the `transferMode` select ("Tracción", group "Tren motriz"); `driveBias` capability `noTransfer`; aid toggles capability `aids`;
+    - `src/ui/panel.ts`: capability gating replaces `aidPanelEls`; the select control routes through `requestTransfer`; the `#transfer` badge; `#aid-hdc`; `#aid-espoff`; `#hud-notice` (2.5 s) with the R15/R16 Spanish copy;
+    - `index.html`: the markup;
+    - `src/main.ts`: `KeyL` → `cycleTransfer()`, the echo guard, the help line "L — tracción 2H / 4H / 4L";
+    - `src/ui/touchControls.ts`: the `transfer` chip in `TOUCH_CONTROL_KEYS`, `setCapabilities`, `TouchActions.onTransfer`, and gating reported in `__sim.touch()`;
+    - `scripts/launch-check.mjs` and the touch check script: Jimny controls visible, Kwid shows none of them, the chip hidden on desktop and visible on phone, no overlap with the steer, pedal and handbrake controls.
+  - **Work:** design §8.
+  - **Covers:** R15–R18, R45, R46, R59, R62, R63, R69.
+  - **Evidence:** `pnpm check:launch` and `pnpm check:touch` quoted, including the refusal notice text from a scripted 110 km/h `L` press; the parity line.
+  - Commit: `feat(ui): transfer selector, HDC toggle, HUD transfer and aid indicators, L key and touch chip`
+
+### W9
+
+- [ ] **T15 — Calibration against the J bands** `[opus]`
+  - **Files:**
+    - `src/vehicle/cars.ts`: Jimny data only;
+    - `scripts/physics-smoke.ts`: tighten J3, J5, J9, J11–J16, J19 and J22 from "measured" to "asserted".
+  - **Work:**
+    - Tune within the design §2.2 / §3.8 / §4 ranges: torque curve below 3000 rpm ± 5 %, `dragArea` up to ≈ 1.40 (an ADR note in the D20 style if it is above 1.30), springs, `springBase`, travel and stops, `steerLock`, `tireMu`, ESP `muRef`, the HDC gains and `engineBrakePerKrpm`.
+    - Record every final value with the band it closes.
+  - **Covers:** R3, R10, R11, R21, R22, R31–R36, R39, R44, J2–J5, J9, J11–J17, J19, J22.
+  - **Evidence:** every J line quoted. The parity line holds because these are Jimny-data-only changes.
+  - Commit: `tune(e2-s8): calibrate Jimny against the J acceptance bands`
+
+### W10
+
+- [ ] **T16 — Determinism, allocation tripwire, cost and final parity** `[sonnet]`
+  - **Files:**
+    - `scripts/physics-smoke.ts`: J24, the J24 teeth check (hashes vary along the run), J26 final and J27;
+    - `scripts/zero-alloc-workload.ts`: `runJimnyWorkload`, 9000 gauntlet substeps with every Jimny feature active: transfer changes, governor, HDC, ABS, LSD, the ramp articulation;
+    - `scripts/zero-alloc-scan.ts`: any missing regions.
+  - **Work:** design §10 item 4 and §11.1. The D8 Tesla workload and the K22 Kwid workload stay untouched.
+  - **Covers:** R64–R67, J24–J27.
+  - **Evidence:**
+    - J24 hash lists equal;
+    - Layer B Δ = 0 B × 3 for all three workloads;
+    - J27 quoted with both medians;
+    - all goldens bit-exact.
+  - Commit: `test(e2-s8): Jimny determinism, allocation tripwire, cost bound and final parity lock`
+
+### W11
+
+- [ ] **T17 — Full gate** `[sonnet]`
+  - Files: `docs/spec.md` (R70 amendment: a 4-car roster, the Jimny capabilities, and the Jimny rows in the requirement tables), plus fixes only if a suite fails.
+  - Work:
+    - run `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm check:launch`, `pnpm check:touch` and `./scripts/validate.sh` (full, not `--staged`) on a clean tree;
+    - confirm `dist/` has no `.blend` or `.map` and the Jimny GLBs are lazy (no boot fetch while the Kwid is active).
+  - Covers: R68–R71.
+  - Evidence: each command's summary output quoted.
+  - Commit: `docs(e2-s8): amend product spec for the Jimny and record full-gate evidence`
+
+### W12
+
+- [ ] **T18 — Bookkeeping, validator and functional-review hand-off** `[haiku]`
+  - Files:
+    - `docs/backlog.md`: E2-S8 stays `in progress`, with evidence links;
+    - this file: checkboxes and evidence;
+    - `docs/decisions.md`: only for decisions taken during implementation, such as a D20-style drag note from T15 or a coordinator budget note.
+  - Work: hand the branch to the `validator` role (`.opencode/agents/validator.md`) with pointers to the spec, design, this file and the T16/T17 evidence.
+  - Stakeholder functional review, on `pnpm dev` and on a phone via LAN:
+    - **Jimny:** feel and roll; 4L crawl; transfer UX (key, chip, selector, notices); HDC; look (five views, articulating axles, black-roof decision via `visual.blackRoof`); sound versus the Kwid; HUD.
+    - **Other cars:** the Tesla, 4x4 and Kwid spot-checked as unchanged.
+  - E2-S8 becomes `done` only after both reports and the merge per hard rule 7.
+  - Covers: R70 (traceability), Done gate.
+  - Evidence: `./scripts/validate.sh` quoted.
+  - Commit: `docs(e2-s8): backlog evidence and task completion; hand off to validation`
