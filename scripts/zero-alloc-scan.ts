@@ -69,6 +69,7 @@ const REGIONS: Region[] = [
   { file: 'src/vehicle/drivetrain.ts', method: 'Drivetrain.nextGearForce', pattern: /^  private nextGearForce\(/m },
   { file: 'src/vehicle/drivetrain.ts', method: 'splitAxleTorqueInto', pattern: /^export function splitAxleTorqueInto\(/m },
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.step', pattern: /^  step\(/m },
+  { file: 'src/vehicle/suspension.ts', method: 'stopForceFor', pattern: /^export function stopForceFor\(/m },
   { file: 'src/render/cameraRig.ts', method: 'CameraRig.apply', pattern: /^  apply\(/m },
   { file: 'src/render/carMesh.ts', method: 'CarMesh.update', pattern: /^  update\(/m },
   { file: 'src/render/carMesh.ts', method: 'CarMesh.updateArm', pattern: /^  private updateArm\(/m },

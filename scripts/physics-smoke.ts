@@ -10,7 +10,7 @@
  */
 import * as THREE from 'three';
 import { ParamStore } from '../src/vehicle/params';
-import { CAR_ORDER, CARS, type CarSpec, type CarId, type EngineSpec, type GearboxSpec } from '../src/vehicle/cars';
+import { CAR_ORDER, CARS, LEGACY_TRAVEL, LEGACY_RIGID, type CarSpec, type CarId, type EngineSpec, type GearboxSpec } from '../src/vehicle/cars';
 import { E2S2_PARITY, E2S2_KWID_BASELINE } from './fixtures/e2s2-parity';
 import { E2S8_KWID_PARITY, E2S8_KWID_K_SNAPSHOT } from './fixtures/e2s8-parity';
 import { writeFileSync } from 'node:fs';
@@ -1995,6 +1995,8 @@ console.log('\n▶ Synthetic fourth car: one data entry suffices (T7)');
       rear: { lateral: 0.98, height: 0.76, axleOffset: 0.07 },
       tireWidthFactor: 1.37,
       kinematics: { front: FRONT_KINEMATICS, rear: REAR_KINEMATICS },
+      travel: LEGACY_TRAVEL,
+      rigid: LEGACY_RIGID,
     },
     visual: {
       bodyBuilder: 'offroad',

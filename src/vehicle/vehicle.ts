@@ -17,16 +17,23 @@
  */
 import * as THREE from 'three';
 import type { ParamStore } from './params';
-import { CARS, LEGACY_BRAKES, LEGACY_TIRE, chassisVectors, type CarId, type CarSpec } from './cars';
+import {
+  CARS,
+  LEGACY_BRAKES,
+  LEGACY_DIFF,
+  LEGACY_TIRE,
+  chassisVectors,
+  type CarId,
+  type CarSpec,
+  type TravelSpec,
+} from './cars';
 import { DriverAids } from './aids';
 import { Drivetrain, splitAxleTorqueInto, type DrivetrainConfig, type WheelTorques } from './drivetrain';
 import { tireForces, type TireConfig, type TireForces } from './tire';
 import {
-  BUMP_LIMIT,
-  DROOP_LIMIT,
   camberAt,
   damperForce,
-  stopForce,
+  stopForceFor,
   wheelRateAt,
   type AxleKinematics,
 } from './suspension';
@@ -204,6 +211,8 @@ export interface CornerSpec {
   /** Fuerza estática del muelle [N] (precarga). */
   staticLoad: number;
   kin: AxleKinematics;
+  /** Travel limits and stops of this corner's axle (E2-S8 design §3.5). */
+  travel: TravelSpec;
 }
 
 export interface CornerState {
@@ -319,6 +328,8 @@ export function buildCornerDefs(
   const r = spec.suspension.rear;
   const kinF = spec.suspension.kinematics.front;
   const kinR = spec.suspension.kinematics.rear;
+  const travF = spec.suspension.travel.front;
+  const travR = spec.suspension.travel.rear;
   return [
     {
       index: 0,
@@ -331,6 +342,7 @@ export function buildCornerDefs(
       wheelInertia: spec.wheelInertiaFront,
       staticLoad: loadF,
       kin: kinF,
+      travel: travF,
     },
     {
       index: 1,
@@ -343,6 +355,7 @@ export function buildCornerDefs(
       wheelInertia: spec.wheelInertiaFront,
       staticLoad: loadF,
       kin: kinF,
+      travel: travF,
     },
     {
       index: 2,
@@ -355,6 +368,7 @@ export function buildCornerDefs(
       wheelInertia: spec.wheelInertiaRear,
       staticLoad: loadR,
       kin: kinR,
+      travel: travR,
     },
     {
       index: 3,
@@ -367,6 +381,7 @@ export function buildCornerDefs(
       wheelInertia: spec.wheelInertiaRear,
       staticLoad: loadR,
       kin: kinR,
+      travel: travR,
     },
   ];
 }
@@ -437,6 +452,18 @@ export class Vehicle {
   private handbrakeTorque = LEGACY_BRAKES.handbrakeTorque;
   /** Longitudinal friction scale of the active car (`CarSpec.tire`), mirrored into `cornerTireCfg`. */
   tireMuLongScale = LEGACY_TIRE.muLongScale;
+  /** Axle differential lock factors (`CarSpec.differential`), baked on the cold path. */
+  private diffFront = LEGACY_DIFF.front;
+  private diffRear = LEGACY_DIFF.rear;
+  /** A/T per-surface grip (`CarSpec.tire.surfaceGrip`): baked flag and factors. */
+  private hasSurfaceGrip = false;
+  private gripDirt = 1;
+  private gripGrass = 1;
+  /** `CarSpec.chassis.translationalMass === 'total'` (E2-S8 design §3.7). */
+  private translationalTotal = false;
+  /** Total and unsprung mass [kg] of the active car (translational split only). */
+  private totalMass = CAR_MASS;
+  private unsprungTotal = 2 * UNSPRUNG_FRONT + 2 * UNSPRUNG_REAR;
 
   // --- acumuladores ---
   private readonly forceAccum = new THREE.Vector3();
@@ -558,6 +585,15 @@ export class Vehicle {
     this.brakeShareRear = spec.brakes.shareRear;
     this.handbrakeTorque = spec.brakes.handbrakeTorque;
     this.tireMuLongScale = spec.tire.muLongScale;
+    this.diffFront = spec.differential.front;
+    this.diffRear = spec.differential.rear;
+    const grip = spec.tire.surfaceGrip;
+    this.hasSurfaceGrip = grip !== null;
+    this.gripDirt = grip !== null ? grip.dirt : 1;
+    this.gripGrass = grip !== null ? grip.grass : 1;
+    this.translationalTotal = spec.chassis.translationalMass === 'total';
+    this.totalMass = spec.mass;
+    this.unsprungTotal = 2 * spec.unsprungFront + 2 * spec.unsprungRear;
     this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius, spec.mass);
     for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
@@ -836,6 +872,7 @@ export class Vehicle {
       this.cornerStates[1].wheelOmega,
       this.driveTorques,
       0,
+      this.diffFront,
     );
     splitAxleTorqueInto(
       driveTorque * (1 - frontShare),
@@ -843,6 +880,7 @@ export class Vehicle {
       this.cornerStates[3].wheelOmega,
       this.driveTorques,
       2,
+      this.diffRear,
     );
 
     // Freno motor por rueda: sigue el mismo camino que el par motriz (solo
@@ -855,6 +893,7 @@ export class Vehicle {
       this.cornerStates[1].wheelOmega,
       this.engineBrakeTorques,
       0,
+      this.diffFront,
     );
     splitAxleTorqueInto(
       dtv.engineBrakeTorque * (1 - frontShare),
@@ -862,6 +901,7 @@ export class Vehicle {
       this.cornerStates[3].wheelOmega,
       this.engineBrakeTorques,
       2,
+      this.diffRear,
     );
 
     const brakeBase = (this.reversing ? 0 : input.brake) * this.brakeMaxTorque * P.brakeStrength;
@@ -906,7 +946,13 @@ export class Vehicle {
       {
         const cfg = this.cornerTireCfg[i];
         cfg.loadSens = P.tireLoadSens;
-        cfg.mu = P.tireMu * surf.mu;
+        if (this.hasSurfaceGrip) {
+          // A/T tyres (E2-S8 design §5): per-surface grip on top of the shared table.
+          const k = surf.kind;
+          cfg.mu = P.tireMu * surf.mu * (k === 'dirt' ? this.gripDirt : k === 'grass' ? this.gripGrass : 1);
+        } else {
+          cfg.mu = P.tireMu * surf.mu;
+        }
       }
       this.vAttach
         .copy(this.velocity)
@@ -922,7 +968,7 @@ export class Vehicle {
       const kWheel = wheelRateAt(springRate, kin, st.s);
       const fSpring = kWheel * (st.s + preload) + c.staticLoad;
       const fDamper = damperForce(st.sdot, front ? fBump : rBump, front ? fRebound : rRebound, kin, st.s);
-      const fStop = stopForce(st.s);
+      const fStop = stopForceFor(st.s, c.travel);
       const arbRate = front ? fArbRate : rArbRate;
       const fArb = arbRate * (st.s - this.cornerStates[i ^ 1].s); // FL<->FR, RL<->RR
       const fSus = fSpring + fDamper + fStop + fArb;
@@ -970,11 +1016,12 @@ export class Vehicle {
       st.sdot += st.sddot * dt;
       st.s += st.sdot * dt;
 
-      if (st.s > BUMP_LIMIT) {
-        st.s = BUMP_LIMIT;
+      const travel = c.travel;
+      if (st.s > travel.bump) {
+        st.s = travel.bump;
         if (st.sdot > 0) st.sdot = 0;
-      } else if (st.s < DROOP_LIMIT) {
-        st.s = DROOP_LIMIT;
+      } else if (st.s < travel.droop) {
+        st.s = travel.droop;
         if (st.sdot < 0) st.sdot = 0;
       }
 
@@ -1171,7 +1218,25 @@ export class Vehicle {
     // llevan la suya propia en su ecuación vertical.
     this.forceAccum.y -= this.sprungMass * GRAVITY;
 
-    this.velocity.addScaledVector(this.forceAccum, dt / this.sprungMass);
+    if (this.translationalTotal) {
+      // Rigid-axle cars (E2-S8 design §3.7): the links carry the axles
+      // horizontally with the body, so only the component along body up
+      // (the axle heave is a separate DOF) moves the sprung mass alone; the
+      // rest moves the total mass, together with the unsprung masses' weight
+      // along those directions (the links carry it too, so a slope pulls the
+      // whole car with g·sinθ).
+      const up = this.upWorld;
+      const fUp = this.forceAccum.dot(up);
+      const muG = this.unsprungTotal * GRAVITY;
+      const gUp = -up.y * muG; // unsprung weight along body up (not carried by the body)
+      this.tmpA.copy(this.forceAccum).addScaledVector(up, -fUp);
+      this.tmpA.y -= muG;
+      this.tmpA.addScaledVector(up, -gUp);
+      this.velocity.addScaledVector(up, (fUp * dt) / this.sprungMass);
+      this.velocity.addScaledVector(this.tmpA, dt / this.totalMass);
+    } else {
+      this.velocity.addScaledVector(this.forceAccum, dt / this.sprungMass);
+    }
     this.position.addScaledVector(this.velocity, dt);
 
     // Rotacional en el frame del cuerpo: I·ω̇ = τ - ω × (I·ω)

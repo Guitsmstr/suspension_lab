@@ -9,6 +9,8 @@
  *   - el camber cambia con el recorrido (camber gain)
  *   - la altura del centro de rollo fija el brazo de momento lateral
  */
+import type { TravelSpec } from './cars';
+
 export interface AxleKinematics {
   /** Relación recorrido-muelle / recorrido-rueda en la posición estática. */
   motionRatio: number;
@@ -107,6 +109,24 @@ export function stopForce(s: number): number {
   if (s < DROOPSTOP_START) {
     const x = s - DROOPSTOP_START; // negativo -> fuerza negativa (tira de la rueda)
     return STOP_STIFFNESS * x * Math.abs(x);
+  }
+  return 0;
+}
+
+/**
+ * Per-car twin of `stopForce` (E2-S8 design §3.5): the same expression shape
+ * with the stop starts and stiffness read from `travel`. With the legacy
+ * travel data (the constants above) it performs the same operations on the
+ * same doubles, so the result is bit-identical.
+ */
+export function stopForceFor(s: number, travel: TravelSpec): number {
+  if (s > travel.bumpStopStart) {
+    const x = s - travel.bumpStopStart;
+    return travel.stopStiffness * x * Math.abs(x);
+  }
+  if (s < travel.droopStopStart) {
+    const x = s - travel.droopStopStart; // negative -> negative force (pulls the wheel)
+    return travel.stopStiffness * x * Math.abs(x);
   }
   return 0;
 }
