@@ -12,6 +12,8 @@ import * as THREE from 'three';
 import { ParamStore } from '../src/vehicle/params';
 import { CAR_ORDER, CARS, type CarSpec, type CarId, type EngineSpec, type GearboxSpec } from '../src/vehicle/cars';
 import { E2S2_PARITY, E2S2_KWID_BASELINE } from './fixtures/e2s2-parity';
+import { E2S8_KWID_PARITY, E2S8_KWID_K_SNAPSHOT } from './fixtures/e2s8-parity';
+import { writeFileSync } from 'node:fs';
 import { Vehicle, buildCornerDefs, type TerrainSampler } from '../src/vehicle/vehicle';
 import { Terrain } from '../src/world/terrain';
 import { ObstacleField } from '../src/world/obstacles';
@@ -75,10 +77,21 @@ interface Input {
 
 let failures = 0;
 
+/**
+ * E2-S8 T1 (R66, J26): every printed Kwid K-series line (`K1`…`K22`, checks,
+ * bands and info) is recorded so the run can be compared with the story-start
+ * snapshot in `fixtures/e2s8-parity.ts`.
+ */
+const K_LINES: string[] = [];
+function print(line: string): void {
+  console.log(line);
+  if (/^\s*\[[^\]]+\] K\d/.test(line)) K_LINES.push(line.trim());
+}
+
 function check(name: string, ok: boolean, detail = ''): void {
   const mark = ok ? 'PASS' : 'FAIL';
   if (!ok) failures++;
-  console.log(`  [${mark}] ${name}${detail ? ` — ${detail}` : ''}`);
+  print(`  [${mark}] ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
 function isFiniteVehicle(v: Vehicle): boolean {
@@ -279,6 +292,51 @@ scenario('E2-S2 parity: Tesla/4x4 state hashes match the pre-story golden (R41)'
   }
   check('all 24 sequences hash bit-exactly', bad === 0 && total > 0, `${total} checkpoints, mismatches: ${firstBad.join(', ') || 'none'}`);
 });
+
+// ---------------------------------------------------------------- E2-S8 T1: Kwid golden (R66, J26)
+// Captured on the unmodified src/ tree before any E2-S8 shared-code change:
+//   --capture-e2s8 <file>  runs the whole suite and writes the Kwid hashes (the six
+//   parity sequences on flat and world terrain plus the K20 gauntlet) and every
+//   printed K1–K22 line to <file>. Without the flag both are asserted bit-exactly.
+const E2S8_CAPTURE_AT = process.argv.indexOf('--capture-e2s8');
+const E2S8_CAPTURE: string | null = E2S8_CAPTURE_AT >= 0 ? (process.argv[E2S8_CAPTURE_AT + 1] ?? null) : null;
+if (E2S8_CAPTURE_AT >= 0 && E2S8_CAPTURE === null) {
+  console.log('--capture-e2s8 needs an output path');
+  process.exit(1);
+}
+
+function kwidParityHashes(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const terr of ['flat', 'world'] as const) {
+    for (const seq of PARITY_SEQS) out[`kwid/${terr}/${seq}`] = parityRun('kwid', terr, seq);
+  }
+  const g: string[] = [];
+  runKwidGauntlet(makeKwidVehicle(), newKwidCov(), (veh) => { g.push(stateHash(veh)); });
+  out['kwid/gauntlet/k20'] = g;
+  return out;
+}
+
+const E2S8_CAPTURED_HASHES: Record<string, string[]> | null = E2S8_CAPTURE !== null ? kwidParityHashes() : null;
+
+if (E2S8_CAPTURE === null) {
+  scenario('E2-S8 parity: Kwid state hashes match the story-start golden (R66, J26)', () => {
+    const got = kwidParityHashes();
+    const keys = Object.keys(E2S8_KWID_PARITY);
+    let total = 0;
+    const firstBad: string[] = [];
+    for (const key of keys) {
+      const want = E2S8_KWID_PARITY[key];
+      const have = got[key] ?? [];
+      total += want.length;
+      let ok = have.length === want.length;
+      for (let i = 0; ok && i < want.length; i++) ok = have[i] === want[i];
+      if (!ok) firstBad.push(key);
+    }
+    const covered = keys.length === Object.keys(got).length && keys.length === 13;
+    check('all 12 Kwid sequences and the K20 gauntlet hash bit-exactly', covered && firstBad.length === 0 && total > 0,
+      `${keys.length} keys, ${total} checkpoints, mismatches: ${firstBad.join(', ') || 'none'}`);
+  });
+}
 
 // ---------------------------------------------------------------- 1. reposo
 scenario('Estabilización en reposo', (_p, terrain, v) => {
@@ -2289,7 +2347,7 @@ console.log('\n▶ E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9)');
   const FULL = { throttle: 1, brake: 0, steer: 0, handbrake: false };
   const band = (name: string, value: number, lo: number, hi: number, unit: string): void => {
     const ok = value >= lo && value <= hi;
-    console.log(`  [${ok ? 'IN  ' : 'T17 '}] ${name}: ${value.toFixed(2)} ${unit} (band ${lo}–${hi})`);
+    print(`  [${ok ? 'IN  ' : 'T17 '}] ${name}: ${value.toFixed(2)} ${unit} (band ${lo}–${hi})`);
   };
   const kwid = (): Vehicle => {
     const params = new ParamStore();
@@ -2448,7 +2506,7 @@ console.log('\n▶ E2-S2 T6: Kwid powertrain (K1 ratios, K2–K9)');
     check(`K9 post-upshift rpm settle ≤ cut + ramp + 0.05 = ${settleMax.toFixed(2)} s`,
       settle.length === 4 && settle.every((s) => s <= settleMax + 1e-9), settle.map((s) => s.toFixed(3)).join(' / ') + ' s');
     const kb = E2S2_KWID_BASELINE;
-    console.log(`  [info] K9 rpm rise in 1st (0–0.25 s): ${((rpm025 - ENG.idleRpm) / 0.25).toFixed(0)} rpm/s (pre-story ${kb.rpmRiseFirst.toFixed(0)}); ` +
+    print(`  [info] K9 rpm rise in 1st (0–0.25 s): ${((rpm025 - ENG.idleRpm) / 0.25).toFixed(0)} rpm/s (pre-story ${kb.rpmRiseFirst.toFixed(0)}); ` +
       `wheel ω @0.5 s ${spin05.map((w) => w.toFixed(2)).join('/')} (pre-story ${kb.wheelSpinUp.map((w) => w.toFixed(2)).join('/')}); ` +
       `0–100 pre-story ${kb.zeroTo100} s`);
   }
@@ -3102,6 +3160,38 @@ console.log('\n▶ E2-S2 T9: driver aids (K16 traction control, K17 ESP)');
  */
 export function countRoster(roster: readonly unknown[]): number {
   return roster.length;
+}
+
+// ---------------- E2-S8 T1: Kwid K1–K22 printed values vs the story-start snapshot (R66, J26) ----------------
+if (E2S8_CAPTURE !== null && E2S8_CAPTURED_HASHES !== null) {
+  const lines: string[] = [];
+  lines.push('// GENERATED by `pnpm exec vite build --ssr scripts/physics-smoke.ts --outDir .smoke &&');
+  lines.push('// node --predictable --expose-gc --allow-natives-syntax .smoke/physics-smoke.js --capture-e2s8 <file>`.');
+  lines.push('// Do not hand-edit and never re-capture (E2-S8 R66).');
+  lines.push('// Provenance: E2-S8 T1, captured 2026-12-08 on the unmodified src/ tree of commit bc1f1f3');
+  lines.push('// (story start; HEAD 3fabc8f only adds docs). Two captures were byte-identical.');
+  lines.push('// E2S8_KWID_PARITY keys: kwid/<flat|world>/<sequence> (one hash per 1 s, the E2S2_PARITY');
+  lines.push('// sequences) and kwid/gauntlet/k20 (the K20 aids gauntlet, one hash per 1 s).');
+  lines.push('export const E2S8_KWID_PARITY: Record<string, readonly string[]> = {');
+  for (const [key, hashes] of Object.entries(E2S8_CAPTURED_HASHES)) lines.push(`  '${key}': ${JSON.stringify(hashes)},`);
+  lines.push('};');
+  lines.push('');
+  lines.push('/** Every printed Kwid K1–K22 line of the story-start run (J26: identical reported values). */');
+  lines.push('export const E2S8_KWID_K_SNAPSHOT: readonly string[] = [');
+  for (const l of K_LINES) lines.push(`  ${JSON.stringify(l)},`);
+  lines.push('];');
+  writeFileSync(E2S8_CAPTURE, lines.join('\n') + '\n');
+  console.log(`\n▶ E2-S8 capture written to ${E2S8_CAPTURE}: ${Object.keys(E2S8_CAPTURED_HASHES).length} hash lists, ${K_LINES.length} K lines`);
+} else {
+  console.log('\n▶ E2-S8: Kwid K1–K22 printed values equal the story-start snapshot (R66, J26)');
+  const want = E2S8_KWID_K_SNAPSHOT;
+  const n = Math.max(want.length, K_LINES.length);
+  const diffs: string[] = [];
+  for (let i = 0; i < n; i++) {
+    if (want[i] !== K_LINES[i]) diffs.push(`#${i}: got ${JSON.stringify(K_LINES[i] ?? null)} want ${JSON.stringify(want[i] ?? null)}`);
+  }
+  check('every K line identical to the snapshot', want.length > 0 && diffs.length === 0,
+    `${K_LINES.length}/${want.length} lines${diffs.length > 0 ? `; first diff ${diffs[0]}` : ''}`);
 }
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
