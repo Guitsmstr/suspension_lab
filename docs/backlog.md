@@ -50,6 +50,9 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
   - Launch rpm stays at idle because there is no clutch-slip model. Consider a launch-rpm floor or a clutch-slip model.
   - Questions: physically faithful clutch slip (more DOF, higher cost) or a data-driven launch floor?
 
+- [ ] **E2-S8 · Suzuki Jimny (4th car)** · `in progress`
+  - 2026-12-08: stakeholder asked for a 4x4 as close as possible to a Suzuki Jimny (JB74, 4th gen), built by an Opus 5.5 high-effort agent. Added as a 4th car; the existing `Todoterreno 4x4` and its parity stay untouched. Scope: visual + physics + sound (K15B 1.5 engine, 5-speed manual + low-range transfer, rigid axles, AT tires, 2.25 m wheelbase, HUD). Branch `feat/e2-s8-suzuki-jimny`. Artifacts: `docs/specs/e2-s8-suzuki-jimny/`.
+  - Next: E2-S6 Kwid rear visual polish (stakeholder chose repaint + new materials over retopology).
 
 ## E3 — Technical debt (from the 2026-10-14 technical diagnosis · prioritized)
 

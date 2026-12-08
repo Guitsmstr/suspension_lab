@@ -84,3 +84,21 @@ Coordinator note (2026-11-22, T15 wheel budget): the T15 budget "at most 6 k tri
 ## D20 — Kwid drag area 0.80 compensates non-dissipative rolling resistance · 2026-11-22 · accepted
 
 The Kwid ships `dragArea` 0.80 (Cd ≈ 0.40 × ≈ 2.0 m²), above the 0.70–0.75 range of E2-S2 design §4.7 step 4 and the ≈ 0.74 envelope estimate. Context (T17 calibration, design §4.7 note): the shared rolling-resistance term in `src/vehicle/vehicle.ts` is subtracted from the tire `fx` and the wheel spin balance feeds `fx·R` back, so on a rolling wheel the slip absorbs it and it dissipates no energy (measured at vmax: drive force 918 N against drag 923 N, nothing for the 112 N of rolling resistance). Inside the §4.7 ranges K6 stays ≥ 159.8 km/h and K7 ≤ 18.3 s, so Kwid-only data absorbs the missing loss: CdA 0.80, `efficiency` 0.88 and the torque curve below 4000 rpm lowered by about 7 % (peak and K2 unchanged). Consequence: the value is a calibration stand-in, not a measured Cd. When E2-S3 (rolling resistance as a wheel torque) lands, the Kwid `dragArea` reverts to ≈ 0.74 (and the curve to the §2.3 shape) and K3/K6/K7 are re-calibrated. Rejected: fixing the shared rolling-resistance code inside E2-S2 (changes the Tesla/4x4 physics and the parity hashes; out of scope).
+
+## D21 — Suzuki Jimny JB74 as the 4th car; E2-S8 spec resolutions · 2026-12-08 · accepted
+
+The garage gains a 4th car, a Suzuki Jimny JB74 (2018+, 3-door, 1.5 K15B, 5-speed manual, ALLGRIP PRO part-time 4WD with low range, rigid axles front and rear). It is added to `CAR_ORDER` after the Kwid. The existing "Todoterreno 4x4" is not turned into a Jimny, and the Tesla, the 4x4 and the Kwid stay bit-exact. No existing parity fixture is re-captured; a Kwid golden is captured on the unmodified tree before any shared-code change (E2-S8 spec R66). The rigid-axle suspension, per-car differentials and travel limits, transfer coupling with low range, an idle governor and hill descent control are all new, opt-in, per-car capabilities in car data (D10). Cars that do not declare them take today's code path.
+
+Stakeholder resolutions (2026-12-08):
+1. The Jimny crawls at idle in 4L with no pedals, through a Jimny-only idle governor (R21).
+2. The body colour is Jungle Green; a black roof is optional (R51).
+3. The engine sound is synthesized only, with no new recordings (R57, D18 precedent).
+4. A/T 195/80 R15 tyres, instead of the OEM H/T fitment (R34).
+5. Transfer controls (R15–R17, R42, R44): the `L` key cycles 2H → 4H → 4L; one touch button; a "Tracción" panel selector; 4L only when stopped; 2H↔4H below 100 km/h; ESP suspended in 4L. HDC is off by default and holds 10 km/h in 4H and 5 km/h in 4L.
+
+Rejected:
+- Retuning the generic 4x4 into a Jimny. It breaks that car's parity and loses a distinct garage entry.
+- Faking rigid axles with zero camber gain on independent corners. That cannot reproduce axle roll, coaxial wheels or articulation.
+- A new engine recording. The stakeholder chose synthesis.
+
+From the E2-S8 spec (`docs/specs/e2-s8-suzuki-jimny/spec.md`).
