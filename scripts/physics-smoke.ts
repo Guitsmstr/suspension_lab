@@ -48,6 +48,8 @@ import { ENGINE_LOOPS } from '../src/audio/gameAudio';
 import { runZeroAllocWorkload, runKwidAidsWorkload, runKwidGauntlet, makeKwidVehicle, newKwidCov } from './zero-alloc-workload';
 import { makeJimnyVehicle, newJimnyCoverage, runJimnyGauntlet, runJimnyWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
+import { RETAINED_WORLD } from './fixtures/e2s12-retained-world';
+import { runRetainedWorldParity, type D9Workload } from './retained-world-parity';
 
 // El script se ejecuta con node, fuera del navegador
 declare const process: { exit(code: number): never; cwd(): string; argv: string[] };
@@ -1877,9 +1879,12 @@ console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
   let totalEvals = 0;
   let measured = 0;
   let breaches = 0;
-  const drive = (x: number, z: number, yaw: number, seconds: number, input: Input | ((t: number) => Input)): void => {
+  const drive = (x: number, z: number, yaw: number, seconds: number, input: Input | ((t: number) => Input)): D9Workload => {
     v.setSpawn(x, z, yaw);
     const n = Math.round(seconds / DT);
+    const startEvals = index.evals;
+    const startQueries = index.queries;
+    let peak = 0;
     for (let i = 0; i < n; i++) {
       const e0 = index.evals;
       const q0 = index.queries;
@@ -1894,7 +1899,9 @@ console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
       if (slots > maxQueries) maxQueries = slots;
       if (slots < minQueries) minQueries = slots;
       if (used > budget) breaches++;
+      if (used > peak) peak = used;
     }
+    return { spawn: { x, z, yaw }, steps: n, evals: index.evals - startEvals, queries: index.queries - startQueries, peak };
   };
   const monaco = trackSpawn(TRACKS.monaco);
   const baja = trackSpawn(TRACKS.baja);
@@ -1903,7 +1910,7 @@ console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
   drive(monaco.x, monaco.z, monaco.yaw, 3, { ...NO_INPUT, throttle: 0.6 });
   drive(baja.x, baja.z, baja.yaw, 3, { ...NO_INPUT, throttle: 0.6 });
   drive(interlagos.x, interlagos.z, interlagos.yaw, 3, (t) => ({ ...NO_INPUT, throttle: 0.5, steer: Math.sin(t * 0.8) * 0.3 }));
-  drive(stadium.x, stadium.z, stadium.yaw, 2, { ...NO_INPUT, throttle: 0.5 });
+  const stadiumD9 = drive(stadium.x, stadium.z, stadium.yaw, 2, { ...NO_INPUT, throttle: 0.5 });
   drive(GRASS_X, GRASS_Z, 0, 3, { ...NO_INPUT, throttle: 0.7 });
   drive(0, 0, 0, 2, { ...NO_INPUT, throttle: 0.5 });
   drive(-34, -16, Math.PI / 2, 2, { ...NO_INPUT, throttle: 0.35 });
@@ -1914,6 +1921,11 @@ console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
     `min=${minQueries} max=${maxQueries} slot queries/substep; 0 means the index is bypassed, 9+ a wiring revert`);
   check('legacy baseline exceeds budget (test has teeth)', before > budget,
     `before=${before} vs budget=${budget}`);
+  const want = RETAINED_WORLD.d9;
+  const pinned = drive(want.spawn.x, want.spawn.z, want.spawn.yaw, 2, { ...NO_INPUT, throttle: 0.5 });
+  check('E2-S12 pinned legacy Stadium D9 workload matches original counters',
+    JSON.stringify(stadiumD9) === JSON.stringify(want) && JSON.stringify(pinned) === JSON.stringify(want),
+    `${pinned.steps} substeps, ${pinned.evals} candidate visits, ${pinned.queries} queries, peak ${pinned.peak}/substep`);
   // R5: a moved car observes the new surface next substep (no stale memo).
   v.setSpawn(monaco.x, monaco.z, monaco.yaw);
   run(v, 1, NO_INPUT);
@@ -4743,6 +4755,10 @@ if (E2S8_CAPTURE !== null && E2S8_CAPTURED_HASHES !== null) {
   check('every K line identical to the snapshot', want.length > 0 && diffs.length === 0,
     `${K_LINES.length}/${want.length} lines${diffs.length > 0 ? `; first diff ${diffs[0]}` : ''}`);
 }
+
+// Run after the legacy heap and timing checks; scenery loading is cold and asynchronous.
+console.log('\n▶ E2-S12: retained-world compatibility');
+await runRetainedWorldParity(check);
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
 process.exit(failures === 0 ? 0 : 1);
