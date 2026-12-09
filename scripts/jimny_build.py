@@ -522,11 +522,14 @@ def accessories():
     for y in (0.04,0.39,0.74,1.09,1.44):
         rail([(-0.65,y,1.81),(0.65,y,1.81)], 0.015)
 
-    for x in (0.395,0.64):
-        rail([(x,1.79,0.96),(x,1.875,0.96),(x,1.90,0.985),
-              (x,1.90,1.74),(x,1.88,1.79),(x,1.83,1.82),(x,1.70,1.82)], 0.018)
+    # Fixed right rear quarter: keep both feet forward of the gate plane.
+    # Return the rails into the right rack perimeter, not onto the gate.
+    for y in (1.48, 1.725):
+        rail([(-0.73,y,0.96),(-0.81,y,0.96),(-0.835,y,0.985),
+              (-0.835,y,1.74),(-0.815,y,1.79),(-0.765,y,1.82),
+              (-0.65,min(y,1.66),1.82)], 0.018)
     for h in (1.01,1.24,1.47,1.70):
-        rail([(0.395,1.90,h),(0.64,1.90,h)], 0.014)
+        rail([(-0.835,1.48,h),(-0.835,1.725,h)], 0.014)
 
     # Wing-mounted intake follows the rake and tumblehome of the right pillar.
     rail([(-0.726,-0.72,1.04),(-0.76,-0.67,1.09),(-0.76,-0.43,1.135),
