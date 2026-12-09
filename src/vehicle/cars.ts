@@ -118,9 +118,10 @@ export interface ChassisSpec {
    */
   translationalMass: 'sprung' | 'total';
 }
-export type BodyBuilder = 'sport' | 'offroad';
+export type BodyBuilder = 'sport' | 'offroad' | 'jimny';
 export type WheelStyle = 'spokes-lip' | 'steel-lugs';
-export type ShellAttach = 'raw' | 'sport' | 'kwid';
+/** `fitted`: body + wheels (+ rigid axles) shell (E2-S8 T10); `kwid` is its alias. */
+export type ShellAttach = 'raw' | 'sport' | 'kwid' | 'fitted';
 export interface ShellStep {
   loader: string;
   attach: ShellAttach;
@@ -997,16 +998,16 @@ export const CARS: Record<CarId, CarSpec> = {
       rigid: JIMNY_RIGID,
     },
     visual: {
-      // Interim: the 4x4's procedural body until the Jimny shell lands (T10).
-      bodyBuilder: 'offroad',
+      // Procedural Jimny (R55 fallback) until the fitted shell attaches (T10).
+      bodyBuilder: 'jimny',
       wheelStyle: 'steel-lugs',
-      paint: 0x3f5b3a, // Jungle Green placeholder (T10 takes the model's `Paint` sRGB)
+      paint: 0x475e37, // Jungle Green, the model's `Paint` sRGB (scripts/jimny_build.py, R51)
       rimColor: 0x3a3f45,
       springLen: 0.44,
       suspHardY: 0.3,
-      bodyShiftZ: 0,
-      shellChain: [],
-      blackRoof: false,
+      bodyShiftZ: 0, // the shell's arches already sit on the physical hubs
+      shellChain: [{ loader: 'loadJimnyShell', attach: 'fitted' }],
+      blackRoof: false, // two-tone roof decided at the functional review (R51)
     },
     engineLoop: 'engine_kwid_loop', // CC0 4-cylinder recording (design §7, D21)
     engine: JIMNY_ENGINE,

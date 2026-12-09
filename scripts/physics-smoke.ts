@@ -2052,7 +2052,7 @@ console.log('\n▶ Synthetic fourth car: one data entry suffices (T7)');
   }
   check('every shipped chain step resolves via REGISTRY/ATTACH', shippedChainsResolve);
   check('synth registry maps cover all attach kinds',
-    'raw' in ATTACH && 'sport' in ATTACH && 'kwid' in ATTACH);
+    'raw' in ATTACH && 'sport' in ATTACH && 'kwid' in ATTACH && 'fitted' in ATTACH);
   check('synth sentinel scalars read back',
     SYNTH.visual.springLen === 0.99 && SYNTH.visual.suspHardY === 0.99 &&
     SYNTH.visual.paint === 0x123456 && SYNTH.visual.rimColor === 0x654321 &&
@@ -3414,7 +3414,7 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
   // ground height under the ramp wheel when any tyre first drops below 5 %
   // of its static load; the opposite same-axle wheel must droop vs the body.
   // In 4H so the climb is not traction-limited.
-  const rampLift = (wheel: 0 | 2): { lift: number; opp: number; who: number } => {
+  const rampLift = (wheel: 0 | 2): { lift: number; opp: number; who: number; v: Vehicle } => {
     const probe = jimnyOn(FLAT_TERRAIN);
     run(probe, 2, NO_INPUT);
     const xc = probe.corners[wheel].x;
@@ -3446,7 +3446,7 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
         break;
       }
     }
-    return { lift, opp, who };
+    return { lift, opp, who, v };
   };
   {
     const f = rampLift(0);
@@ -3458,6 +3458,35 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
       r.lift >= 0.38 && r.lift <= 0.5, `${(r.lift * 1000).toFixed(0)} mm (first unloaded ${names[r.who] ?? 'none'})`);
     check('J12 the opposite same-axle wheel droops vs the body', f.opp < -0.02 && r.opp < -0.02,
       `FR s ${(f.opp * 1000).toFixed(0)} mm, RR s ${(r.opp * 1000).toFixed(0)} mm`);
+
+    // Visual sync (T10, design §9.5): at the J12 full-articulation poses the
+    // posed axle's hub stations (±track/2 on its local axis) stay on the wheel
+    // pivots ± 5 mm; render only (the physics state is just read).
+    let endErr = 0, maxRoll = 0, axlesBuilt = true;
+    const tip = new THREE.Vector3();
+    for (const pose of [f.v, r.v]) {
+      const car = new CarVisual('jimny');
+      car.update(pose, 0, 1);
+      for (const a of [0, 1] as const) {
+        const g = car.axleVisuals[a];
+        if (!g) { axlesBuilt = false; continue; }
+        g.updateMatrix();
+        maxRoll = Math.max(maxRoll, Math.abs(g.rotation.z));
+        for (const k of [0, 1] as const) {
+          const w = car.wheels[2 * a + k].pivot.position;
+          tip.set(k === 0 ? -JM.track / 2 : JM.track / 2, 0, 0).applyMatrix4(g.matrix);
+          endErr = Math.max(endErr, tip.distanceTo(w));
+        }
+      }
+    }
+    check('Visual sincronizado (Jimny): los tubos de los ejes rígidos llegan a los bujes ± 5 mm en la pose J12',
+      axlesBuilt && endErr <= 0.005,
+      `max error ${(endErr * 1000).toFixed(3)} mm at axle roll up to ${(maxRoll * 180 / Math.PI).toFixed(1)}°`);
+    const noAxles = (['sport', 'offroad', 'kwid'] as const).every((id) => {
+      const cv = new CarVisual(id);
+      return cv.axleVisuals[0] === null && cv.axleVisuals[1] === null;
+    });
+    check('Tesla, 4x4 and Kwid build no axle visuals (D10 gating)', noAxles);
   }
 
   // J13 (R24, R29): settled housing clearance (and at ≈ 4° roll); approach,

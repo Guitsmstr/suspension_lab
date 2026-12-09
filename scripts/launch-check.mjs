@@ -89,13 +89,13 @@ await page.screenshot({ path: `${OUT}/02-loaded.png` });
 // E3-S5 R9/R10: fixture coche → URLs de modelo — mapa loader→URL en
 // `src/render/sportBody.ts:14-20`, cadenas por coche en `src/vehicle/cars.ts`
 // (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster de 4 (E2-S8 R68);
-// la comprobación de cobertura falla en cerrado si aparece un id nuevo. El
-// Jimny es procedural hasta que llegue su cáscara (E2-S8 T10).
+// la comprobación de cobertura falla en cerrado si aparece un id nuevo.
+// Jimny: fitted shell (E2-S8 T10); its procedural body is only the R55 fallback.
 const CAR_MODEL_URLS = {
   sport: ['/assets/cars/tesla.glb', '/assets/cars/sport.glb'],
   offroad: [],
   kwid: ['/assets/cars/kwid_body.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
-  jimny: [],
+  jimny: ['/assets/cars/jimny_body.glb', '/assets/cars/jimny_wheels.glb'],
 };
 
 // --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---

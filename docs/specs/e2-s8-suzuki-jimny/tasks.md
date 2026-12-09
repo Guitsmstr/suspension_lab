@@ -325,6 +325,17 @@ Rebase conflicts in those files are mechanical.
     - the Kwid shell unchanged (launch Kwid model check green);
     - the parity line (render only, so hashes are trivially equal).
   - Commit: `feat(render): Jimny fitted shell, procedural fallback and articulated axles`
+  - Done 2026-12-09 (evidence):
+    - Tooling: the Blender MCP was unreachable (`Could not connect to Blender at localhost:9876`); every step ran headless with `Blender 5.0.1 -b --factory-startup`. The body was rebuilt after the spare fix (D33): `READBACK length (no spare) 3.4935  with spare 3.6540` · `READBACK approach 38.22 deg  breakover 28.89 deg (low point y -0.100 h 0.2805)  departure 49.07 deg (bumper)  49.07 deg (incl. spare)`.
+    - GLB inspection (`scripts/jimny_export.py`):
+      - `INSPECT jimny_body.glb  333928 bytes  nodes 15  triangles 9434` · `nodes ['Body', 'Bonnet', 'BumperFront', 'BumperRear', 'Cabin', 'DripRails', 'Flares', 'Glass', 'Grille', 'Lamps', 'Plates', 'Spare', 'SpareCover', 'Trim', 'Underbody']` · `materials ['Black', 'Glass', 'Lamp', 'LampRed', 'Paint', 'Plate', 'Roof', 'Tyre']` · `images 0  textures 0` · `branding/text nodes: none` · `bounds x -0.9250..0.9250  y -0.3695..1.0700  z -2.0355..1.6185` · `height 1.7200 above ground (R48 1.720)  length incl. spare 3.6540 (R48 3.645)`; the width over the flares is 1.6450 (T3 read-back; the 1.85 m box includes the mirrors).
+      - `INSPECT jimny_wheels.glb  322148 bytes  nodes 10  triangles 20024` · `materials ['AxleBlack', 'Rim', 'Tyre']` · `branding/text nodes: none` · `Axle_F origin (glTF) [1.0125, -0.315, 0]  housing bottom 0.1250 below the axle centre` · `Axle_R origin (glTF) [-1.2375, -0.315, 0]  housing bottom 0.1250 below the axle centre`.
+      - `INSPECT total payload 656076 bytes (0.656 MB, budget 1.6 MB)`.
+    - Smoke: `[PASS] Visual sincronizado (Jimny): los tubos de los ejes rígidos llegan a los bujes ± 5 mm en la pose J12 — max error 0.000 mm at axle roll up to 9.3°` · `[PASS] Tesla, 4x4 and Kwid build no axle visuals (D10 gating)`.
+    - Parity line: `[PASS] all 24 sequences hash bit-exactly — 132 checkpoints, mismatches: none` · `[PASS] all 12 Kwid sequences and the K20 gauntlet hash bit-exactly — 13 keys, 96 checkpoints, mismatches: none` · `[PASS] e3-s1 rep 1: paridad dorada — peorΔpos=0.00e+0 m` (reps 2 and 3 the same) · `[PASS] K22 kwid rep 1: heap delta cero — Δ=0 B, 9000 subpasos` (× 3) · `[PASS] every K line identical to the snapshot — 71/71 lines` · `✅ TODAS LAS PRUEBAS PASAN`.
+    - `pnpm check:launch`: `[PASS] carrocería presente (kwid) — externa=true piezas=1` · `[PASS] carrocería presente (jimny) — externa=true piezas=1` · `[PASS] al primer fotograma ningún modelo inactivo se ha traído (R9)` · `[PASS] sin errores de consola ni de página — limpio` · `✅ LANZAMIENTO VALIDADO`. `dist/` holds no `.blend` and no `.map`.
+    - In-game screenshots (scratchpad, for the functional review): front ¾, rear ¾, side, plus low rear and front frames paused on Baja Whoops with the rear axle rolled 8.4° (`pose {"frontRollDeg":-2.5,"rearRollDeg":-8.37,...}`, zero console errors).
+    - Decisions (D33): the spare moved forward 5 cm so it clears the 49° line (geometry, not a physics contact); the axle holder is stretched along its axis to the hub distance. `visual.blackRoof` stays `false` (the shell's `Roof` and the fallback roof recolour to `#1C1D1E` when `true`).
 
 ### W6
 

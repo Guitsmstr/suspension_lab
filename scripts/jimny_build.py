@@ -631,7 +631,11 @@ def build_body():
     objs.append(pl.build())
 
     # --- Spare wheel on the side-hinged tailgate, with a half cover --------
-    sc = (0.0, 1.9675, Z(1.245))
+    # Centre 0.1175 m behind the tailgate skin (2 cm gap to the door): the
+    # rear-most tread lands at y = 2.015, giving 3.65 m with the spare (R48
+    # 3.645) and keeping the spare above the 49 deg departure line (design
+    # 9.2 item 1; T10 decision: geometry, not an extra physics contact).
+    sc = (0.0, 1.9175, Z(1.245))
     spare = Part("Spare").add(tyre_geometry(sc), "Tyre").build()
     set_smooth(spare, 40)
     objs.append(spare)
