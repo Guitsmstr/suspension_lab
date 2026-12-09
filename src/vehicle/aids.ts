@@ -107,7 +107,7 @@ export class DriverAids {
   hdcInteg = 0;
   /** Seconds since HDC last intervened (0 while active; Infinity = never). */
   hdcIdle = Infinity;
-  /** HDC per-wheel pressure factor below the ABS speed floor (slip cap). */
+  /** HDC per-wheel pressure factor when ABS is unavailable (slip cap). */
   readonly hdcPressure = new Float64Array(4);
   /** Hill-descent-control data of the car; null = none (every HDC branch skipped). */
   readonly hdcSpec: HdcSpec | null;
@@ -436,30 +436,36 @@ export class DriverAids {
   /**
    * Per wheel, before the brake integration. `pedalTorque` is the driver's
    * service-brake torque on this wheel (handbrake excluded: it stays
-   * unmodulated), `kappa` the instantaneous slip ratio, `vLong` the wheel's
-   * longitudinal ground speed [m/s]. Returns the brake torque to apply.
+   * unmodulated), `hdcTorque` the separate HDC request, `hdcLimit` its one-step
+   * torque ceiling without ABS, `kappa` the instantaneous slip ratio, and
+   * `vLong` the wheel's longitudinal ground speed [m/s].
    *
    * ABS (design §5.2): per-wheel two-threshold hysteresis pressure modulator.
    * Braking slip beyond `lockSlip` dumps pressure at `releaseRate`; slip back
    * inside `reapplySlip` rebuilds it at `applyRate`; in between it holds.
    */
-  wheelBrake(i: number, dt: number, pedalTorque: number, kappa: number, vLong: number, alpha: number, load: number): number {
+  wheelBrake(
+    i: number, dt: number, pedalTorque: number, kappa: number, vLong: number, alpha: number, load: number,
+    hdcTorque = 0, hdcLimit = Infinity,
+  ): number {
     this.slipPrev[i] = kappa;
     this.alphaPrev[i] = alpha;
     this.loadPrev[i] = load;
     const abs = this.spec.abs;
-    let p = this.absPressure[i];
-    if (this.hdcPedal > 0 && pedalTorque > 0 && Math.abs(vLong) < abs.minSpeed) {
-      // HDC slip cap below the ABS floor (E2-S8 §6.3, J22): the same
-      // two-threshold modulator around `slipCap`, so a crawl never locks.
-      const cap = this.hdcSpec!.slipCap;
+    const absAvailable = this.absOn && Math.abs(vLong) >= abs.minSpeed;
+    const hdc = this.hdcSpec;
+    if (hdc !== null && hdcTorque > 0 && !absAvailable) {
+      // HDC protects its own request even with ABS off or below its speed floor.
       const slip = vLong >= 0 ? kappa : -kappa;
       let h = this.hdcPressure[i];
-      if (slip < -cap) h = Math.max(0, h - abs.releaseRate * dt);
-      else if (slip > -0.5 * cap) h = Math.min(1, h + abs.applyRate * dt);
+      if (slip < -hdc.slipCap) h = Math.max(0, h - abs.releaseRate * dt);
+      else if (slip > -0.5 * hdc.slipCap) h = Math.min(1, h + abs.applyRate * dt);
       this.hdcPressure[i] = h;
-      p = h;
-    } else if (!this.absOn || pedalTorque <= 0 || Math.abs(vLong) < abs.minSpeed) {
+      hdcTorque = Math.min(hdcTorque * h, hdcLimit);
+    }
+    const serviceTorque = hdcTorque > pedalTorque ? hdcTorque : pedalTorque;
+    let p = this.absPressure[i];
+    if (!absAvailable || serviceTorque <= 0) {
       p = 1;
     } else {
       // Braking slip is negative in the direction of travel.
@@ -469,7 +475,7 @@ export class DriverAids {
       if (p < ABS_ACTIVE_PRESSURE) this.absActive = true;
     }
     this.absPressure[i] = p;
-    return pedalTorque * p + this.hsaWheelTorque + this.tcsBrake[i] + this.espBrake[i];
+    return serviceTorque * p + this.hsaWheelTorque + this.tcsBrake[i] + this.espBrake[i];
   }
 
   /** Once per substep, after the corner loop: advances the ABS timer (TCS and ESP advance in `preDrive`). */

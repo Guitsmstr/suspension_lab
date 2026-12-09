@@ -171,3 +171,9 @@ The R41 brake LSD reuses the TCS brake path, but applies it only to excess drive
 ## D38 — Procedural Jimny fallback dimensions are car data · 2026-12-09 · accepted
 
 The fallback uses CarSpec for ground height, axle stations, tyre radius, body proportions and overhangs. The render builder retains only the primitive styling and offsets from those dimensions; it does not set the physical geometry.
+
+## D39 — R44 pedal deadband and HDC slip protection without ABS · 2026-12-09 · accepted
+
+This reconciles R44 with E2-S8 design §6.3. “Pressed” means throttle or brake input at or above 0.05: smaller inputs do not cancel HDC, so keyboard, touch and tilt noise cannot override it. At the threshold either pedal cancels HDC in the same substep. The engagement logic is unchanged.
+
+HDC uses ABS where available. With ABS switched off at any speed, or below its speed floor, HDC limits its own per-wheel brake torque using `slipCap`. It retains pressure modulation and bounds the one-step brake impulse so HDC does not drive wheel speed past the slip limit. The driver’s brake request remains independent and unmodulated with ABS off. This fallback is Jimny-only; legacy cars retain their brake behavior.

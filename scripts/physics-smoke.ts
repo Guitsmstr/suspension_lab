@@ -4176,22 +4176,25 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
 
   // J22 (R44): 30 % dirt descent with HDC armed.
   {
-    const descent = (mode: 0 | 1 | 2, hdc: number, opts: { v0?: number; pedalAt?: 'brake' | 'throttle' } = {}) => {
-      const v = jimnyAt(DescentSampler(0.3, 'dirt'), mode, { aidHdc: hdc });
+    const descent = (mode: 0 | 1 | 2, opts: { v0?: number; pedal?: 'brake' | 'throttle'; abs?: 0 | 1 } = {}) => {
+      const v = jimnyAt(DescentSampler(0.3, 'dirt'), mode, { aidHdc: 1, aidAbs: opts.abs ?? 1 });
+      const overrideStep = Math.round(20 / DT);
+      const aids = v['aids']!;
       if (opts.v0 !== undefined) {
-        v.velocity.set(0, 0, opts.v0);
+        v.velocity.set(0, 0, opts.v0).applyQuaternion(v.quaternion);
         for (const st of v.cornerStates) st.wheelOmega = opts.v0 / JM.wheelRadius;
       }
-      let sum = 0, n = 0, maxLockRun = 0, lockRun = 0, hdcSeen = false, overridden = true;
-      let fastSteps = 0, fastActive = 0;
+      let sum = 0, n = 0, maxLockRun = 0, lockRun = 0, hdcSeen = false, overridden = false;
+      let fastSteps = 0, fastActive = 0, peakSlip = 0;
       for (let i = 0; i < Math.round(30 / DT); i++) {
         const t = i * DT;
-        const pedal = opts.pedalAt !== undefined && t > 20 && t < 22;
+        const pedal = i === overrideStep - 1 ? 0.049 : i === overrideStep ? 0.05 : 0;
+        const wasActive = v.telemetry.hdcActive === 0;
         // HDC decides using the speed at the start of the substep.
         const aboveCutoff = v.velocity.length() > 25 / 3.6;
         v.step(DT, {
-          throttle: pedal && opts.pedalAt === 'throttle' ? 0.3 : 0,
-          brake: pedal && opts.pedalAt === 'brake' ? 0.3 : 0,
+          throttle: opts.pedal === 'throttle' ? pedal : 0,
+          brake: opts.pedal === 'brake' ? pedal : 0,
           steer: 0,
           handbrake: false,
         });
@@ -4201,17 +4204,21 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
           fastSteps++;
           if (active) fastActive++;
         }
-        if (pedal && active) overridden = false;
+        if (i === overrideStep) overridden = wasActive && !active;
         let locked = false;
-        for (const st of v.cornerStates) if (st.kappa < -0.9 && v.velocity.length() > 0.3) locked = true;
+        for (let wheel = 0; wheel < 4; wheel++) {
+          const st = v.cornerStates[wheel];
+          if (active) peakSlip = Math.max(peakSlip, Math.abs(st.kappa), Math.abs(aids.slipPrev[wheel]));
+          if (st.kappa < -0.9 && v.velocity.length() > 0.3) locked = true;
+        }
         lockRun = locked ? lockRun + DT : 0;
         maxLockRun = Math.max(maxLockRun, lockRun);
         if (t > 15 && t < 20) { sum += v.telemetry.speedKph; n++; }
       }
-      return { kph: sum / n, maxLockRun, hdcSeen, overridden, fastSteps, fastActive };
+      return { kph: sum / n, maxLockRun, hdcSeen, overridden, fastSteps, fastActive, peakSlip };
     };
-    const h4 = descent(1, 1);
-    const l4 = descent(2, 1);
+    const h4 = descent(1);
+    const l4 = descent(2);
     check('J22 HDC 4H 30 % dirt descent settles at 7–13 km/h (R44)', h4.kph >= 7 && h4.kph <= 13,
       `${h4.kph.toFixed(2)} km/h (15–20 s mean)`);
     check('J22 HDC 4L 30 % dirt descent settles at 3–7 km/h (R44)', l4.kph >= 3 && l4.kph <= 7,
@@ -4219,13 +4226,27 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
     check('J22 HDC engages in 4H and 4L with no wheel lock (> 50 ms at κ < −0.9)',
       h4.hdcSeen && l4.hdcSeen && h4.maxLockRun < 0.05 && l4.maxLockRun < 0.05,
       `longest lock 4H ${(h4.maxLockRun * 1000).toFixed(0)} ms, 4L ${(l4.maxLockRun * 1000).toFixed(0)} ms`);
-    const br = descent(2, 1, { pedalAt: 'brake' });
-    const th = descent(2, 1, { pedalAt: 'throttle' });
-    check('J22 brake or throttle overrides HDC immediately (R44)', br.overridden && th.overridden);
-    const h2 = descent(0, 1);
+    const br = descent(2, { pedal: 'brake' });
+    const th = descent(2, { pedal: 'throttle' });
+    check('J22 4.9% pedal keeps HDC; 5% brake or throttle cancels within one substep (R44)',
+      br.overridden && th.overridden);
+    // Start above the ABS floor and target to exercise the cap during initial braking.
+    // Allow 0.02 for chassis speed changes and carrier coupling after brake integration.
+    const slipLimit = JM.aids!.hdc!.slipCap + 0.02;
+    for (const [mode, label, v0, lo, hi] of [[1, '4H', 5.8, 7, 13], [2, '4L', 4, 3, 7]] as const) {
+      const off = descent(mode, { abs: 0, v0 });
+      check(`J22 ${label} ABS off: HDC holds speed and caps |κ| (R44)`,
+        off.hdcSeen && off.kph >= lo && off.kph <= hi && off.peakSlip <= slipLimit,
+        `${off.kph.toFixed(2)} km/h (15–20 s mean), peak |κ| ${off.peakSlip.toFixed(3)} (limit ${slipLimit.toFixed(3)})`);
+    }
+    const probe = jimnyAt(FLAT_TERRAIN, 2, { aidAbs: 0 });
+    const driverTorque = 100;
+    const brakeTorque = probe['aids']!.wheelBrake(0, DT, driverTorque, -0.2, 3, 0, 1000, 200, 0);
+    check('J22 ABS off: HDC cap leaves driver brake torque unmodulated (R44)', brakeTorque === driverTorque);
+    const h2 = descent(0);
     check('J22 2H: HDC inactive even when armed (R44)', !h2.hdcSeen, `${h2.kph.toFixed(1)} km/h`);
-    const fastH = descent(1, 1, { v0: 30 / 3.6 });
-    const fastL = descent(2, 1, { v0: 30 / 3.6 });
+    const fastH = descent(1, { v0: 30 / 3.6 });
+    const fastL = descent(2, { v0: 30 / 3.6 });
     check('J22 above 25 km/h: HDC inactive on every substep in 4H and 4L (R44)',
       fastH.fastSteps > 0 && fastL.fastSteps > 0 && fastH.fastActive === 0 && fastL.fastActive === 0,
       `active substeps: 4H ${fastH.fastActive}/${fastH.fastSteps}, 4L ${fastL.fastActive}/${fastL.fastSteps}`);

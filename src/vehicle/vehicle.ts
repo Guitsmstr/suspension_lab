@@ -1024,11 +1024,13 @@ export class Vehicle {
       this.diffRear,
     );
 
-    let pedal = this.reversing ? 0 : input.brake;
-    // Hill descent control (E2-S8 §6.3): its demand rides the service brake
-    // (ABS-modulated); cars without HDC keep the plain pedal.
-    if (aids !== null && aids.hdcSpec !== null && aids.hdcPedal > pedal) pedal = aids.hdcPedal;
+    const pedal = this.reversing ? 0 : input.brake;
     const brakeBase = pedal * this.brakeMaxTorque * P.brakeStrength;
+    // Keep HDC demand separate so its slip cap never cuts the driver's pedal torque.
+    const hdc = aids?.hdcSpec ?? null;
+    const hdcBase = aids !== null && hdc !== null ? aids.hdcPedal * this.brakeMaxTorque * P.brakeStrength : 0;
+    const hdcFront = hdcBase * this.brakeShareFront;
+    const hdcRear = hdcBase * this.brakeShareRear;
     const brakeFL = brakeBase * this.brakeShareFront;
     const brakeFR = brakeBase * this.brakeShareFront;
     const brakeRL = brakeBase * this.brakeShareRear + (input.handbrake ? this.handbrakeTorque : 0);
@@ -1277,10 +1279,17 @@ export class Vehicle {
       }
       let brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
       if (aids !== null) {
-        // ABS pressure on the pedal part plus hill-hold, TCS and ESP torque (design §5.1 hook 2).
+        // Bound HDC's one-step reduction in wheel speed when ABS cannot modulate it.
+        let hdcLimit = Infinity;
+        if (hdc !== null && hdcBase > 0) {
+          const minOmega = Math.max(0, Math.abs(vLong) - hdc.slipCap * vRef) / this.wheelRadius;
+          const alongPath = vLong >= 0 ? st.wheelOmega : -st.wheelOmega;
+          if (alongPath >= 0) hdcLimit = Math.max(0, alongPath - minOmega) * iw / dt;
+        }
+        // ABS pressure on the service brake plus hill-hold, TCS and ESP torque (design §5.1 hook 2).
         brakeTorque = i < 2
-          ? aids.wheelBrake(i, dt, brakeFL, kappaTarget, vLong, st.alpha, fTz)
-          : aids.wheelBrake(i, dt, pedalRear, kappaTarget, vLong, st.alpha, fTz) + handbrakeRear;
+          ? aids.wheelBrake(i, dt, brakeFL, kappaTarget, vLong, st.alpha, fTz, hdcFront, hdcLimit)
+          : aids.wheelBrake(i, dt, pedalRear, kappaTarget, vLong, st.alpha, fTz, hdcRear, hdcLimit) + handbrakeRear;
       }
       if (brakeTorque > 0) {
         const dOmega = (brakeTorque * dt) / iw;
