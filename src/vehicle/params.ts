@@ -11,9 +11,23 @@ export interface ParamSpec {
   step: number;
   def: number;
   group: string;
-  /** UI control: 'range' slider (default) or 0/1 'toggle' checkbox. */
-  kind?: 'range' | 'toggle';
+  /**
+   * UI control: 'range' slider (default), 0/1 'toggle' checkbox or 'select'
+   * (value = index into `options`).
+   */
+  kind?: 'range' | 'toggle' | 'select';
+  /** Option labels of a 'select' control (value = index). */
+  options?: string[];
+  /**
+   * Car capability that shows the control (E2-S8 design §8.3); omitted =
+   * always shown. `aids`: cars with driver aids; `hdc`: cars with hill descent
+   * control; `transfer` / `noTransfer`: cars with / without a transfer case.
+   */
+  capability?: ParamCapability;
 }
+
+/** Car capabilities that gate panel controls (E2-S8 design §8.3, R63). */
+export type ParamCapability = 'aids' | 'transfer' | 'hdc' | 'noTransfer';
 
 export type ParamValues = Record<string, number>;
 
@@ -184,6 +198,23 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.01,
     def: 0,
     group: 'Tren motriz',
+    // Hidden for cars with a transfer case: the mode sets the split (R63).
+    capability: 'noTransfer',
+  },
+  {
+    // E2-S8 R17: transfer mode 2H / 4H / 4L. The physics never reads this
+    // value; a change routes through `Vehicle.requestTransfer` (R15/R16).
+    key: 'transferMode',
+    label: 'Tracción',
+    unit: '',
+    min: 0,
+    max: 2,
+    step: 1,
+    def: 0,
+    group: 'Tren motriz',
+    kind: 'select',
+    options: ['2H', '4H', '4L'],
+    capability: 'transfer',
   },
   {
     key: 'brakeStrength',
@@ -230,6 +261,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     def: 0,
     group: 'Ayudas a la conducción',
     kind: 'toggle',
+    capability: 'aids',
   },
   {
     key: 'aidTcs',
@@ -241,6 +273,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     def: 0,
     group: 'Ayudas a la conducción',
     kind: 'toggle',
+    capability: 'aids',
   },
   {
     key: 'aidEsp',
@@ -252,6 +285,20 @@ export const PARAM_SPECS: ParamSpec[] = [
     def: 0,
     group: 'Ayudas a la conducción',
     kind: 'toggle',
+    capability: 'aids',
+  },
+  {
+    // E2-S8 R44/R45: the real HDC is a push-button that starts off.
+    key: 'aidHdc',
+    label: 'Control de descenso (HDC)',
+    unit: '',
+    min: 0,
+    max: 1,
+    step: 1,
+    def: 0,
+    group: 'Ayudas a la conducción',
+    kind: 'toggle',
+    capability: 'hdc',
   },
 ];
 

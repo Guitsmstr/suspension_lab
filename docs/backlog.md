@@ -50,6 +50,16 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
   - Launch rpm stays at idle because there is no clutch-slip model. Consider a launch-rpm floor or a clutch-slip model.
   - Questions: physically faithful clutch slip (more DOF, higher cost) or a data-driven launch floor?
 
+- [x] **E2-S8 · Suzuki Jimny (4th car)** · `done` (2026-12-09; validator loop 2 + stakeholder-approved final fix round; stakeholder functional review approved, green roof)
+  - 2026-12-08: stakeholder asked for a 4x4 as close as possible to a Suzuki Jimny JB74, added as a 4th car (existing `Todoterreno 4x4` untouched). Branch `feat/e2-s8-suzuki-jimny`. Artifacts: `docs/specs/e2-s8-suzuki-jimny/`. ADRs D21–D40.
+  - Shipped: K15B + 5-speed manual with auto shifting; part-time 4WD 2H/4H/4L (`L` key, panel 'Tracción', touch chip) with centre lock; rigid axles; Jimny-only kinematic open differential (D29) + brake LSD; 4L idle crawl; HDC (D39); synthesized inline-4 sound; original procedural Blender model (`scripts/jimny_build.py`, `scripts/jimny_wheels_build.py`, `scripts/jimny_export.py`; 0.70 MB GLBs) with visible articulating axles, Jungle Green, green roof (`visual.blackRoof` stays false); quick JB74 visual polish `01dc34e`.
+  - Evidence: Tesla/4x4 24 sequences and Kwid 12 + K20 bit-exact, golden Δpos 0, K-snapshot 71/71, heap Δ 0 B (Tesla/Kwid/Jimny), J24 determinism 30/30 hashes identical, J27 Jimny substep cost 1.20× Kwid (≤ 1.25×); every asserted J band in range (T15 table); `✅ LANZAMIENTO VALIDADO`, `✅ TÁCTIL VALIDADO`, `./scripts/validate.sh`: `all checks passed`.
+  - Process notes: subagents switched mid-story from Claude Agent (Opus 5.5) to the `pi` CLI with `openai/gpt-6.2-sol` (thinking medium) at the stakeholder's request; validator capped at 2 loops, then a stakeholder-approved final fix round.
+- [ ] **E2-S9 · Surface lookup scans all tracks' roads (all cars)** · `draft`
+  - Found in E2-S8 T15: `src/world/track.ts:1063` builds road samples for all four tracks and `src/world/surface.ts:92` takes the first match, while `src/main.ts:218` shows only the active track. On Baja's whoops straight (20–52 m from spawn) every car gets asphalt grip and the HUD reads "asfalto"; further out the label flips between hidden tracks' surfaces. Present since the initial commit.
+  - Scope: restrict surface queries to the active track (respect E3-S2 spatial index). Changes handling for all cars on overlapping sections: re-capture parity fixtures once with sign-off (D13 precedent).
+  - Questions: which fixtures/scenarios move; stakeholder sign-off on the handling change.
+  - Next story after E2-S8: E2-S6 Kwid rear visual polish (stakeholder chose repaint + new materials over retopology).
 
 ## E3 — Technical debt (from the 2026-10-14 technical diagnosis · prioritized)
 
@@ -89,4 +99,5 @@ Full findings with `file:line` evidence are summarized below; re-verify evidence
   - One-shot layout decisions (`src/ui/touchControls.ts:44-49` `isTouchDevice` on `screen.width/height<820`; `main.ts:477-481` collapse only at boot — rotation is not re-evaluated; `resize` handler at `main.ts:422-427` ignores layout); eternal `setInterval` without cleanup (`touchControls.ts:345-351`); iOS permission flow has no retry path (`touchControls.ts:215-250`); safe-area only bottom (`index.html:661`).
   - Remediation: re-evaluate layout on `orientationchange`/`resize`; destroy/cleanup watcher; visible permission state + retry; top safe-area for notched landscape.
 - [ ] **E3-S8 · Low-hanging polish (to refine)** · `draft` (LOW)
+  - Added 2026-12-09 (E2-S8 validator gap 7, pre-existing): per-frame object/closure allocations in render/UI paths at `src/main.ts:739` and `src/ui/panel.ts:468` (RNF-02 render criterion).
   - `index.html` monolithic (~1.150 lines inline CSS, manual z-index 12-20, no `@media`); duplicated sfx manifests (`public/sfx/manifest.json` vs `manifest.js`, neither consumed — gains hardcoded in `gameAudio.ts:67-76`); formatting damage from manual edits (`main.ts:374`, `track.ts:436`, `physics-smoke.ts:859`); QA scripts outside the gate (`scripts/ring-check.mjs`, `shot_car.mjs`, `fetch-sfx.mjs`, `bake-ring.mjs`); `trackCenterline` re-sampled independently by minimap/race/track.

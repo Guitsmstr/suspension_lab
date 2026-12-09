@@ -17,16 +17,25 @@
  */
 import * as THREE from 'three';
 import type { ParamStore } from './params';
-import { CARS, LEGACY_BRAKES, LEGACY_TIRE, chassisVectors, type CarId, type CarSpec } from './cars';
+import {
+  CARS,
+  LEGACY_BRAKES,
+  LEGACY_DIFF,
+  LEGACY_TIRE,
+  chassisVectors,
+  type CarId,
+  type CarSpec,
+  type RigidAxleSpec,
+  type TransferSpec,
+  type TravelSpec,
+} from './cars';
 import { DriverAids } from './aids';
 import { Drivetrain, splitAxleTorqueInto, type DrivetrainConfig, type WheelTorques } from './drivetrain';
 import { tireForces, type TireConfig, type TireForces } from './tire';
 import {
-  BUMP_LIMIT,
-  DROOP_LIMIT,
   camberAt,
   damperForce,
-  stopForce,
+  stopForceFor,
   wheelRateAt,
   type AxleKinematics,
 } from './suspension';
@@ -190,6 +199,14 @@ const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const RIGHT = new THREE.Vector3(1, 0, 0);
 
+/** Transfer modes (E2-S8 design §4.2): 0 = 2H, 1 = 4H, 2 = 4L. */
+export type TransferMode = 0 | 1 | 2;
+/**
+ * Outcome of `Vehicle.requestTransfer` (R15, R16). `unavailable`: the active
+ * car has no transfer case (the request has no effect, R17).
+ */
+export type TransferResult = 'ok' | 'refused-speed-4wd' | 'refused-speed-low' | 'unavailable';
+
 export interface CornerSpec {
   index: number;
   front: boolean;
@@ -204,6 +221,10 @@ export interface CornerSpec {
   /** Fuerza estática del muelle [N] (precarga). */
   staticLoad: number;
   kin: AxleKinematics;
+  /** Travel limits and stops of this corner's axle (E2-S8 design §3.5). */
+  travel: TravelSpec;
+  /** Corner of a rigid axle (E2-S8 design §3.2): baked from `suspension.rigid`. */
+  rigid: boolean;
 }
 
 export interface CornerState {
@@ -272,6 +293,12 @@ export interface VehicleTelemetry {
   aidTcs: number;
   aidEsp: number;
   aidHsa: number;
+  /** Seconds since hill descent control last braked (0 while active; Infinity = never / no HDC). */
+  hdcActive: number;
+  /** ESP suspended by low range (static "ESP OFF" flag, E2-S8 R46). */
+  espSuspended: boolean;
+  /** Transfer mode (0 = 2H, 1 = 4H, 2 = 4L); 0 for cars without a transfer case. */
+  transferMode: number;
   wheels: WheelTelemetry[];
 }
 
@@ -319,6 +346,10 @@ export function buildCornerDefs(
   const r = spec.suspension.rear;
   const kinF = spec.suspension.kinematics.front;
   const kinR = spec.suspension.kinematics.rear;
+  const travF = spec.suspension.travel.front;
+  const travR = spec.suspension.travel.rear;
+  const rigidF = spec.suspension.rigid.front !== null;
+  const rigidR = spec.suspension.rigid.rear !== null;
   return [
     {
       index: 0,
@@ -331,6 +362,8 @@ export function buildCornerDefs(
       wheelInertia: spec.wheelInertiaFront,
       staticLoad: loadF,
       kin: kinF,
+      travel: travF,
+      rigid: rigidF,
     },
     {
       index: 1,
@@ -343,6 +376,8 @@ export function buildCornerDefs(
       wheelInertia: spec.wheelInertiaFront,
       staticLoad: loadF,
       kin: kinF,
+      travel: travF,
+      rigid: rigidF,
     },
     {
       index: 2,
@@ -355,6 +390,8 @@ export function buildCornerDefs(
       wheelInertia: spec.wheelInertiaRear,
       staticLoad: loadR,
       kin: kinR,
+      travel: travR,
+      rigid: rigidR,
     },
     {
       index: 3,
@@ -367,6 +404,8 @@ export function buildCornerDefs(
       wheelInertia: spec.wheelInertiaRear,
       staticLoad: loadR,
       kin: kinR,
+      travel: travR,
+      rigid: rigidR,
     },
   ];
 }
@@ -437,6 +476,51 @@ export class Vehicle {
   private handbrakeTorque = LEGACY_BRAKES.handbrakeTorque;
   /** Longitudinal friction scale of the active car (`CarSpec.tire`), mirrored into `cornerTireCfg`. */
   tireMuLongScale = LEGACY_TIRE.muLongScale;
+  /** Axle differential lock factors (`CarSpec.differential`), baked on the cold path. */
+  private diffFront = LEGACY_DIFF.front;
+  private diffRear = LEGACY_DIFF.rear;
+  /** `CarSpec.differential.kinematicOpen` (E2-S8 T13b, ADR D29), baked on the cold path. */
+  private kinematicOpenDiff = LEGACY_DIFF.kinematicOpen;
+  /** Kinematic open diff scratch: front / rear carrier speed [rad/s] at the start of the step. */
+  private readonly carrierPre = new Float64Array(2);
+  /**
+   * Per-corner effective spin inertia of this step's semi-implicit update
+   * [kg·m²]: `iw + dt·∂(Fx·R)/∂ω` (wheel inertia plus the tyre's implicit
+   * stiffness). Written for every car, read only by the kinematic open diff.
+   */
+  private readonly spinInertiaEff = new Float64Array(4);
+  /** Bit i set when corner i took the static-friction lock this step (read by the kinematic open diff only). */
+  private staticLockMask = 0;
+  /** A/T per-surface grip (`CarSpec.tire.surfaceGrip`): baked flag and factors. */
+  private hasSurfaceGrip = false;
+  private gripDirt = 1;
+  private gripGrass = 1;
+  /** `CarSpec.chassis.translationalMass === 'total'` (E2-S8 design §3.7). */
+  private translationalTotal = false;
+  /** Total and unsprung mass [kg] of the active car (translational split only). */
+  private totalMass = CAR_MASS;
+  private unsprungTotal = 2 * UNSPRUNG_FRONT + 2 * UNSPRUNG_REAR;
+  /** Part-time transfer case of the active car (E2-S8 design §4.2); null = fixed `driveBias` split. */
+  private transferSpec: TransferSpec | null = null;
+  /** Engaged transfer mode (0 = 2H, 1 = 4H, 2 = 4L); 0 for cars without a transfer case. */
+  transferMode: TransferMode = 0;
+  /** Rigid-axle data per axle [front, rear] (E2-S8 design §3); null = independent corners. */
+  private readonly rigidSpecs: Array<RigidAxleSpec | null> = [null, null];
+  /** Baked: any axle of the active car is rigid. */
+  private hasRigid = false;
+  /** Axle state [z, ż, φ, φ̇] × [front, rear] (heave along body up, roll vs the body). */
+  readonly axleState = new Float64Array(8);
+  /** Pre-pass results per corner for the rigid branch of the corner loop. */
+  private readonly rigidFTz = new Float64Array(4);
+  private readonly rigidFSus = new Float64Array(4);
+  private readonly rigidGroundY = new Float64Array(4);
+  /** Housing contact normal force along body up, per axle (telemetry/tests). */
+  readonly housingLoad = new Float64Array(2);
+  /** Body roll over the ground normal (rigid-axle cars only), per step [rad]. */
+  private groundRoll = 0;
+  private readonly nGround = new THREE.Vector3(0, 1, 0);
+  private readonly pHousing = new THREE.Vector3();
+  private readonly vHousing = new THREE.Vector3();
 
   // --- acumuladores ---
   private readonly forceAccum = new THREE.Vector3();
@@ -484,7 +568,14 @@ export class Vehicle {
     engineLoad: 0,
   };
   /** Configuración del tren motriz reutilizada (evita un literal por substep). */
-  private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false, brake: 0, sinGrade: 0 };
+  private readonly drivetrainCfg: DrivetrainConfig = {
+    frontTorqueShare: 0,
+    powerScale: 1,
+    reverse: false,
+    brake: 0,
+    sinGrade: 0,
+    idleGovernor: false,
+  };
   /** Per-substep surface memo (E3-S2): 4 wheel slots + center slot, allocated once here (D6 idiom). */
   private readonly surfaceMemo: SurfaceMemoEntry[] = [
     { step: -1, kind: 'asphalt', mu: 1 },
@@ -520,6 +611,9 @@ export class Vehicle {
       aidTcs: Infinity,
       aidEsp: Infinity,
       aidHsa: Infinity,
+      hdcActive: Infinity,
+      espSuspended: false,
+      transferMode: 0,
       wheels: [],
     };
 
@@ -533,6 +627,38 @@ export class Vehicle {
    */
   setGearHold(i: number): void {
     this.drivetrain.holdGear = i;
+  }
+
+  /**
+   * Transfer-case request (cold: key, touch, panel; E2-S8 design §4.2,
+   * R15/R16). 2H↔4H below `onTheFlyMaxSpeed`; any change touching 4L only
+   * below `lowShiftMaxSpeed`. A refusal leaves the mode unchanged.
+   */
+  requestTransfer(mode: TransferMode): TransferResult {
+    const tr = this.transferSpec;
+    if (tr === null) return 'unavailable';
+    if (mode === this.transferMode) return 'ok';
+    const speed = this.velocity.length();
+    if (mode === 2 || this.transferMode === 2) {
+      if (!(speed < tr.lowShiftMaxSpeed)) return 'refused-speed-low';
+    } else if (!(speed < tr.onTheFlyMaxSpeed)) {
+      return 'refused-speed-4wd';
+    }
+    this.transferMode = mode;
+    if (this.aids !== null) this.aids.transferMode = mode;
+    const range = mode === 2 ? tr.low : tr.high;
+    this.drivetrain.setTransfer(range.ratio, range.efficiency);
+    return 'ok';
+  }
+
+  /** Active transfer-case data (null = none). */
+  get transfer(): TransferSpec | null {
+    return this.transferSpec;
+  }
+
+  /** Effective final drive of the running drivetrain (transfer ratio included). */
+  get effectiveFinalDrive(): number {
+    return this.drivetrain.effectiveFinalDrive;
   }
 
   /** Cambia de coche: reconstruye esquinas con la nueva geometría y reaparece. */
@@ -558,12 +684,34 @@ export class Vehicle {
     this.brakeShareRear = spec.brakes.shareRear;
     this.handbrakeTorque = spec.brakes.handbrakeTorque;
     this.tireMuLongScale = spec.tire.muLongScale;
+    this.diffFront = spec.differential.front;
+    this.diffRear = spec.differential.rear;
+    this.kinematicOpenDiff = spec.differential.kinematicOpen;
+    const grip = spec.tire.surfaceGrip;
+    this.hasSurfaceGrip = grip !== null;
+    this.gripDirt = grip !== null ? grip.dirt : 1;
+    this.gripGrass = grip !== null ? grip.grass : 1;
+    this.translationalTotal = spec.chassis.translationalMass === 'total';
+    this.totalMass = spec.mass;
+    this.unsprungTotal = 2 * spec.unsprungFront + 2 * spec.unsprungRear;
+    this.rigidSpecs[0] = spec.suspension.rigid.front;
+    this.rigidSpecs[1] = spec.suspension.rigid.rear;
+    this.hasRigid = this.rigidSpecs[0] !== null || this.rigidSpecs[1] !== null;
     this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius, spec.mass);
+    // Transfer case (R19): a car selection starts in 2H; `reset()` keeps the mode.
+    this.transferSpec = spec.transfer;
+    this.transferMode = 0;
+    if (spec.transfer !== null) this.drivetrain.setTransfer(spec.transfer.high.ratio, spec.transfer.high.efficiency);
     for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
     this.aids = spec.aids !== null
       ? new DriverAids(spec.aids, spec.mass, spec.wheelRadius, spec.wheelbase, defs.map((d) => d.x))
       : null;
+    if (this.aids !== null && spec.transfer !== null) {
+      // Transfer-aware aids (E2-S8 §6.1–6.2): cold flags; the mode follows requestTransfer.
+      this.aids.espOffInLow = spec.transfer.espOffInLow;
+      this.aids.tcsTorqueCutInLow = spec.transfer.tcsTorqueCutInLow;
+    }
 
     this.corners.length = 0;
     this.cornerStates.length = 0;
@@ -624,6 +772,8 @@ export class Vehicle {
       st.contact = true;
       this.corners[i].vAttachPrev.set(0, 0, 0);
     }
+    this.axleState.fill(0);
+    this.housingLoad.fill(0);
     // Surface memo invalidation (E3-S2): the teleport above moved the car,
     // so stamped entries are stale — the settle read below re-evaluates
     // fresh, and movement is always observed fresh next substep.
@@ -781,7 +931,10 @@ export class Vehicle {
     const steerInput = Math.sign(lockRad) * steerMax;
 
     // ---------------- Tren motriz ----------------
-    const frontShare = P.driveBias;
+    // Transfer case (E2-S8 design §4.3): 2H rear only, 4H/4L a 0.5 seed split
+    // with the centre-lock projection below. Legacy cars read `driveBias`.
+    const transfer = this.transferSpec;
+    const frontShare = transfer === null ? P.driveBias : this.transferMode === 0 ? 0 : 0.5;
     let drivenOmega = 0;
     let drivenCount = 0;
     for (let i = 0; i < 4; i++) {
@@ -816,6 +969,8 @@ export class Vehicle {
     this.drivetrainCfg.brake = this.reversing ? 0 : input.brake;
     // Path grade from the velocity (the body pitch carries squat/dive too).
     this.drivetrainCfg.sinGrade = vMag > 1 ? this.velocity.y / vMag : this.fwdWorld.y;
+    // 4L idle governor (E2-S8 design §4.5): enabled by the transfer in low range.
+    this.drivetrainCfg.idleGovernor = transfer !== null && transfer.idleGovernorInLow && this.transferMode === 2;
     this.drivetrain.updateInto(dt, this.reversing ? reverseThrottle : input.throttle, drivenOmega, this.drivetrainCfg, this.drivetrainState);
     const dtv = this.drivetrainState;
     const aids = this.aids;
@@ -826,6 +981,7 @@ export class Vehicle {
       aids.preDrive(
         dt, P, input.brake, vMag, dtv.driveTorque, this.fwdWorld.y,
         fwdSpeed, sigma, this.omega.y, steerInput, P.tireMu > 0 ? muEst / P.tireMu : 1, frontShare,
+        input.throttle, vMag > 0.1 ? this.velocity.y / vMag : 0,
       );
       driveTorque *= aids.torqueFactor;
     }
@@ -836,6 +992,7 @@ export class Vehicle {
       this.cornerStates[1].wheelOmega,
       this.driveTorques,
       0,
+      this.diffFront,
     );
     splitAxleTorqueInto(
       driveTorque * (1 - frontShare),
@@ -843,6 +1000,7 @@ export class Vehicle {
       this.cornerStates[3].wheelOmega,
       this.driveTorques,
       2,
+      this.diffRear,
     );
 
     // Freno motor por rueda: sigue el mismo camino que el par motriz (solo
@@ -855,6 +1013,7 @@ export class Vehicle {
       this.cornerStates[1].wheelOmega,
       this.engineBrakeTorques,
       0,
+      this.diffFront,
     );
     splitAxleTorqueInto(
       dtv.engineBrakeTorque * (1 - frontShare),
@@ -862,9 +1021,16 @@ export class Vehicle {
       this.cornerStates[3].wheelOmega,
       this.engineBrakeTorques,
       2,
+      this.diffRear,
     );
 
-    const brakeBase = (this.reversing ? 0 : input.brake) * this.brakeMaxTorque * P.brakeStrength;
+    const pedal = this.reversing ? 0 : input.brake;
+    const brakeBase = pedal * this.brakeMaxTorque * P.brakeStrength;
+    // Keep HDC demand separate so its slip cap never cuts the driver's pedal torque.
+    const hdc = aids?.hdcSpec ?? null;
+    const hdcBase = aids !== null && hdc !== null ? aids.hdcPedal * this.brakeMaxTorque * P.brakeStrength : 0;
+    const hdcFront = hdcBase * this.brakeShareFront;
+    const hdcRear = hdcBase * this.brakeShareRear;
     const brakeFL = brakeBase * this.brakeShareFront;
     const brakeFR = brakeBase * this.brakeShareFront;
     const brakeRL = brakeBase * this.brakeShareRear + (input.handbrake ? this.handbrakeTorque : 0);
@@ -886,6 +1052,24 @@ export class Vehicle {
     const fArbRate = P.fArb * 1000;
     const rArbRate = P.rArb * 1000;
 
+    // Rigid axles (E2-S8 design §3.2): vertical pre-pass before the corner loop.
+    if (this.hasRigid) this.stepRigidAxles(dt, q);
+
+    // Kinematic open differential (E2-S8 T13b, ADR D29): the reflected engine
+    // inertia rides the axle carriers (coupling after the corner loop), so
+    // each wheel integrates with its own inertia only, and the engine brake
+    // acts on the carriers while the clutch is closed. Legacy cars keep the
+    // per-wheel share (bit-exact).
+    const kinOpen = this.kinematicOpenDiff;
+    const reflWheel = kinOpen ? 0 : dtv.reflectedInertia;
+    if (kinOpen) {
+      const cs = this.cornerStates;
+      this.carrierPre[0] = (cs[0].wheelOmega + cs[1].wheelOmega) * 0.5;
+      this.carrierPre[1] = (cs[2].wheelOmega + cs[3].wheelOmega) * 0.5;
+      this.staticLockMask = 0;
+      if (dtv.reflectedInertia > 0) this.engineBrakeTorques.fill(0);
+    }
+
     // ---------------- Esquinas ----------------
     for (let i = 0; i < 4; i++) {
       const c = this.corners[i];
@@ -906,76 +1090,101 @@ export class Vehicle {
       {
         const cfg = this.cornerTireCfg[i];
         cfg.loadSens = P.tireLoadSens;
-        cfg.mu = P.tireMu * surf.mu;
+        if (this.hasSurfaceGrip) {
+          // A/T tyres (E2-S8 design §5): per-surface grip on top of the shared table.
+          const k = surf.kind;
+          cfg.mu = P.tireMu * surf.mu * (k === 'dirt' ? this.gripDirt : k === 'grass' ? this.gripGrass : 1);
+        } else {
+          cfg.mu = P.tireMu * surf.mu;
+        }
       }
-      this.vAttach
-        .copy(this.velocity)
-        .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pAttach).sub(this.position)));
+      let fSus: number;
+      let fTz: number;
+      let groundY: number;
+      let rrMul: number;
+      if (!c.rigid) {
+        this.vAttach
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pAttach).sub(this.position)));
 
-      // aceleración del punto de anclaje sobre el eje de suspensión (excitación de la masa no suspendida)
-      const aBase = this.tmpA.copy(this.vAttach).sub(c.vAttachPrev).dot(this.upWorld) / dt;
-      c.vAttachPrev.copy(this.vAttach);
+        // aceleración del punto de anclaje sobre el eje de suspensión (excitación de la masa no suspendida)
+        const aBase = this.tmpA.copy(this.vAttach).sub(c.vAttachPrev).dot(this.upWorld) / dt;
+        c.vAttachPrev.copy(this.vAttach);
 
-      // --- fuerzas de la suspensión ---
-      const springRate = front ? fSpringRate : rSpringRate;
-      const preload = front ? fPreload : rPreload;
-      const kWheel = wheelRateAt(springRate, kin, st.s);
-      const fSpring = kWheel * (st.s + preload) + c.staticLoad;
-      const fDamper = damperForce(st.sdot, front ? fBump : rBump, front ? fRebound : rRebound, kin, st.s);
-      const fStop = stopForce(st.s);
-      const arbRate = front ? fArbRate : rArbRate;
-      const fArb = arbRate * (st.s - this.cornerStates[i ^ 1].s); // FL<->FR, RL<->RR
-      const fSus = fSpring + fDamper + fStop + fArb;
+        // --- fuerzas de la suspensión ---
+        const springRate = front ? fSpringRate : rSpringRate;
+        const preload = front ? fPreload : rPreload;
+        const kWheel = wheelRateAt(springRate, kin, st.s);
+        const fSpring = kWheel * (st.s + preload) + c.staticLoad;
+        const fDamper = damperForce(st.sdot, front ? fBump : rBump, front ? fRebound : rRebound, kin, st.s);
+        const fStop = stopForceFor(st.s, c.travel);
+        const arbRate = front ? fArbRate : rArbRate;
+        const fArb = arbRate * (st.s - this.cornerStates[i ^ 1].s); // FL<->FR, RL<->RR
+        fSus = fSpring + fDamper + fStop + fArb;
 
-      st.springForce = fSpring;
-      st.damperForce = fDamper;
-      st.arbForce = fArb;
+        st.springForce = fSpring;
+        st.damperForce = fDamper;
+        st.arbForce = fArb;
 
-      // --- velocidad del centro de la rueda ---
-      // Starts from the chassis velocity: vAttach already contains
-      // ω × (pAttach − pos), so starting from it double-counted the body
-      // rotation and roughly doubled turning slip (D13).
-      this.vWheel
-        .copy(this.velocity)
-        .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
-        .addScaledVector(this.upWorld, st.sdot);
+        // --- velocidad del centro de la rueda ---
+        // Starts from the chassis velocity: vAttach already contains
+        // ω × (pAttach − pos), so starting from it double-counted the body
+        // rotation and roughly doubled turning slip (D13).
+        this.vWheel
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
+          .addScaledVector(this.upWorld, st.sdot);
 
-      // --- obstáculos bajo la rueda (rocas, troncos) ---
-      this.applyObstacleContacts(this.pWheel, this.vWheel);
+        // --- obstáculos bajo la rueda (rocas, troncos) ---
+        this.applyObstacleContacts(this.pWheel, this.vWheel);
 
-      // --- neumático vertical ---
-      const groundY = this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
-      const gap = this.pWheel.y - this.wheelRadius - groundY; // >0 = en el aire
-      // Suelo blando: más resistencia a la rodadura y menos rigidez vertical.
-      // Kind comes from the wheel slot above (memo hit, same substep).
-      const surfKind = surf.kind;
-      const rrMul = SOFT_ROLLING[surfKind] ?? 1;
-      const vertMul = SOFT_VERTICAL[surfKind] ?? 1;
-      let fTz = 0;
-      if (gap < 0) {
-        // La penetración se acota: sin ello, un aterrizaje fuerte dispara la
-        // fuerza del muelle del neumático y el integrador se vuelve inestable.
-        const pen = Math.min(-gap, MAX_TIRE_PEN);
-        fTz = Math.min(
-          MAX_TIRE_FZ,
-          Math.max(0, P.tireVertStiff * vertMul * 1000 * pen - P.tireVertDamp * this.vWheel.y),
-        );
-      }
-      st.tireLoad = fTz;
-      st.contact = gap < 0;
-      st.tireDeflection = gap < 0 ? -gap : 0;
+        // --- neumático vertical ---
+        groundY = this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
+        const gap = this.pWheel.y - this.wheelRadius - groundY; // >0 = en el aire
+        // Suelo blando: más resistencia a la rodadura y menos rigidez vertical.
+        // Kind comes from the wheel slot above (memo hit, same substep).
+        const surfKind = surf.kind;
+        rrMul = SOFT_ROLLING[surfKind] ?? 1;
+        const vertMul = SOFT_VERTICAL[surfKind] ?? 1;
+        fTz = 0;
+        if (gap < 0) {
+          // La penetración se acota: sin ello, un aterrizaje fuerte dispara la
+          // fuerza del muelle del neumático y el integrador se vuelve inestable.
+          const pen = Math.min(-gap, MAX_TIRE_PEN);
+          fTz = Math.min(
+            MAX_TIRE_FZ,
+            Math.max(0, P.tireVertStiff * vertMul * 1000 * pen - P.tireVertDamp * this.vWheel.y),
+          );
+        }
+        st.tireLoad = fTz;
+        st.contact = gap < 0;
+        st.tireDeflection = gap < 0 ? -gap : 0;
 
-      // --- dinámica de la masa no suspendida (1 DOF vertical) ---
-      st.sddot = (fTz - fSus) / c.unsprungMass - GRAVITY + aBase;
-      st.sdot += st.sddot * dt;
-      st.s += st.sdot * dt;
+        // --- dinámica de la masa no suspendida (1 DOF vertical) ---
+        st.sddot = (fTz - fSus) / c.unsprungMass - GRAVITY + aBase;
+        st.sdot += st.sddot * dt;
+        st.s += st.sdot * dt;
 
-      if (st.s > BUMP_LIMIT) {
-        st.s = BUMP_LIMIT;
-        if (st.sdot > 0) st.sdot = 0;
-      } else if (st.s < DROOP_LIMIT) {
-        st.s = DROOP_LIMIT;
-        if (st.sdot < 0) st.sdot = 0;
+        const travel = c.travel;
+        if (st.s > travel.bump) {
+          st.s = travel.bump;
+          if (st.sdot > 0) st.sdot = 0;
+        } else if (st.s < travel.droop) {
+          st.s = travel.droop;
+          if (st.sdot < 0) st.sdot = 0;
+        }
+      } else {
+        // Rigid corner (E2-S8 design §3.2): the pre-pass already integrated the
+        // axle; reuse its tyre load, suspension force and ground height.
+        this.vWheel
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
+          .addScaledVector(this.upWorld, st.sdot);
+        this.applyObstacleContacts(this.pWheel, this.vWheel);
+        fSus = this.rigidFSus[i];
+        fTz = this.rigidFTz[i];
+        groundY = this.rigidGroundY[i];
+        rrMul = SOFT_ROLLING[surf.kind] ?? 1;
       }
 
       // --- dirección (Ackermann en el eje delantero) ---
@@ -992,7 +1201,17 @@ export class Vehicle {
         steer = -Math.sign(steerInput) * (isInner ? inner : outer);
       }
       st.steer = steer;
-      st.camber = camberAt(kin, st.s);
+      // Rigid corners (E2-S8 design §3.3): body-relative camber from the axle
+      // roll (the pair stays parallel); the tyre gets it road-relative.
+      let camberTire: number;
+      if (!c.rigid) {
+        st.camber = camberAt(kin, st.s);
+        camberTire = st.camber;
+      } else {
+        const sOther = this.cornerStates[i ^ 1].s;
+        st.camber = kin.camberStatic - Math.atan((st.s - sOther) / this.trackWidth);
+        camberTire = st.camber + (c.x < 0 ? -1 : 1) * this.groundRoll;
+      }
 
       // --- marco de la rueda y deslizamiento ---
       this.fwdWheel.copy(this.fwdWorld).applyAxisAngle(this.upWorld, steer);
@@ -1018,7 +1237,7 @@ export class Vehicle {
         st.alpha,
         this.cornerTireCfg[i],
         this.tf,
-        st.camber,
+        camberTire,
         c.x < 0 ? -1 : 1,
       );
       let fx = f.fx;
@@ -1046,9 +1265,10 @@ export class Vehicle {
       // Reflected engine inertia (E2-S2 §3.4): the driven axle pair shares
       // `refl` by its torque share. The `refl > 0` guard keeps the legacy
       // path free of even the add, so legacy data stays bit-exact.
-      const refl = dtv.reflectedInertia;
+      const refl = reflWheel;
       const iw = refl > 0 ? c.wheelInertia + refl * (i < 2 ? frontShare : 1 - frontShare) * 0.5 : c.wheelInertia;
       const denom = 1 + (dt * slopeOmega * this.wheelRadius) / iw;
+      this.spinInertiaEff[i] = iw * denom;
       st.wheelOmega +=
         ((this.driveTorques[i] - fx * this.wheelRadius) / iw) * dt / denom;
       const engBrake = this.engineBrakeTorques[i];
@@ -1059,10 +1279,17 @@ export class Vehicle {
       }
       let brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
       if (aids !== null) {
-        // ABS pressure on the pedal part plus hill-hold, TCS and ESP torque (design §5.1 hook 2).
+        // Bound HDC's one-step reduction in wheel speed when ABS cannot modulate it.
+        let hdcLimit = Infinity;
+        if (hdc !== null && hdcBase > 0) {
+          const minOmega = Math.max(0, Math.abs(vLong) - hdc.slipCap * vRef) / this.wheelRadius;
+          const alongPath = vLong >= 0 ? st.wheelOmega : -st.wheelOmega;
+          if (alongPath >= 0) hdcLimit = Math.max(0, alongPath - minOmega) * iw / dt;
+        }
+        // ABS pressure on the service brake plus hill-hold, TCS and ESP torque (design §5.1 hook 2).
         brakeTorque = i < 2
-          ? aids.wheelBrake(i, dt, brakeFL, kappaTarget, vLong, st.alpha, fTz)
-          : aids.wheelBrake(i, dt, pedalRear, kappaTarget, vLong, st.alpha, fTz) + handbrakeRear;
+          ? aids.wheelBrake(i, dt, brakeFL, kappaTarget, vLong, st.alpha, fTz, hdcFront, hdcLimit)
+          : aids.wheelBrake(i, dt, pedalRear, kappaTarget, vLong, st.alpha, fTz, hdcRear, hdcLimit) + handbrakeRear;
       }
       if (brakeTorque > 0) {
         const dOmega = (brakeTorque * dt) / iw;
@@ -1082,6 +1309,7 @@ export class Vehicle {
         brakeTorque < 1e-3
       ) {
         st.wheelOmega = vLong / this.wheelRadius;
+        this.staticLockMask |= 1 << i;
       }
 
       // --- aplicación de fuerzas al chasis ---
@@ -1114,6 +1342,15 @@ export class Vehicle {
         this.torqueAccum.add(this.tmpA.copy(this.armVec).cross(this.fLong));
       }
     }
+
+    // Kinematic open differentials first (they settle each carrier), then the
+    // centre lock couples the two carriers.
+    if (kinOpen) this.openDiffCarriers(dt, dtv.reflectedInertia, dtv.engineBrakeTorque, frontShare);
+
+    // Centre lock (E2-S8 design §4.3): no centre differential in 4H/4L, so the
+    // front and rear carrier speeds are projected onto their common,
+    // momentum-conserving value; left/right differences are kept.
+    if (transfer !== null && this.transferMode !== 0) this.centreLock(dtv.reflectedInertia, frontShare);
 
     // ---------------- Contacto de la carrocería con el terreno ----------------
     // La rueda muestrea el terreno bajo su eje, pero la carrocería es sólida:
@@ -1171,7 +1408,25 @@ export class Vehicle {
     // llevan la suya propia en su ecuación vertical.
     this.forceAccum.y -= this.sprungMass * GRAVITY;
 
-    this.velocity.addScaledVector(this.forceAccum, dt / this.sprungMass);
+    if (this.translationalTotal) {
+      // Rigid-axle cars (E2-S8 design §3.7): the links carry the axles
+      // horizontally with the body, so only the component along body up
+      // (the axle heave is a separate DOF) moves the sprung mass alone; the
+      // rest moves the total mass, together with the unsprung masses' weight
+      // along those directions (the links carry it too, so a slope pulls the
+      // whole car with g·sinθ).
+      const up = this.upWorld;
+      const fUp = this.forceAccum.dot(up);
+      const muG = this.unsprungTotal * GRAVITY;
+      const gUp = -up.y * muG; // unsprung weight along body up (not carried by the body)
+      this.tmpA.copy(this.forceAccum).addScaledVector(up, -fUp);
+      this.tmpA.y -= muG;
+      this.tmpA.addScaledVector(up, -gUp);
+      this.velocity.addScaledVector(up, (fUp * dt) / this.sprungMass);
+      this.velocity.addScaledVector(this.tmpA, dt / this.totalMass);
+    } else {
+      this.velocity.addScaledVector(this.forceAccum, dt / this.sprungMass);
+    }
     this.position.addScaledVector(this.velocity, dt);
 
     // Rotacional en el frame del cuerpo: I·ω̇ = τ - ω × (I·ω)
@@ -1260,15 +1515,297 @@ export class Vehicle {
       t.aidTcs = Infinity;
       t.aidEsp = Infinity;
       t.aidHsa = Infinity;
+      t.hdcActive = Infinity;
+      t.espSuspended = false;
     } else {
       t.aidAbs = aids.absIdle;
       t.aidTcs = aids.tcsIdle;
       t.aidEsp = aids.espIdle;
       t.aidHsa = aids.hsaIdle;
+      t.hdcActive = aids.hdcIdle;
+      t.espSuspended = aids.espSuspended;
     }
+    t.transferMode = this.transferMode;
   }
 
   /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */
+  /**
+   * Kinematic open differential (E2-S8 T13b, ADR D29), after the spin
+   * integration and before the centre lock. An open diff with massless spider
+   * gears applies equal torque to both side shafts and ties the carrier speed
+   * to their mean. The corner loop integrated each wheel with its own inertia
+   * and the equal split (lock 0); here the axle's share of the reflected
+   * engine inertia `iC`, still turning at the start-of-step carrier speed
+   * `ωc⁰`, is coupled back through the spider gears. The coupling impulse `q`
+   * is the same on both side shafts (equal torque) and `−2q` on the carrier;
+   * each wheel responds with its effective spin inertia `J` (wheel inertia
+   * plus the tyre's implicit stiffness), so the constraint
+   * `ωc⁰ − 2q/iC = ω̄ + q·(1/J_L + 1/J_R)/2` gives `q`. A wheel that reacts
+   * nothing (small `J`) takes the carrier's motion and spins up (≈ 2× the
+   * carrier); the grip wheel gets ≈ the free wheel's reaction only, and a
+   * brake on the spinning wheel (brake LSD) raises what the grip wheel gets.
+   * The axle's engine-brake share `eb` (≤ 0) acts on the carrier before the
+   * coupling, opposing its rotation without reversing it.
+   * Axles without reflected inertia (undriven, declutched, shift cut) or with
+   * a static-friction-locked wheel are left as integrated.
+   */
+  private openDiffCarriers(dt: number, refl: number, engineBrake: number, frontShare: number): void {
+    if (refl <= 0) return;
+    const cs = this.cornerStates;
+    const jEff = this.spinInertiaEff;
+    const mask = this.staticLockMask;
+    for (let a = 0; a < 2; a++) {
+      const l = 2 * a;
+      const share = a === 0 ? frontShare : 1 - frontShare;
+      const iC = refl * share;
+      if (iC <= 0 || ((mask >> l) & 3) !== 0) continue;
+      let wc = this.carrierPre[a];
+      const eb = engineBrake * share;
+      if (eb < 0 && Math.abs(wc) > 1e-3) {
+        const dW = (-eb * dt) / iC;
+        wc -= Math.sign(wc) * Math.min(dW, Math.abs(wc));
+      }
+      const invL = 1 / jEff[l];
+      const invR = 1 / jEff[l + 1];
+      const wMean = (cs[l].wheelOmega + cs[l + 1].wheelOmega) * 0.5;
+      const q = (wc - wMean) / (2 / iC + (invL + invR) * 0.5);
+      cs[l].wheelOmega += q * invL;
+      cs[l + 1].wheelOmega += q * invR;
+    }
+  }
+
+  /**
+   * Centre-lock projection (E2-S8 design §4.3), after the spin integration.
+   * Inertias as in the corner loop (reflected engine inertia by axle share).
+   */
+  private centreLock(refl: number, frontShare: number): void {
+    const cs = this.cornerStates;
+    const c = this.corners;
+    const rf = refl > 0 ? refl * frontShare * 0.5 : 0;
+    const rr = refl > 0 ? refl * (1 - frontShare) * 0.5 : 0;
+    const iF = c[0].wheelInertia + rf + c[1].wheelInertia + rf;
+    const iR = c[2].wheelInertia + rr + c[3].wheelInertia + rr;
+    const wF = (cs[0].wheelOmega + cs[1].wheelOmega) * 0.5;
+    const wR = (cs[2].wheelOmega + cs[3].wheelOmega) * 0.5;
+    const wC = (iF * wF + iR * wR) / (iF + iR);
+    const dF = wC - wF;
+    const dR = wC - wR;
+    cs[0].wheelOmega += dF;
+    cs[1].wheelOmega += dF;
+    cs[2].wheelOmega += dR;
+    cs[3].wheelOmega += dR;
+  }
+
+  /**
+   * Rigid-axle vertical pre-pass (E2-S8 design §3.1–3.6). Each rigid axle is
+   * a 2-DOF unsprung body: heave `z` along body up and roll `φ` vs the body,
+   * with wheel travel `s_i = z + x_i·φ` and coil/damper deflection at the
+   * seat `z + x_s·φ` (x_s = ±springBase/2). Tyre loads use the pre-step
+   * travel, like the legacy corner. Results go to per-corner scratch arrays
+   * for the corner loop; `s`, `ṡ`, `s̈` are written back to `cornerStates`.
+   * Allocation-free (class temporaries and typed arrays only).
+   */
+  private stepRigidAxles(dt: number, q: THREE.Quaternion): void {
+    const P = this.params.values;
+    const ax = this.axleState;
+    // Body roll over the ground normal at the CoM (road-relative camber, §3.3).
+    if (this.terrain.normalAt) this.terrain.normalAt(this.position.x, this.position.z, this.nGround);
+    else this.nGround.copy(UP);
+    this.tmpA.set(-1, 0, 0).applyQuaternion(q);
+    const rn = this.tmpA.dot(this.nGround);
+    this.groundRoll = Math.asin(rn > 1 ? 1 : rn < -1 ? -1 : rn);
+    for (let a = 0; a < 2; a++) {
+      const rigid = this.rigidSpecs[a];
+      if (rigid === null) continue;
+      const front = a === 0;
+      const springRate = (front ? P.fSpring : P.rSpring) * 1000;
+      const preload = (front ? P.fPreload : P.rPreload) / 1000;
+      const bumpC = front ? P.fBump : P.rBump;
+      const reboundC = front ? P.fRebound : P.rRebound;
+      const arbRate = (front ? P.fArb : P.rArb) * 1000;
+      const o = a * 4;
+      const z = ax[o];
+      const zd = ax[o + 1];
+      const phi = ax[o + 2];
+      const phid = ax[o + 3];
+      const halfBase = rigid.springBase / 2;
+      let sumF = 0;
+      let sumM = 0;
+      let sumA = 0;
+      let sumXA = 0;
+      let sumXX = 0;
+      for (let k = 0; k < 2; k++) {
+        const i = 2 * a + k;
+        const c = this.corners[i];
+        const st = this.cornerStates[i];
+        const kin = c.kin;
+        const xi = c.x;
+        const xs = xi < 0 ? -halfBase : halfBase;
+
+        this.pWheel.set(c.x, c.yStatic + st.s, c.z).applyQuaternion(q).add(this.position);
+        this.pAttach.copy(c.hardpoint).applyQuaternion(q).add(this.position);
+        const surf = this.surfaceSlot(i, this.pWheel.x, this.pWheel.z);
+        this.vAttach
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pAttach).sub(this.position)));
+        const aBase = this.tmpA.copy(this.vAttach).sub(c.vAttachPrev).dot(this.upWorld) / dt;
+        c.vAttachPrev.copy(this.vAttach);
+
+        // Coil and damper at the seat; stop and ARB at the wheel.
+        const sSeat = z + xs * phi;
+        const sdSeat = zd + xs * phid;
+        const fSpring = wheelRateAt(springRate, kin, sSeat) * (sSeat + preload) + c.staticLoad;
+        const fDamper = damperForce(sdSeat, bumpC, reboundC, kin, sSeat);
+        const fStop = stopForceFor(st.s, c.travel);
+        const fArb = arbRate * (st.s - this.cornerStates[i ^ 1].s);
+        const fSus = fSpring + fDamper + fStop + fArb;
+        st.springForce = fSpring;
+        st.damperForce = fDamper;
+        st.arbForce = fArb;
+
+        // Vertical tyre: the legacy expression.
+        this.vWheel
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
+          .addScaledVector(this.upWorld, st.sdot);
+        const groundY = this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
+        const gap = this.pWheel.y - this.wheelRadius - groundY;
+        const vertMul = SOFT_VERTICAL[surf.kind] ?? 1;
+        let fTz = 0;
+        if (gap < 0) {
+          const pen = Math.min(-gap, MAX_TIRE_PEN);
+          fTz = Math.min(MAX_TIRE_FZ, Math.max(0, P.tireVertStiff * vertMul * 1000 * pen - P.tireVertDamp * this.vWheel.y));
+        }
+        st.tireLoad = fTz;
+        st.contact = gap < 0;
+        st.tireDeflection = gap < 0 ? -gap : 0;
+        this.rigidFTz[i] = fTz;
+        this.rigidFSus[i] = fSus;
+        this.rigidGroundY[i] = groundY;
+
+        sumF += fTz - fSus;
+        sumM += xi * (fTz - fStop - fArb) - xs * (fSpring + fDamper);
+        sumA += aBase;
+        sumXA += xi * aBase;
+        sumXX += xi * xi;
+      }
+
+      // Axle-carried housing contact (§3.6).
+      const c0 = this.corners[2 * a];
+      const fHousing = this.housingContact(rigid, c0.yStatic, c0.z, z, zd, phi, phid, q);
+      this.housingLoad[a] = fHousing;
+      sumF += fHousing;
+      sumM += rigid.housingX * fHousing;
+
+      // Semi-implicit Euler (the legacy corner convention).
+      const zdd = sumF / rigid.axleMass - GRAVITY + sumA * 0.5;
+      const phidd = sumM / rigid.rollInertia + sumXA / sumXX;
+      let zdN = zd + zdd * dt;
+      let zN = z + zdN * dt;
+      let phidN = phid + phidd * dt;
+      let phiN = phi + phidN * dt;
+
+      // Travel limits (§3.5): pivot about the other wheel; both out → shift z.
+      const iA = 2 * a;
+      const iB = iA + 1;
+      const xA = this.corners[iA].x;
+      const xB = this.corners[iB].x;
+      const travel = this.corners[iA].travel;
+      let sA = zN + xA * phiN;
+      let sB = zN + xB * phiN;
+      let sdA = zdN + xA * phidN;
+      let sdB = zdN + xB * phidN;
+      const outA = sA > travel.bump ? 1 : sA < travel.droop ? -1 : 0;
+      const outB = sB > travel.bump ? 1 : sB < travel.droop ? -1 : 0;
+      if (outA !== 0 || outB !== 0) {
+        if (outA !== 0 && outA === outB) {
+          const lim = outA > 0 ? travel.bump : travel.droop;
+          const shift = outA > 0 ? Math.max(sA, sB) - lim : Math.min(sA, sB) - lim;
+          zN -= shift;
+          if (zdN * outA > 0) zdN = 0;
+          sA = zN + xA * phiN;
+          sB = zN + xB * phiN;
+          sdA = zdN + xA * phidN;
+          sdB = zdN + xB * phidN;
+        } else {
+          if (outA !== 0) {
+            sA = outA > 0 ? travel.bump : travel.droop;
+            if (sdA * outA > 0) sdA = 0;
+          }
+          if (outB !== 0) {
+            sB = outB > 0 ? travel.bump : travel.droop;
+            if (sdB * outB > 0) sdB = 0;
+          }
+          phiN = (sB - sA) / (xB - xA);
+          zN = sA - xA * phiN;
+          phidN = (sdB - sdA) / (xB - xA);
+          zdN = sdA - xA * phidN;
+        }
+      }
+      ax[o] = zN;
+      ax[o + 1] = zdN;
+      ax[o + 2] = phiN;
+      ax[o + 3] = phidN;
+      const stA = this.cornerStates[iA];
+      const stB = this.cornerStates[iB];
+      stA.s = sA;
+      stA.sdot = sdA;
+      stA.sddot = zdd + xA * phidd;
+      stB.s = sB;
+      stB.sdot = sdB;
+      stB.sddot = zdd + xB * phidd;
+    }
+  }
+
+  /**
+   * Diff-housing penalty contact of one rigid axle (E2-S8 design §3.6): the
+   * point rides with the axle (`housingX` lateral, `housingDrop` below the
+   * axle centre). The normal force along body up loads the axle and is
+   * returned; its remainder and the scraping friction go to the chassis (the
+   * links carry them). Obstacles (rocks) hit the housing too.
+   */
+  private housingContact(
+    rigid: RigidAxleSpec, yStatic: number, axleZ: number, z: number, zd: number, phi: number, phid: number,
+    q: THREE.Quaternion,
+  ): number {
+    const hx = rigid.housingX;
+    this.pHousing.set(hx, yStatic + z + hx * phi - rigid.housingDrop, axleZ).applyQuaternion(q).add(this.position);
+    this.vHousing
+      .copy(this.velocity)
+      .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pHousing).sub(this.position)))
+      .addScaledVector(this.upWorld, zd + hx * phid);
+    this.applyObstacleContacts(this.pHousing, this.vHousing);
+
+    const pen = this.terrain.heightAt(this.pHousing.x, this.pHousing.z) - this.pHousing.y;
+    if (pen <= 0) return 0;
+    if (this.terrain.normalAt) this.terrain.normalAt(this.pHousing.x, this.pHousing.z, this.nBody);
+    else this.nBody.copy(UP);
+    const vn = this.vHousing.dot(this.nBody);
+    let fn = BODY_K * pen + BODY_C * Math.max(0, -vn);
+    if (fn > BODY_FMAX) fn = BODY_FMAX;
+    if (fn <= 0) return 0;
+
+    const nUp = this.nBody.dot(this.upWorld);
+    const fUp = fn * nUp;
+    // Normal remainder (perpendicular to body up) to the chassis.
+    this.armVec.copy(this.pHousing).sub(this.position);
+    this.fVec.copy(this.nBody).multiplyScalar(fn).addScaledVector(this.upWorld, -fUp);
+    this.forceAccum.add(this.fVec);
+    this.forceApp.add(this.fVec);
+    this.torqueAccum.add(this.tmpA.copy(this.armVec).cross(this.fVec));
+    // Scraping friction to the chassis, as body contacts do.
+    this.tmpA.copy(this.vHousing).addScaledVector(this.nBody, -vn);
+    const vTan = this.tmpA.length();
+    if (vTan > 1e-4) {
+      const ft = Math.min(BODY_MU * fn, BODY_CT * vTan);
+      this.fVec.copy(this.tmpA).multiplyScalar(-ft / vTan);
+      this.forceAccum.add(this.fVec);
+      this.forceApp.add(this.fVec);
+      this.torqueAccum.add(this.tmpB.copy(this.armVec).cross(this.fVec));
+    }
+    return fUp;
+  }
+
   private applyObstacleContacts(p: THREE.Vector3, v: THREE.Vector3): void {
     const field = this.obstacles;
     if (!field) return;

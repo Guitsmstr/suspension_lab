@@ -13,6 +13,13 @@ export interface TouchActions {
   onPause: () => void;
   onMenu: () => void;
   onCamera: () => void;
+  /** Transfer chip (E2-S8 R17): cycles 2H → 4H → 4L (cars with a transfer case). */
+  onTransfer: () => void;
+}
+
+/** Car capabilities that gate touch controls (cold, set on car switch). */
+export interface TouchCapabilities {
+  transfer: boolean;
 }
 
 /** Inclinación lateral (m/s²) para el tope de dirección: ~23°. */
@@ -31,6 +38,7 @@ export const TOUCH_CONTROL_KEYS = [
   'menu',
   'cam',
   'full',
+  'transfer',
   'handbrake',
   'reset',
   'pause',
@@ -84,6 +92,7 @@ export class TouchControls {
   private lastSample = 0;
   private statusTimer = 0;
   private els: Record<string, HTMLElement> = {};
+  private caps: TouchCapabilities = { transfer: false };
 
   constructor(
     private readonly input: Input,
@@ -110,6 +119,26 @@ export class TouchControls {
     return Object.keys(this.els);
   }
 
+  /** Active car capabilities (cold snapshot for E2E gating). */
+  get capabilities(): TouchCapabilities {
+    return { ...this.caps };
+  }
+
+  /**
+   * Cold, on car switch: shows capability-gated controls only for cars that
+   * have them (the transfer chip only with a transfer case, R17).
+   */
+  setCapabilities(caps: TouchCapabilities): void {
+    this.caps = { ...caps };
+    this.els['transfer']?.classList.toggle('hidden', !caps.transfer);
+  }
+
+  /** Cold: the transfer chip shows the engaged mode ("2H" / "4H" / "4L"). */
+  setTransferLabel(text: string): void {
+    const el = this.els['transfer'];
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
   // ---------------- Construcción ----------------
 
   private build(): void {
@@ -125,6 +154,7 @@ export class TouchControls {
           <button class="tc-chip" data-tc="full" aria-label="Pantalla completa">⛶</button>
         </div>
         <div class="tc-group">
+          <button class="tc-chip hidden" data-tc="transfer" aria-label="Cambiar tracción (2H / 4H / 4L)">2H</button>
           <button class="tc-chip" data-tc="handbrake" aria-label="Freno de mano">🔥 MANO</button>
           <button class="tc-chip" data-tc="reset" aria-label="Reiniciar">↺</button>
           <button class="tc-chip" data-tc="pause" aria-label="Pausa">⏸</button>
@@ -174,6 +204,7 @@ export class TouchControls {
     this.tap('pause', () => this.actions.onPause());
     this.tap('menu', () => this.actions.onMenu());
     this.tap('cam', () => this.actions.onCamera());
+    this.tap('transfer', () => this.actions.onTransfer());
     this.tap('full', () => void this.toggleFullscreen());
     this.tap('tilt', () => void this.toggleTilt());
     this.tap('cal', () => this.recalibrate());

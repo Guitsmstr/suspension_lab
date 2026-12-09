@@ -64,7 +64,7 @@
 
 import * as THREE from 'three';
 import { ParamStore } from '../src/vehicle/params';
-import { Vehicle } from '../src/vehicle/vehicle';
+import { Vehicle, type TransferMode } from '../src/vehicle/vehicle';
 import { Terrain } from '../src/world/terrain';
 import { RingTerrain } from '../src/world/ring/ringTerrain';
 import { GroundTiles } from '../src/world/ring/groundTiles';
@@ -836,4 +836,214 @@ export function runKwidAidsWorkload(
       `shifts=${c.shifts}, ABS=${c.abs}, TCS=${c.tcs}, ESP=${c.esp}, HSA=${c.hsa} substeps`];
   }
   for (let i = 0; i < pc; i++) report(pending[i][0], pending[i][1], pending[i][2]);
+}
+
+// ---------------------------------------------------------------- E2-S8 T16: Jimny gauntlet (J24, J25)
+const JIMNY = CARS.jimny;
+const JIMNY_SUBSTEPS = 9000;
+const FL_X = -JIMNY.track / 2;
+const RAMP_Z = JIMNY.wheelbase * (1 - JIMNY.frontShare) + 0.15;
+const RAMP_SLOPE = Math.tan(20 * Math.PI / 180);
+const jimnyTerrain = {
+  grade: 0,
+  dirt: false,
+  twist: false,
+  ramp: false,
+  heightAt(x: number, z: number): number {
+    if (this.ramp && Math.abs(x - FL_X) < 0.22) {
+      return Math.min(0.48, Math.max(0, (z - RAMP_Z) * RAMP_SLOPE));
+    }
+    return this.grade * z;
+  },
+  surfaceMuAt(x: number, z: number): number {
+    if (this.twist && (x > 0) !== ((Math.floor(z / JIMNY.wheelbase) & 1) === 1)) return 0;
+    return this.dirt ? 0.65 : 1;
+  },
+  surfaceKindAt(): string { return this.dirt ? 'dirt' : 'asphalt'; },
+};
+const jiInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+const rampHub = new THREE.Vector3();
+const RAMP_UNLOAD = 0.05 * JIMNY.mass * 9.81 * (1 - JIMNY.frontShare) / 2;
+
+export function makeJimnyVehicle(): Vehicle {
+  const params = new ParamStore();
+  params.applyPreset(JIMNY.preset);
+  params.set('aidHdc', 1); // armed for the low-range downhill phase
+  return new Vehicle(params, jimnyTerrain, undefined, 'jimny');
+}
+
+export function newJimnyCoverage() {
+  return {
+    steps: 0, shifts: 0, gear: 0, launchKph: 0, shiftKph: 0, stopKph: 0, climbM: 0,
+    abs: 0, esp: 0, lsd: 0, governor: 0, hdc: 0, hold: 0, rampLift: 0,
+  };
+}
+type JimnyCoverage = ReturnType<typeof newJimnyCoverage>;
+
+function resetJimnyCoverage(c: JimnyCoverage): void {
+  c.steps = c.shifts = c.gear = c.launchKph = c.shiftKph = c.stopKph = c.climbM = 0;
+  c.abs = c.esp = c.lsd = c.governor = c.hdc = c.hold = c.rampLift = 0;
+}
+
+function shiftJimny(v: Vehicle, mode: TransferMode): void {
+  if (v.requestTransfer(mode) !== 'ok') {
+    throw new Error(`Jimny gauntlet: ${v.transferMode} → ${mode} refused at ${v.velocity.length()} m/s`);
+  }
+}
+
+function launchJimny(v: Vehicle, kph: number): void {
+  const speed = kph / 3.6;
+  v.velocity.set(0, 0, speed);
+  for (let i = 0; i < 4; i++) v.cornerStates[i].wheelOmega = speed / JIMNY.wheelRadius;
+}
+
+/** Fixed 30 s. The resets join short fixtures; no setup steps are skipped in reporting. */
+export function runJimnyGauntlet(v: Vehicle, c: JimnyCoverage, onSecond: ((v: Vehicle) => void) | null): void {
+  jimnyTerrain.grade = 0;
+  jimnyTerrain.dirt = jimnyTerrain.twist = jimnyTerrain.ramp = false;
+  v.setSpawn(0, 0);
+  shiftJimny(v, 0);
+
+  for (let i = 0; i < JIMNY_SUBSTEPS; i++) {
+    let throttle = 0, brake = 0, steer = 0;
+    if (i < 4500) {
+      if (i >= 300) throttle = 1;
+    } else if (i < 5550) {
+      // 100–0 ABS stop, engaging 4H once below the on-the-move shift limit.
+      if (i === 4500) c.launchKph = v.telemetry.speedKph;
+      if (v.transferMode === 0 && v.telemetry.speedKph < 95) {
+        c.shiftKph = v.telemetry.speedKph;
+        shiftJimny(v, 1);
+      }
+      if (v.transferMode === 1 && v.telemetry.speedKph < 0.8) {
+        c.stopKph = v.telemetry.speedKph;
+        shiftJimny(v, 2);
+      }
+      if (v.transferMode !== 2) brake = 1;
+    } else if (i < 5850) {
+      if (i === 5550) {
+        shiftJimny(v, 0);
+        launchJimny(v, 80);
+      }
+      steer = 0.8 * Math.sin(2 * Math.PI * 0.7 * (i - 5550) * DT_PHYS);
+    } else if (i < 6630) {
+      if (i === 5850) {
+        jimnyTerrain.grade = 0.4;
+        jimnyTerrain.dirt = true;
+        v.setSpawn(0, 0);
+        shiftJimny(v, 2);
+      }
+      throttle = 1;
+    } else if (i < 6900) {
+      if (i === 6630) {
+        c.climbM = v.position.z;
+        jimnyTerrain.grade = 0;
+        jimnyTerrain.dirt = false;
+        jimnyTerrain.twist = true;
+        v.setSpawn(0, 0);
+      }
+      throttle = i < 6840 ? 0.4 : 0;
+    } else if (i < 7500) {
+      if (i === 6900) {
+        jimnyTerrain.twist = false;
+        jimnyTerrain.grade = -0.3;
+        jimnyTerrain.dirt = true;
+        v.setSpawn(0, 0);
+        launchJimny(v, 10);
+      }
+    } else if (i < 8100) {
+      if (i === 7500) {
+        jimnyTerrain.grade = 0.08;
+        jimnyTerrain.dirt = false;
+        v.setSpawn(0, 0);
+      }
+      brake = i < 7950 ? 0.4 : 0;
+    } else {
+      if (i === 8100) {
+        jimnyTerrain.grade = 0;
+        jimnyTerrain.ramp = true;
+        v.setSpawn(0, 0);
+        shiftJimny(v, 1);
+      }
+      if (i >= 8250) throttle = Math.max(0, Math.min(1, 0.25 + 0.8 * (1.2 - v.velocity.z)));
+    }
+    jiInput.throttle = throttle;
+    jiInput.brake = brake;
+    jiInput.steer = steer;
+    v.step(DT_PHYS, jiInput);
+    c.steps++;
+    const t = v.telemetry;
+    if (i < 4500 && t.gear > c.gear) { if (c.gear > 0) c.shifts++; c.gear = t.gear; }
+    if (i >= 4500 && i < 5550 && t.aidAbs === 0) c.abs++;
+    if (i >= 5550 && i < 5850 && t.aidEsp === 0) c.esp++;
+    if (i >= 6630 && i < 6900 && t.aidTcs === 0) c.lsd++;
+    if (i >= 6840 && i < 6900 && (v as unknown as { drivetrainState: { driveTorque: number } }).drivetrainState.driveTorque > 0) c.governor++;
+    if (i >= 6900 && i < 7500 && t.hdcActive === 0) c.hdc++;
+    if (i >= 7950 && i < 8100 && t.aidHsa === 0) c.hold++;
+    if (i >= 8250 && v.cornerStates[1].tireLoad < RAMP_UNLOAD) {
+      const fl = v.corners[0];
+      rampHub.set(fl.x, fl.yStatic + v.cornerStates[0].s, fl.z).applyQuaternion(v.quaternion).add(v.position);
+      c.rampLift = Math.max(c.rampLift, jimnyTerrain.heightAt(rampHub.x, rampHub.z));
+    }
+    if (onSecond !== null && c.steps % 300 === 0) onSecond(v);
+  }
+}
+
+export function runJimnyWorkload(report: (name: string, ok: boolean, detail?: string) => void): void {
+  const gc = (globalThis as { gc?: () => void }).gc;
+  if (typeof gc !== 'function') {
+    report('J25 Jimny exposed GC', false, 'requires --expose-gc');
+    return;
+  }
+  try {
+    const pin = new Function('fn', '%NeverOptimizeFunction(fn)');
+    pin(runJimnyGauntlet);
+    pin(resetJimnyCoverage);
+    pin(runJimnyWorkload);
+  } catch {
+    report('J25 Jimny JIT pinning', false, 'requires --allow-natives-syntax');
+    return;
+  }
+
+  const v = makeJimnyVehicle();
+  const c = newJimnyCoverage();
+  const deltas = new Float64Array(3);
+  for (let i = 0; i < 12; i++) {
+    resetJimnyCoverage(c);
+    runJimnyGauntlet(v, c, null);
+  }
+  let settled = false;
+  for (let cycle = 0; cycle < 10; cycle++) {
+    resetJimnyCoverage(c);
+    gc3(gc);
+    const before = process.memoryUsage().heapUsed;
+    runJimnyGauntlet(v, c, null);
+    gc3(gc);
+    const delta = process.memoryUsage().heapUsed - before;
+    if (cycle >= 2 && delta === 0) { settled = true; break; }
+  }
+
+  // First repetition is an unmeasured mirror. Keep reporting out of all windows.
+  for (let rep = -1; rep < deltas.length; rep++) {
+    resetJimnyCoverage(c);
+    gc3(gc);
+    const before = process.memoryUsage().heapUsed;
+    runJimnyGauntlet(v, c, null);
+    gc3(gc);
+    const delta = process.memoryUsage().heapUsed - before;
+    if (rep >= 0) deltas[rep] = delta;
+  }
+  report('J25 Jimny warmup: steady heap', settled);
+  for (let rep = 0; rep < deltas.length; rep++) {
+    report(`J25 Jimny rep ${rep + 1}: zero heap delta`, deltas[rep] === 0,
+      `Δ=${deltas[rep]} B, ${c.steps} substeps`);
+  }
+  report('J25 Jimny gauntlet exercises the intended paths',
+    c.steps === JIMNY_SUBSTEPS && c.launchKph >= 100 && c.shifts >= 2 &&
+      c.shiftKph > 1 && c.stopKph > 0 && c.stopKph < 1 && c.climbM > 1 &&
+      c.abs > 0 && c.esp > 0 && c.lsd > 0 && c.governor > 0 && c.hdc > 0 && c.hold > 0 && c.rampLift >= 0.3,
+    `0–${c.launchKph.toFixed(2)} km/h, shifts=${c.shifts}, 4H@ ${c.shiftKph.toFixed(2)} km/h, ` +
+      `4L@ ${c.stopKph.toFixed(2)} km/h, climb=${c.climbM.toFixed(2)} m, ` +
+      `ABS=${c.abs}, ESP=${c.esp}, LSD=${c.lsd}, governor=${c.governor}, HDC=${c.hdc}, hold=${c.hold} substeps, ` +
+      `ramp lift with opposite tyre unloaded=${(c.rampLift * 1000).toFixed(0)} mm`);
 }

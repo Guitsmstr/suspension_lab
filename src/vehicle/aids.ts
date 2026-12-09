@@ -1,4 +1,4 @@
-import type { AidsSpec } from './cars';
+import type { AidsSpec, HdcSpec } from './cars';
 import type { ParamValues } from './params';
 import { ALPHA_PEAK } from './tire';
 
@@ -55,6 +55,8 @@ const ESP_REF_MIN = 0.02;
  * (airborne / rough-road suppression).
  */
 const ESP_SETTLE = 0.3;
+/** Driver pedal (throttle or brake) above which HDC stands down (override, R44). */
+const HDC_PEDAL = 0.05;
 
 export class DriverAids {
   /** ABS brake-pressure factor per wheel, 1 = full driver pedal. */
@@ -90,6 +92,27 @@ export class DriverAids {
   /** Brake pedal of the previous substep (falling-edge detector). */
   brakePrev = 0;
 
+  // ---- E2-S8 (design §6): transfer-aware aids and HDC; data-gated ----
+  /** Transfer mode set by `Vehicle` on the cold path (0 = 2H, 1 = 4H, 2 = 4L). */
+  transferMode = 0;
+  /** ESP suspended in low range (`TransferSpec.espOffInLow`, cold). */
+  espOffInLow = false;
+  /** TCS engine-torque cut allowed in low range (`TransferSpec.tcsTorqueCutInLow`, cold). */
+  tcsTorqueCutInLow = true;
+  /** ESP currently suspended by low range (drives the static "ESP OFF" flag, R46). */
+  espSuspended = false;
+  /** HDC brake demand, pedal-equivalent 0..brakeMax (0 = not engaged). */
+  hdcPedal = 0;
+  /** HDC integral term [pedal], clamped to ±iMax; reset when disengaged. */
+  hdcInteg = 0;
+  /** Seconds since HDC last intervened (0 while active; Infinity = never). */
+  hdcIdle = Infinity;
+  /** HDC per-wheel pressure factor when ABS is unavailable (slip cap). */
+  readonly hdcPressure = new Float64Array(4);
+  /** Hill-descent-control data of the car; null = none (every HDC branch skipped). */
+  readonly hdcSpec: HdcSpec | null;
+  private readonly brakeLsd: boolean;
+
   /** Per-substep latches set by `preDrive` and read by `wheelBrake`. */
   private absOn = false;
   private hsaWheelTorque = 0;
@@ -106,6 +129,8 @@ export class DriverAids {
     cornerX: readonly number[],
   ) {
     for (let i = 0; i < 4; i++) this.side[i] = cornerX[i] > 0 ? 1 : -1;
+    this.hdcSpec = spec.hdc;
+    this.brakeLsd = spec.tcs.brakeLsd === true;
     this.reset();
   }
 
@@ -118,7 +143,11 @@ export class DriverAids {
       this.loadPrev[i] = 0;
       this.tcsBrake[i] = 0;
       this.espBrake[i] = 0;
+      this.hdcPressure[i] = 1;
     }
+    this.hdcPedal = 0;
+    this.hdcInteg = 0;
+    this.hdcIdle = Infinity;
     this.tcsTorque = 1;
     this.espTorque = 1;
     this.torqueFactor = 1;
@@ -144,7 +173,9 @@ export class DriverAids {
    * signed forward speed [m/s], `sigma` the body slip angle [rad], `yawRate`
    * the body yaw rate [rad/s] (positive = turning left), `steerAngle` the
    * bicycle steer angle [rad] (positive = right), `muSurf` the mean surface
-   * factor under the wheels, `frontShare` the front drive share.
+   * factor under the wheels, `frontShare` the front drive share. E2-S8:
+   * `throttle` is the raw accelerator pedal and `sinPath` the sine of the
+   * grade along the velocity (< 0 descending), read only by HDC.
    */
   preDrive(
     dt: number,
@@ -159,6 +190,8 @@ export class DriverAids {
     steerAngle: number,
     muSurf: number,
     frontShare: number,
+    throttle: number,
+    sinPath: number,
   ): void {
     this.absOn = P.aidAbs >= 0.5;
     this.absActive = false;
@@ -208,8 +241,11 @@ export class DriverAids {
     this.hsaWheelTorque = hold;
     this.hsaIdle = hold > 0 ? 0 : this.hsaIdle + dt;
 
-    this.tractionControl(dt, P, brake, driveTorque, fwdSpeed, frontShare);
+    // In reverse the raw brake pedal is the accelerator, not a TCS override.
+    const serviceBrake = this.brakeLsd && driveTorque < 0 ? 0 : brake;
+    this.tractionControl(dt, P, serviceBrake, driveTorque, fwdSpeed, frontShare);
     this.stability(dt, P, speed, fwdSpeed, sigma, yawRate, steerAngle, muSurf);
+    if (this.hdcSpec !== null) this.descentControl(dt, P, this.hdcSpec, speed, throttle, brake, sinPath);
     this.torqueFactor = this.tcsTorque < this.espTorque ? this.tcsTorque : this.espTorque;
   }
 
@@ -222,21 +258,26 @@ export class DriverAids {
    * excess pays for the torque cut, ≈ 0.16 on grass, past R24's 0.15. Brake path (limited-slip effect on
    * split μ): each driven wheel past `slip + 0.03` gets
    * `brakeGain·(κ − slip − 0.03)` N·m, capped at `brakeMax`. Off in
-   * reverse, while the driver brakes, and when `P.aidTcs` is 0.
+   * reverse for legacy TCS, while the driver brakes, and when `P.aidTcs` is 0.
+   * Brake LSD uses directional drive slip in either gear direction and
+   * requires excess slip over the peer on the same axle.
    */
   private tractionControl(dt: number, P: ParamValues, brake: number, driveTorque: number, fwdSpeed: number, frontShare: number): void {
     const tcs = this.spec.tcs;
     let active = false;
-    if (P.aidTcs < 0.5 || driveTorque < 0 || fwdSpeed < -0.5 || brake > TCS_BRAKE_PEDAL) {
+    const lsd = this.brakeLsd;
+    if (P.aidTcs < 0.5 || (!lsd && (driveTorque < 0 || fwdSpeed < -0.5)) || brake > TCS_BRAKE_PEDAL) {
       this.tcsTorque = 1;
       for (let i = 0; i < 4; i++) this.tcsBrake[i] = 0;
     } else {
       let kMax = 0;
+      const direction = driveTorque < 0 || (driveTorque === 0 && fwdSpeed < 0) ? -1 : 1;
       for (let i = 0; i < 4; i++) {
         const driven = i < 2 ? frontShare > 0.02 : frontShare < 0.98;
-        const k = driven ? this.slipPrev[i] : 0;
+        const k = driven ? (lsd ? direction * this.slipPrev[i] : this.slipPrev[i]) : 0;
         if (k > kMax) kMax = k;
-        let b = driven ? tcs.brakeGain * (k - tcs.slip - TCS_BRAKE_MARGIN) : 0;
+        const brakeSlip = lsd && driven ? k - Math.max(0, direction * this.slipPrev[i ^ 1]) : k;
+        let b = driven ? tcs.brakeGain * (brakeSlip - tcs.slip - TCS_BRAKE_MARGIN) : 0;
         if (b < 0) b = 0;
         else if (b > tcs.brakeMax) b = tcs.brakeMax;
         this.tcsBrake[i] = b;
@@ -250,6 +291,8 @@ export class DriverAids {
       if (over > 0) tq -= tcs.torqueDownRate * Math.min(1, tcs.torqueGain * over) * dt;
       else tq += tcs.torqueUpRate * dt;
       this.tcsTorque = tq < 0 ? 0 : tq > 1 ? 1 : tq;
+      // Low range without the torque cut (E2-S8 §6.1): brake-only, keeps momentum.
+      if (this.transferMode === 2 && !this.tcsTorqueCutInLow) this.tcsTorque = 1;
       if (this.tcsTorque < TORQUE_ACTIVE) active = true;
     }
     this.tcsIdle = active ? 0 : this.tcsIdle + dt;
@@ -283,6 +326,10 @@ export class DriverAids {
     muSurf: number,
   ): void {
     const esp = this.spec.esp;
+    // ESP suspended in low range (E2-S8 §6.2, R42): decays as when toggled off.
+    const suspended = this.transferMode === 2 && this.espOffInLow;
+    this.espSuspended = suspended;
+    const espOn = P.aidEsp >= 0.5 && !suspended;
     const beta = Math.abs(sigma);
     const growing = beta > this.betaPrev;
     this.betaPrev = beta;
@@ -290,7 +337,7 @@ export class DriverAids {
     const grounded = this.loadPrev[0] > 0 && this.loadPrev[1] > 0 && this.loadPrev[2] > 0 && this.loadPrev[3] > 0;
     this.groundTime = grounded ? this.groundTime + dt : 0;
     let e = 0;
-    if (P.aidEsp >= 0.5 && fwdSpeed > esp.minSpeed && this.groundTime >= ESP_SETTLE) {
+    if (espOn && fwdSpeed > esp.minSpeed && this.groundTime >= ESP_SETTLE) {
       let rRef = (-speed * steerAngle) / (this.wheelbase + esp.understeerGradient * speed * speed);
       const rCap = (esp.muRef * muSurf * GRAVITY) / speed;
       if (rRef > rCap) rRef = rCap;
@@ -327,8 +374,8 @@ export class DriverAids {
         }
       }
     }
-    if (P.aidEsp < 0.5) {
-      // Switched off: release the torque reduction at once, like ABS/TCS
+    if (!espOn) {
+      // Switched off (or suspended in 4L): release the torque reduction at once, like ABS/TCS
       // (the brake request was already cleared above).
       this.espTorque = 1;
     } else if (e > 0) {
@@ -341,22 +388,84 @@ export class DriverAids {
   }
 
   /**
+   * Hill descent control (E2-S8 design §6.3, R44). Engaged while armed, in 4H
+   * or 4L, below `maxSpeed`, descending (`sinPath < −minSinGrade`) and with
+   * neither pedal pressed; then `hdcPedal = clamp(kp·e + I, 0, brakeMax)`
+   * with `e = |v| − target` and `I = ki·∫e` clamped to ±iMax (no
+   * integration while the output is saturated in the error's direction).
+   * Disengaged: pedal and integral reset (driver override is immediate).
+   */
+  private descentControl(
+    dt: number,
+    P: ParamValues,
+    hdc: HdcSpec,
+    speed: number,
+    throttle: number,
+    brake: number,
+    sinPath: number,
+  ): void {
+    const mode = this.transferMode;
+    const engaged =
+      P.aidHdc >= 0.5 &&
+      mode >= 1 &&
+      speed < hdc.maxSpeed &&
+      sinPath < -hdc.minSinGrade &&
+      throttle < HDC_PEDAL &&
+      brake < HDC_PEDAL;
+    if (!engaged) {
+      this.hdcPedal = 0;
+      this.hdcInteg = 0;
+      for (let i = 0; i < 4; i++) this.hdcPressure[i] = 1;
+    } else {
+      const e = speed - (mode === 2 ? hdc.targetLow : hdc.targetHigh);
+      const pTerm = hdc.kp * e;
+      const raw = pTerm + this.hdcInteg;
+      // Anti-windup: freeze the integral while saturated in the error's direction.
+      if (!((raw >= hdc.brakeMax && e > 0) || (raw <= 0 && e < 0))) {
+        let integ = this.hdcInteg + hdc.ki * e * dt;
+        if (integ > hdc.iMax) integ = hdc.iMax;
+        else if (integ < -hdc.iMax) integ = -hdc.iMax;
+        this.hdcInteg = integ;
+      }
+      const u = pTerm + this.hdcInteg;
+      this.hdcPedal = u < 0 ? 0 : u > hdc.brakeMax ? hdc.brakeMax : u;
+    }
+    this.hdcIdle = this.hdcPedal > 0 ? 0 : this.hdcIdle + dt;
+  }
+
+  /**
    * Per wheel, before the brake integration. `pedalTorque` is the driver's
    * service-brake torque on this wheel (handbrake excluded: it stays
-   * unmodulated), `kappa` the instantaneous slip ratio, `vLong` the wheel's
-   * longitudinal ground speed [m/s]. Returns the brake torque to apply.
+   * unmodulated), `hdcTorque` the separate HDC request, `hdcLimit` its one-step
+   * torque ceiling without ABS, `kappa` the instantaneous slip ratio, and
+   * `vLong` the wheel's longitudinal ground speed [m/s].
    *
    * ABS (design §5.2): per-wheel two-threshold hysteresis pressure modulator.
    * Braking slip beyond `lockSlip` dumps pressure at `releaseRate`; slip back
    * inside `reapplySlip` rebuilds it at `applyRate`; in between it holds.
    */
-  wheelBrake(i: number, dt: number, pedalTorque: number, kappa: number, vLong: number, alpha: number, load: number): number {
+  wheelBrake(
+    i: number, dt: number, pedalTorque: number, kappa: number, vLong: number, alpha: number, load: number,
+    hdcTorque = 0, hdcLimit = Infinity,
+  ): number {
     this.slipPrev[i] = kappa;
     this.alphaPrev[i] = alpha;
     this.loadPrev[i] = load;
     const abs = this.spec.abs;
+    const absAvailable = this.absOn && Math.abs(vLong) >= abs.minSpeed;
+    const hdc = this.hdcSpec;
+    if (hdc !== null && hdcTorque > 0 && !absAvailable) {
+      // HDC protects its own request even with ABS off or below its speed floor.
+      const slip = vLong >= 0 ? kappa : -kappa;
+      let h = this.hdcPressure[i];
+      if (slip < -hdc.slipCap) h = Math.max(0, h - abs.releaseRate * dt);
+      else if (slip > -0.5 * hdc.slipCap) h = Math.min(1, h + abs.applyRate * dt);
+      this.hdcPressure[i] = h;
+      hdcTorque = Math.min(hdcTorque * h, hdcLimit);
+    }
+    const serviceTorque = hdcTorque > pedalTorque ? hdcTorque : pedalTorque;
     let p = this.absPressure[i];
-    if (!this.absOn || pedalTorque <= 0 || Math.abs(vLong) < abs.minSpeed) {
+    if (!absAvailable || serviceTorque <= 0) {
       p = 1;
     } else {
       // Braking slip is negative in the direction of travel.
@@ -366,7 +475,7 @@ export class DriverAids {
       if (p < ABS_ACTIVE_PRESSURE) this.absActive = true;
     }
     this.absPressure[i] = p;
-    return pedalTorque * p + this.hsaWheelTorque + this.tcsBrake[i] + this.espBrake[i];
+    return serviceTorque * p + this.hsaWheelTorque + this.tcsBrake[i] + this.espBrake[i];
   }
 
   /** Once per substep, after the corner loop: advances the ABS timer (TCS and ESP advance in `preDrive`). */

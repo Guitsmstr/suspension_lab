@@ -3,7 +3,7 @@
  * (recorridos, cargas, ángulos) y métricas de puesta a punto calculadas
  * (frecuencia de balanceo y amortiguamiento crítico).
  */
-import { PARAM_SPECS, ParamStore, type ParamSpec } from '../vehicle/params';
+import { PARAM_SPECS, ParamStore, type ParamCapability, type ParamSpec } from '../vehicle/params';
 import { rideMetrics, FRONT_KINEMATICS, REAR_KINEMATICS, type AxleKinematics } from '../vehicle/suspension';
 import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR, type VehicleTelemetry } from '../vehicle/vehicle';
 import { LEGACY_HUD, type CarSpec, type HudSpec } from '../vehicle/cars';
@@ -29,6 +29,25 @@ function fmt(v: number, digits = 1): string {
   return v.toFixed(digits);
 }
 
+/** HUD transfer badge text per mode (precomputed; written only on change). */
+const TRANSFER_LABELS = ['2H', '4H', '4L'] as const;
+/** Transient HUD notice lifetime (E2-S8 design §8.1) [ms]. */
+const NOTICE_MS = 2500;
+
+/** Whether the car has a panel capability (cold, once per car switch). */
+function hasCapability(spec: CarSpec, cap: ParamCapability): boolean {
+  switch (cap) {
+    case 'aids':
+      return spec.aids !== null;
+    case 'hdc':
+      return spec.aids !== null && spec.aids.hdc !== null;
+    case 'transfer':
+      return spec.transfer !== null;
+    case 'noTransfer':
+      return spec.transfer === null;
+  }
+}
+
 const SURFACE_BADGE: Record<string, string> = {
   asphalt: '🛣 asfalto',
   dirt: '🏜 tierra',
@@ -44,9 +63,27 @@ export class Panel {
   private kinFront: AxleKinematics = FRONT_KINEMATICS;
   private kinRear: AxleKinematics = REAR_KINEMATICS;
   private hud: HudSpec = LEGACY_HUD;
-  /** Panel group header + toggles of the driver aids; hidden for cars without aids (R29). */
-  private readonly aidPanelEls: HTMLElement[] = [];
-  private readonly aidHudEls: Array<{ el: HTMLElement; key: 'aidAbs' | 'aidTcs' | 'aidEsp'; on: boolean }> = [];
+  /**
+   * Capability-gated controls (E2-S8 design §8.3, R63): each is shown only for
+   * cars with its `ParamSpec.capability` (aid toggles as before R29, HDC,
+   * transfer selector, `driveBias` only without a transfer case).
+   */
+  private readonly capabilityEls: Array<{ el: HTMLElement; cap: ParamCapability }> = [];
+  /** Group headers with their controls: a header hides when all its controls are hidden. */
+  private readonly groupEls: Array<{ header: HTMLElement; params: HTMLElement[] }> = [];
+  private readonly aidHudEls: Array<{
+    el: HTMLElement;
+    key: 'aidAbs' | 'aidTcs' | 'aidEsp' | 'hdcActive';
+    on: boolean;
+  }> = [];
+  /** Static "ESP OFF" indicator while low range suspends ESP (R46). */
+  private hudEspOff: HTMLElement | null = null;
+  private espOffShown = false;
+  /** HUD transfer badge (R18): shown only for cars with a transfer case. */
+  private hudTransfer: HTMLElement | null = null;
+  private transferShown = -1;
+  private hudNotice: HTMLElement | null = null;
+  private noticeTimer = 0;
   private hudRedline: HTMLElement | null = null;
   private readonly wheelBars: Array<{ fill: HTMLElement; num: HTMLElement }> = [];
   private readonly statEls = new Map<string, HTMLElement>();
@@ -66,17 +103,21 @@ export class Panel {
     if (!container) throw new Error('No #params element');
 
     let currentGroup = '';
+    let group: { header: HTMLElement; params: HTMLElement[] } | null = null;
     for (const spec of PARAM_SPECS) {
-      if (spec.group !== currentGroup) {
+      if (spec.group !== currentGroup || group === null) {
         currentGroup = spec.group;
         const g = document.createElement('div');
         g.className = 'group';
         g.innerHTML = `<h2>${spec.group}</h2>`;
         container.appendChild(g);
-        if (spec.kind === 'toggle') this.aidPanelEls.push(g);
+        group = { header: g, params: [] };
+        this.groupEls.push(group);
       }
       const paramEl = this.buildParam(spec);
-      if (spec.kind === 'toggle') this.aidPanelEls.push(paramEl);
+      paramEl.dataset.key = spec.key;
+      group.params.push(paramEl);
+      if (spec.capability) this.capabilityEls.push({ el: paramEl, cap: spec.capability });
       container.appendChild(paramEl);
     }
 
@@ -90,15 +131,19 @@ export class Panel {
     this.hudRpmFill = document.getElementById('rpm-fill');
     this.hudSurface = document.getElementById('surface');
     this.hudRedline = document.getElementById('rpm-redline');
-    const aidHud: Array<[string, 'aidAbs' | 'aidTcs' | 'aidEsp']> = [
+    const aidHud: Array<[string, 'aidAbs' | 'aidTcs' | 'aidEsp' | 'hdcActive']> = [
       ['aid-abs', 'aidAbs'],
       ['aid-tc', 'aidTcs'],
       ['aid-esp', 'aidEsp'],
+      ['aid-hdc', 'hdcActive'],
     ];
     for (const [id, key] of aidHud) {
       const el = document.getElementById(id);
       if (el) this.aidHudEls.push({ el, key, on: false });
     }
+    this.hudEspOff = document.getElementById('aid-espoff');
+    this.hudTransfer = document.getElementById('transfer');
+    this.hudNotice = document.getElementById('hud-notice');
 
     document.getElementById('btn-reset')?.addEventListener('click', actions.onReset);
     document.getElementById('btn-pause')?.addEventListener('click', actions.onPause);
@@ -130,6 +175,32 @@ export class Panel {
     value.textContent = `${fmt(spec.def, spec.step >= 1 ? 0 : spec.step >= 0.1 ? 1 : 2)} ${spec.unit}`;
 
     row.append(label, value);
+
+    if (spec.kind === 'select') {
+      const select = document.createElement('select');
+      const options = spec.options ?? [];
+      options.forEach((text, i) => {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = text;
+        select.appendChild(opt);
+      });
+      select.value = String(spec.def);
+      value.textContent = options[spec.def] ?? '';
+      // The store change is routed by its listener (e.g. `transferMode` →
+      // `requestTransfer`), which may refuse and revert: read the result back.
+      select.addEventListener('change', () => {
+        this.params.set(spec.key, Number(select.value));
+        const v = this.params.get(spec.key);
+        select.value = String(v);
+        value.textContent = options[v] ?? '';
+      });
+      wrap.append(row, select);
+      this.valueEls.set(spec.key, value);
+      this.inputEls.set(spec.key, select as unknown as HTMLInputElement);
+      this.specByKey.set(spec.key, spec);
+      return wrap;
+    }
 
     if (spec.kind === 'toggle') {
       const box = document.createElement('input');
@@ -179,6 +250,11 @@ export class Panel {
         if (value) value.textContent = input.checked ? 'Activado' : 'Desactivado';
         continue;
       }
+      if (spec.kind === 'select') {
+        input.value = String(v);
+        if (value) value.textContent = spec.options?.[v] ?? '';
+        continue;
+      }
       input.value = String(v);
       if (value) value.textContent = `${fmt(v, digitsFor(spec.step))} ${spec.unit}`;
     }
@@ -186,11 +262,21 @@ export class Panel {
   }
 
   /**
-   * Cold, once per car switch: shows the aid toggles only for cars with aids
-   * (R29), stores the tach range and positions the red-zone marker (R38).
+   * Cold, once per car switch: shows each capability-gated control only for
+   * cars with that capability (aid toggles R29, HDC, transfer selector and
+   * `driveBias` R63), hides group headers left empty, shows the transfer badge
+   * only for cars with a transfer case (R18), stores the tach range and
+   * positions the red-zone marker (R38).
    */
   setCar(spec: CarSpec): void {
-    for (const el of this.aidPanelEls) el.classList.toggle('hidden', spec.aids === null);
+    for (const c of this.capabilityEls) c.el.classList.toggle('hidden', !hasCapability(spec, c.cap));
+    for (const g of this.groupEls) {
+      g.header.classList.toggle('hidden', g.params.every((el) => el.classList.contains('hidden')));
+    }
+    if (this.hudTransfer) this.hudTransfer.hidden = spec.transfer === null;
+    this.transferShown = -1;
+    if (this.hudEspOff) this.hudEspOff.style.visibility = 'hidden';
+    this.espOffShown = false;
     this.hud = spec.hud;
     const red = redlinePercent(spec.hud);
     if (this.hudRedline) {
@@ -289,6 +375,21 @@ export class Panel {
     write('tuneR', 'Balanceo trasero', rear);
   }
 
+  /**
+   * Transient Spanish HUD notice (E2-S8 design §8.1, R15/R16), cold: written
+   * from the transfer request path only, cleared after 2.5 s.
+   */
+  showNotice(text: string): void {
+    const el = this.hudNotice;
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = false;
+    window.clearTimeout(this.noticeTimer);
+    this.noticeTimer = window.setTimeout(() => {
+      el.hidden = true;
+    }, NOTICE_MS);
+  }
+
   setPaused(paused: boolean): void {
     const btn = document.getElementById('btn-pause');
     if (btn) {
@@ -353,6 +454,14 @@ export class Panel {
         a.on = on;
         a.el.style.visibility = on ? 'visible' : 'hidden';
       }
+    }
+    if (this.hudEspOff && t.espSuspended !== this.espOffShown) {
+      this.espOffShown = t.espSuspended;
+      this.hudEspOff.style.visibility = t.espSuspended ? 'visible' : 'hidden';
+    }
+    if (this.hudTransfer && t.transferMode !== this.transferShown) {
+      this.transferShown = t.transferMode;
+      this.hudTransfer.textContent = TRANSFER_LABELS[t.transferMode] ?? '2H';
     }
     if (this.hudSurface) this.hudSurface.textContent = SURFACE_BADGE[t.surface] ?? t.surface;
 

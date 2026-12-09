@@ -10,9 +10,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { RenderCornerState, Vehicle } from '../vehicle/vehicle';
-import { CARS, type CarId, type CarSpec, type WheelStyle } from '../vehicle/cars';
-import { loadKwidProceduralBody, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
-import type { KwidWheelNode, KwidWheelPart } from './sportBody';
+import { CARS, type BoxyFallbackDimensions, type CarId, type CarSpec, type WheelStyle } from '../vehicle/cars';
+import { loadJimnyShell, loadKwidProceduralBody, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
+import type { FittedAxlePart, KwidWheelNode, KwidWheelPart } from './sportBody';
 
 const DARK_TRIM = 0x12161c;
 const RUBBER = 0x14171b;
@@ -37,16 +37,46 @@ export const REGISTRY = {
   loadSportBody,
   loadKwidShell,
   loadKwidProceduralBody,
+  loadJimnyShell,
 } as const;
 export type ShellLoaderName = keyof typeof REGISTRY;
 type RawShellLoader = 'loadTeslaBody';
 type BodyShellLoader = 'loadSportBody' | 'loadKwidProceduralBody';
+type FittedShellLoader = 'loadKwidShell' | 'loadJimnyShell';
+
+/** Colour of the `Roof` material when `visual.blackRoof` (the shell's `Black`, #1C1D1E). */
+const BLACK_ROOF = 0x1c1d1e;
+
+/**
+ * Fitted-shell attach (Kwid, Jimny; cold path only): applies the spec
+ * placement correction (`bodyShiftZ`, 0 for both shipped shells: their arches
+ * already sit on the physical hubs), recolours the `Roof` material black when
+ * `visual.blackRoof`, and hangs wheels and rigid axles on the physical hubs.
+ */
+function attachFitted(
+  visual: CarVisual,
+  loaded: { body: THREE.Group; wheels: KwidWheelPart[]; axles?: FittedAxlePart[] },
+  spec: CarSpec,
+): void {
+  loaded.body.position.z += spec.visual.bodyShiftZ;
+  if (spec.visual.blackRoof) {
+    loaded.body.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (m.name === 'Roof') (m as THREE.MeshStandardMaterial).color.setHex(BLACK_ROOF);
+      }
+    });
+  }
+  visual.attachFittedShell(loaded.body, loaded.wheels, loaded.axles ?? []);
+}
 
 /**
  * Attach registry: resolved-shell kind → how it replaces the procedural body
- * (cold path only). `kwid` applies the spec placement correction
- * (`bodyShiftZ`, 0 for the fitted Kwid shell: its arches already sit on the
- * physical hubs) before attaching.
+ * (cold path only). `fitted` (body + wheels + optional rigid axles, see
+ * `attachFitted`); `kwid` is kept as its alias so the Kwid data and the launch
+ * fixture stay untouched.
  */
 export const ATTACH = {
   raw: (
@@ -57,14 +87,8 @@ export const ATTACH = {
     visual.attachSportBody(loaded);
     visual.addContour(visual.bodyGroup);
   },
-  kwid: (
-    visual: CarVisual,
-    loaded: { body: THREE.Group; wheels: KwidWheelPart[] },
-    spec: CarSpec,
-  ): void => {
-    loaded.body.position.z += spec.visual.bodyShiftZ;
-    visual.attachKwidShell(loaded.body, loaded.wheels);
-  },
+  kwid: attachFitted,
+  fitted: attachFitted,
 } as const;
 
 class HelixCurve extends THREE.Curve<THREE.Vector3> {
@@ -147,6 +171,15 @@ export class CarVisual {
   /** Scratch de brazos de suspensión (sin asignaciones por frame). */
   private readonly _armTo = new THREE.Vector3();
   private readonly _armDir = new THREE.Vector3();
+  /**
+   * Visible rigid axles (E2-S8 design §9.5, render only): one holder per axle
+   * ([front, rear]), built only when `suspension.rigid` declares that axle;
+   * null otherwise, so the other cars build no axle node and skip the pose.
+   * The holder origin is the axle centre on the hub line; its children are
+   * the procedural tube and housing until the shell's `Axle_*` replace them.
+   */
+  readonly axleVisuals: [THREE.Group | null, THREE.Group | null] = [null, null];
+  private readonly hasAxleVisuals: boolean;
 
   constructor(carId: CarId = 'sport') {
     this.carId = carId;
@@ -201,8 +234,12 @@ export class CarVisual {
 
     this.group.add(this.bodyGroup);
     if (spec.visual.bodyBuilder === 'offroad') this.buildOffroadBody();
+    else if (spec.visual.bodyBuilder === 'jimny') this.buildJimnyBody(spec, spec.visual.fallback);
     else this.buildBody();
     for (let i = 0; i < 4; i++) this.wheels.push(this.buildCorner(i));
+    this.axleVisuals[0] = spec.suspension.rigid.front ? this.buildAxleVisual(spec.suspension.rigid.front, true) : null;
+    this.axleVisuals[1] = spec.suspension.rigid.rear ? this.buildAxleVisual(spec.suspension.rigid.rear, false) : null;
+    this.hasAxleVisuals = this.axleVisuals[0] !== null || this.axleVisuals[1] !== null;
 
     this.group.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -250,10 +287,10 @@ export class CarVisual {
           ATTACH.raw(visual, loaded);
           break;
         }
-      } else if (step.attach === 'kwid') {
-        const loaded = await REGISTRY[step.loader as 'loadKwidShell'](spec.wheelRadius);
+      } else if (step.attach === 'kwid' || step.attach === 'fitted') {
+        const loaded = await REGISTRY[step.loader as FittedShellLoader](spec.wheelRadius);
         if (loaded) {
-          ATTACH.kwid(visual, loaded, spec);
+          ATTACH[step.attach](visual, loaded, spec);
           break;
         }
       } else {
@@ -360,14 +397,14 @@ export class CarVisual {
   }
 
   /**
-   * Kwid por piezas: la carrocería va al `bodyGroup` y cada rueda
-   * (`Wheel_*` + `Hub_*` de `kwid_wheels.glb`, ya centradas en el buje) se
-   * cuelga del
-   * `spin` de su esquina: dirigen y giran con la física real. El vestido
-   * procedural y la pinza se ocultan, y la suspensión procedural ya viene
-   * oculta (`SHOW_SUSPENSION`).
+   * Fitted shell (Kwid, Jimny; formerly `attachKwidShell`): the body goes to
+   * `bodyGroup` and each wheel (`Wheel_*` + `Hub_*`, already centred on the
+   * hub) hangs from its corner's `spin`, so it steers and spins with the real
+   * physics. The procedural dressing and caliper are hidden; the procedural
+   * suspension is already hidden (`SHOW_SUSPENSION`). `Axle_F` / `Axle_R`
+   * (Jimny) replace the procedural axle tubes, posed per frame in `update`.
    */
-  attachKwidShell(body: THREE.Group, wheels: KwidWheelPart[]): void {
+  attachFittedShell(body: THREE.Group, wheels: KwidWheelPart[], axles: FittedAxlePart[] = []): void {
     this.attachSportBody(body);
     this.attachBrakeHardware(body);
     for (const w of wheels) {
@@ -406,6 +443,18 @@ export class CarVisual {
       disc.position.set(-sx * 0.02, 0, 0);
       this.addContour(disc);
       corner.pivot.add(disc); // `add`, no `attach`: la pose ya es local al buje
+    }
+    // Rigid axles from the shell replace the procedural tubes, only on the
+    // axles the car data declares rigid (D10 capability gating).
+    for (const ax of axles) {
+      const holder = this.axleVisuals[ax.name === 'Axle_F' ? 0 : 1];
+      if (!holder) continue;
+      for (const child of [...holder.children]) {
+        ((child as THREE.Mesh).geometry as THREE.BufferGeometry | undefined)?.dispose?.();
+        holder.remove(child);
+      }
+      this.addContour(ax.obj);
+      holder.add(ax.obj);
     }
     this.addContour(this.bodyGroup);
   }
@@ -886,6 +935,159 @@ export class CarVisual {
     }
   }
 
+  /**
+   * Procedural Jimny JB74 (E2-S8 R55 fallback, design §9.4): shown until the
+   * fitted shell attaches and kept if it fails to load. Uses the R48
+   * dimensions in CarSpec and R49 cues 1–5 and 8: a boxy two-box body with an
+   * upright windscreen and a flat roof, two round headlamps in body-colour
+   * pods, a black grille with five vertical slots, a clamshell bonnet, black
+   * flares and bumpers, and the side-hinged rear door carrying the spare with
+   * a half cover. Cold path only.
+   */
+  private buildJimnyBody(spec: CarSpec, dims: BoxyFallbackDimensions): void {
+    const paint = this.paintMat;
+    const black = new THREE.MeshStandardMaterial({ color: 0x1c1d1e, metalness: 0.05, roughness: 0.62 });
+    const slotMat = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.9 });
+    const roofMat = spec.visual.blackRoof ? black : paint;
+    const FZ = this.axleF;
+    const RZ = this.axleR;
+    const y = (h: number): number => h - spec.comHeight;
+    const frontBumper = FZ + dims.frontOverhang;
+    const rearBumper = RZ - dims.rearOverhang;
+    const BODY_W = dims.bodyWidth;
+    const Z_FRONT = frontBumper - 0.0625; // nose skin behind the bumper face
+    const Z_REAR = rearBumper + 0.0675; // tailgate skin
+    const BELT = y(dims.beltHeight);
+    const ROOF = y(dims.roofSkinHeight);
+    const WS_BASE = dims.windscreenBaseZ;
+    const WS_TOP = dims.windscreenTopZ;
+
+    // ---- Lower body: flat sides with both wheel arches cut out ----
+    this.extrudeProfile(
+      [
+        [Z_REAR, y(0.66)],
+        [Z_REAR + 0.1, y(0.52)],
+        ...this.archPoints(RZ, this.archR, 14),
+        ...this.archPoints(FZ, this.archR, 14),
+        [Z_FRONT, y(0.5)],
+        [Z_FRONT, y(0.98)], // square nose
+        [WS_BASE + 0.04, y(1.12)], // bonnet line, rising slightly to the cowl
+        [WS_BASE, BELT],
+        [Z_REAR, BELT],
+      ],
+      BODY_W - 0.04,
+      0.02,
+      paint,
+    );
+
+    // ---- Greenhouse: upright glass box, body-colour pillars, flat roof ----
+    this.extrudeProfile(
+      [
+        [Z_REAR + 0.01, BELT],
+        [WS_BASE, BELT],
+        [WS_TOP, ROOF],
+        [Z_REAR + 0.01, ROOF],
+      ],
+      1.36,
+      0.015,
+      this.glassMat,
+    );
+    for (const sx of [-1, 1]) {
+      // A pillar along the windscreen edge
+      const aLen = Math.hypot(WS_BASE - WS_TOP, ROOF - BELT);
+      const aPillar = this.addPart(new THREE.BoxGeometry(0.06, aLen, 0.07), paint, sx * 0.67, (BELT + ROOF) / 2, (WS_BASE + WS_TOP) / 2);
+      aPillar.rotation.x = Math.atan2(WS_BASE - WS_TOP, ROOF - BELT);
+      // B pillar (3-door: one side door per side), C pillar, rear corner
+      this.addPart(new THREE.BoxGeometry(0.05, ROOF - BELT, 0.1), paint, sx * 0.69, (BELT + ROOF) / 2, -0.62);
+      this.addPart(new THREE.BoxGeometry(0.05, ROOF - BELT, 0.16), paint, sx * 0.69, (BELT + ROOF) / 2, -1.12);
+      this.addPart(new THREE.BoxGeometry(0.08, ROOF - BELT, 0.08), paint, sx * 0.68, (BELT + ROOF) / 2, Z_REAR + 0.04);
+      // Drip rail and door shut line
+      this.addPart(new THREE.BoxGeometry(0.035, 0.03, 1.9), roofMat, sx * 0.672, ROOF + 0.012, dims.roofPanel.centerZ);
+      this.addPart(new THREE.BoxGeometry(0.01, BELT - y(0.42), 0.012), black, sx * (BODY_W / 2 + 0.002), (BELT + y(0.42)) / 2, -0.6);
+      // Mirror
+      this.addPart(new THREE.BoxGeometry(0.06, 0.12, 0.16), black, sx * 0.84, y(1.2), 0.24);
+    }
+    const { width, thickness, length, centerZ } = dims.roofPanel;
+    this.addPart(new RoundedBoxGeometry(width, thickness, length, 2, 0.015), roofMat, 0, ROOF, centerZ).name = 'JimnyFallbackRoof';
+
+    // ---- Clamshell bonnet: its own panel with a shut line ----
+    const bonnet = this.addPart(new RoundedBoxGeometry(BODY_W - 0.02, 0.05, 1.2, 2, 0.015), paint, 0, y(1.075), 0.96);
+    bonnet.rotation.x = Math.atan2(0.14, 1.19);
+    this.addPart(new THREE.BoxGeometry(BODY_W - 0.04, 0.012, 0.012), black, 0, y(1.03), Z_FRONT - 0.015);
+
+    // ---- Front: black grille with five vertical slots, round lamps in pods ----
+    this.addPart(new THREE.BoxGeometry(0.62, 0.2, 0.03), black, 0, y(0.86), Z_FRONT + 0.012);
+    for (let k = 0; k < 5; k++) {
+      this.addPart(new THREE.BoxGeometry(0.06, 0.15, 0.012), slotMat, (k - 2) * 0.11, y(0.86), Z_FRONT + 0.03);
+    }
+    const lensMat = new THREE.MeshStandardMaterial({
+      color: 0xdfe9ff,
+      emissive: 0x9fc2ff,
+      emissiveIntensity: 1.1,
+      metalness: 0.2,
+      roughness: 0.15,
+    });
+    for (const sx of [-1, 1]) {
+      const podGeo = new THREE.CylinderGeometry(0.125, 0.125, 0.05, 24);
+      podGeo.rotateX(Math.PI / 2);
+      this.addPart(podGeo, paint, sx * 0.52, y(0.86), Z_FRONT + 0.02);
+      const lampGeo = new THREE.CylinderGeometry(0.095, 0.095, 0.03, 24);
+      lampGeo.rotateX(Math.PI / 2);
+      this.addPart(lampGeo, lensMat, sx * 0.52, y(0.86), Z_FRONT + 0.045);
+      // Indicators under the lamps
+      this.addPart(new THREE.BoxGeometry(0.12, 0.04, 0.02), this.indicatorMat(), sx * 0.52, y(0.69), Z_FRONT + 0.075);
+    }
+
+    // ---- Black bumpers, skid plate and side sills ----
+    this.addPart(new RoundedBoxGeometry(1.6, 0.17, 0.16, 2, 0.03), black, 0, y(0.585), frontBumper - 0.08);
+    const skid = this.addPart(new THREE.BoxGeometry(0.9, 0.03, 0.42), black, 0, y(0.46), 1.38);
+    skid.rotation.x = -0.35;
+    this.addPart(new RoundedBoxGeometry(1.6, 0.18, 0.14), black, 0, y(0.83), rearBumper + 0.07);
+    const tailMat = new THREE.MeshStandardMaterial({
+      color: 0x4a0d0d,
+      emissive: 0xff2b1f,
+      emissiveIntensity: 1.2,
+      roughness: 0.3,
+    });
+    for (const sx of [-1, 1]) {
+      // Rear lamps set into the rear bumper (R49 cue 9, cheap here)
+      this.addPart(new THREE.BoxGeometry(0.2, 0.06, 0.02), tailMat, sx * 0.62, y(0.83), Z_REAR - 0.105);
+      this.addPart(new THREE.BoxGeometry(0.06, 0.06, 1.0), black, sx * 0.74, y(0.4), (FZ + RZ) / 2 - 0.05);
+    }
+
+    // ---- Black flares on all four arches ----
+    const span = Math.PI + 0.56;
+    const flareGeo = new THREE.TorusGeometry(this.archR + 0.015, 0.055, 8, 28, span);
+    flareGeo.rotateZ(-0.28);
+    for (const sx of [-1, 1]) {
+      for (const z of [FZ, RZ]) {
+        const flare = new THREE.Mesh(flareGeo, black);
+        flare.position.set(sx * (dims.flareWidth / 2 - 0.055), this.hubY0 + 0.14, z);
+        flare.rotation.y = Math.PI / 2;
+        this.bodyGroup.add(flare);
+      }
+    }
+
+    // ---- Side-hinged rear door carrying the full-size spare, half cover ----
+    for (const h0 of [1.02, 1.5]) {
+      this.addPart(new THREE.BoxGeometry(0.07, 0.08, 0.045), black, -0.67, y(h0 + 0.04), Z_REAR - 0.02);
+    }
+    const spareZ = Z_REAR - 0.02 - dims.spareWidth / 2;
+    const spareY = y(1.245);
+    const spareGeo = new THREE.CylinderGeometry(spec.wheelRadius, spec.wheelRadius, dims.spareWidth, 32);
+    spareGeo.rotateX(Math.PI / 2);
+    this.addPart(spareGeo, this.rubberMat, 0, spareY, spareZ);
+    const coverRadius = spec.wheelRadius * 0.8;
+    const coverGeo = new THREE.CylinderGeometry(coverRadius, coverRadius, 0.03, 32);
+    coverGeo.rotateX(Math.PI / 2);
+    this.addPart(coverGeo, black, 0, spareY, spareZ - dims.spareWidth / 2 - 0.0075);
+  }
+
+  /** Amber indicator lens (procedural Jimny). */
+  private indicatorMat(): THREE.MeshStandardMaterial {
+    return new THREE.MeshStandardMaterial({ color: 0x8a5a10, emissive: 0xff9a20, emissiveIntensity: 0.6, roughness: 0.3 });
+  }
+
   // ------------------------------------------------- esquina: rueda + suspensión
   private buildCorner(index: number): WheelVisual {
     const front = index < 2;
@@ -1087,7 +1289,8 @@ export class CarVisual {
       // aparece enterrada en cargas fuertes).
       const yLocal = c.yStatic + st.s + Math.min(st.tireDeflection, VISUAL_TIRE_DEFLECTION);
       w.pivot.position.set(c.x, yLocal, c.z);
-      w.pivot.rotation.set(0, st.steer, st.camber);
+      // Rigid wheel roll comes from the rendered hub line in poseAxle.
+      w.pivot.rotation.set(0, st.steer, c.rigid ? 0 : st.camber);
 
       w.spinAngle += st.wheelOmega * dt;
       w.spin.rotation.x = w.spinAngle;
@@ -1105,5 +1308,64 @@ export class CarVisual {
         for (let a = 0; a < w.arms.length; a++) this.updateArm(w.arms[a], hubOffsetY);
       }
     }
+    if (this.hasAxleVisuals) {
+      this.poseAxle(0);
+      this.poseAxle(1);
+    }
+  }
+
+  /**
+   * Rigid-axle pose from the two hub pivots just written (design §9.5; zero
+   * allocations: scalar maths on existing objects). Position = hub midpoint;
+   * roll about the body's longitudinal axis = atan2(y_L − y_R, x_L − x_R).
+   * The physics keeps each hub's lateral station (`s` is vertical in the body
+   * frame), so the hub distance grows as 1/cos(roll): the holder is stretched
+   * along its axis by that ratio to keep the tube ends on the hubs.
+   */
+  private poseAxle(a: 0 | 1): void {
+    const g = this.axleVisuals[a];
+    if (g === null) return;
+    const right = this.wheels[2 * a].pivot;
+    const left = this.wheels[2 * a + 1].pivot;
+    const r = right.position; // −X (car's right)
+    const l = left.position; // +X (car's left)
+    const dx = l.x - r.x;
+    const dy = l.y - r.y;
+    const roll = Math.atan2(dy, dx);
+    // Roll both wheel frames with the tube; steer about the rolled axle's up axis.
+    right.rotation.set(0, right.rotation.y, roll, 'ZYX');
+    left.rotation.set(0, left.rotation.y, roll, 'ZYX');
+    g.position.set((l.x + r.x) * 0.5, (l.y + r.y) * 0.5, (l.z + r.z) * 0.5);
+    g.rotation.set(0, 0, roll);
+    g.scale.set(Math.sqrt(dx * dx + dy * dy) / (2 * this.trackHalf), 1, 1);
+  }
+
+  /**
+   * Procedural rigid axle (design §9.5 fallback): a tube between the hubs and
+   * a squashed-sphere differential housing at `housingX`, bottom `housingDrop`
+   * below the axle centre (the §3.6 physics contact). Cold path.
+   */
+  private buildAxleVisual(rigid: { housingDrop: number; housingX: number }, front: boolean): THREE.Group {
+    const holder = new THREE.Group();
+    holder.name = front ? 'AxleVisual_F' : 'AxleVisual_R';
+    const mat = new THREE.MeshStandardMaterial({ color: 0x2a2c2f, metalness: 0.4, roughness: 0.55 });
+    const tubeR = front ? 0.04 : 0.045;
+    const half = this.trackHalf - 0.035;
+    const tubeGeo = new THREE.CylinderGeometry(tubeR, tubeR, 2 * half, 14);
+    tubeGeo.rotateZ(Math.PI / 2);
+    const tube = new THREE.Mesh(tubeGeo, mat);
+    tube.castShadow = true;
+    holder.add(tube);
+    const rz = 0.1;
+    const housingGeo = new THREE.SphereGeometry(1, 16, 10);
+    housingGeo.scale(0.115, rz, 0.135);
+    const housing = new THREE.Mesh(housingGeo, mat);
+    housing.position.set(rigid.housingX, -rigid.housingDrop + rz, 0);
+    housing.castShadow = true;
+    holder.add(housing);
+    const c = this.wheels[front ? 0 : 2].pivot.position;
+    holder.position.set(0, c.y, c.z);
+    this.group.add(holder);
+    return holder;
   }
 }

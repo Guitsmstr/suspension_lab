@@ -8,6 +8,15 @@ function check(name, ok, detail = '') {
   console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
+async function switchCar(page, id) {
+  for (let i = 0; i < 6; i++) {
+    const current = await page.evaluate(() => window.__sim?.carId());
+    if (current === id) return;
+    await page.keyboard.press('v');
+    await page.waitForFunction((prev) => window.__sim?.carId() !== prev, current, { timeout: 5000 });
+  }
+}
+
 const browser = await chromium.launch({
   args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
@@ -33,6 +42,14 @@ const browser = await chromium.launch({
   check('escritorio: carga completa', st.done === true);
   check('escritorio: sin controles táctiles', st.tc === null && st.touchCls === false,
     `tc=${!!st.tc} body.touch=${st.touchCls}`);
+  await switchCar(page, 'jimny');
+  const desktopJimny = await page.evaluate(() => ({
+    car: window.__sim?.carId(),
+    touch: document.body.classList.contains('touch'),
+    chip: !!document.querySelector('[data-tc="transfer"]'),
+  }));
+  check('desktop: Jimny active without a touch transfer button (R69)',
+    desktopJimny.car === 'jimny' && !desktopJimny.touch && !desktopJimny.chip);
   check('escritorio: sin errores de consola', errors.length === 0, errors.join(' | '));
   await page.close();
 }
@@ -76,6 +93,8 @@ const browser = await chromium.launch({
   const gated = new Set();
   if (vis.snap && !vis.snap.hasSensor) gated.add('tilt');
   if (vis.snap && !vis.snap.tiltOn) { gated.add('cal'); gated.add('inv'); }
+  // E2-S8 R17: the transfer chip is shown only for cars with a transfer case.
+  if (vis.snap && !vis.snap.transfer) gated.add('transfer');
   const expected = (vis.snap?.keys ?? []).filter((k) => !gated.has(k)).sort();
   const registered = [...(vis.snap?.keys ?? [])].sort();
   check('móvil: carga completa', st.done === true);
@@ -206,6 +225,76 @@ const browser = await chromium.launch({
     `steer=${typeof tiltOk === 'number' ? tiltOk.toFixed(2) : tiltOk}`);
 
   await page.screenshot({ path: '.launch/10-touch.png' });
+
+  // E2-S8 T14 (R17/R46/R69, RNF-05): the Jimny's transfer chip on phone.
+  await page.evaluate(() => {
+    const t = window.__sim.input.tilt;
+    t.enabled = false;
+    t.active = false;
+    t.steer = 0;
+  });
+  const chipState = () => page.evaluate(() => {
+    const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+    const chip = document.querySelector('[data-tc="transfer"]');
+    const drive = ['left', 'right', 'gas', 'brake', 'handbrake']
+      .map((k) => document.querySelector(`[data-tc="${k}"]`)).filter(Boolean).map(r);
+    const notice = document.getElementById('hud-notice');
+    const badge = document.getElementById('transfer');
+    const espOff = document.getElementById('aid-espoff');
+    return {
+      car: window.__sim.carId(),
+      snap: window.__sim.touch(),
+      shown: !!chip && !chip.classList.contains('hidden') && chip.offsetParent !== null,
+      label: chip?.textContent ?? null,
+      chip: chip ? r(chip) : null,
+      drive,
+      notice: notice && !notice.hidden ? { text: notice.textContent, rect: r(notice) } : null,
+      badge: badge && !badge.hidden ? r(badge) : null,
+      espOff: espOff ? r(espOff) : null,
+      vw: window.innerWidth,
+      mode: window.__sim.vehicle.transferMode,
+    };
+  });
+  const hits = (a, list) => list.filter((c) => a && a.l < c.r && a.r > c.l && a.t < c.b && a.b > c.t).length;
+  await switchCar(page, 'jimny');
+  const j = await chipState();
+  check('móvil: Jimny muestra el botón de tracción «2H» (R17)',
+    j.car === 'jimny' && j.snap.transfer === true && j.shown && j.label === '2H', `coche=${j.car} etiqueta=${j.label}`);
+  check('móvil: el botón de tracción no cubre dirección, pedales ni freno de mano (RNF-05)',
+    j.chip !== null && j.drive.length === 5 && hits(j.chip, j.drive) === 0,
+    `chip=[${j.chip ? [j.chip.l, j.chip.t, j.chip.r, j.chip.b].map(Math.round).join(',') : '-'}] solapes=${hits(j.chip, j.drive)}`);
+  check('móvil: indicador de tracción y «ESP OFF» fuera de los controles (R46)',
+    j.badge !== null && hits(j.badge, j.drive) === 0 && hits(j.espOff, j.drive) === 0, '');
+  // Stopped: one tap engages 4H; the chip follows the mode.
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.__sim.vehicle.velocity.length() < 0.2, null, { timeout: 8000 })
+    .catch(() => undefined);
+  await page.locator('[data-tc="transfer"]').click();
+  await page.waitForTimeout(300);
+  const t4 = await chipState();
+  check('móvil: tocar el botón cambia a 4H', t4.mode === 1 && t4.label === '4H', `modo=${t4.mode} etiqueta=${t4.label}`);
+  // Moving: 4H→4L refused, the notice sits top-centre and clear of the controls.
+  await page.evaluate(() => {
+    const sim = window.__sim;
+    const q = sim.vehicle.quaternion;
+    const fx = 2 * (q.x * q.z + q.w * q.y);
+    const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+    sim.vehicle.velocity.set(fx * 8, 0, fz * 8);
+  });
+  await page.locator('[data-tc="transfer"]').click();
+  await page.waitForTimeout(250);
+  const n = await chipState();
+  check('móvil: aviso de R16 arriba y sin tapar los controles (RNF-05)',
+    n.mode === 1 && n.label === '4H' && n.notice?.text === 'Detén el vehículo para engranar o soltar la reductora (4L)'
+    && n.notice.rect.l >= 0 && n.notice.rect.r <= n.vw && n.notice.rect.b < 400
+    && hits(n.notice.rect, n.drive) === 0 && hits(n.notice.rect, [n.chip]) === 0,
+    `aviso=«${n.notice?.text}» caja=${n.notice ? [n.notice.rect.l, n.notice.rect.t, n.notice.rect.r, n.notice.rect.b].map(Math.round).join(',') : '-'}`);
+  await page.screenshot({ path: '.launch/12-touch-jimny.png' });
+  await page.keyboard.press('r');
+  await switchCar(page, 'kwid');
+  const k = await chipState();
+  check('móvil: Kwid sin botón de tracción ni indicador (R17/R69)',
+    k.car === 'kwid' && k.snap.transfer === false && !k.shown && k.badge === null, `coche=${k.car} visible=${k.shown}`);
   await ctx.close();
 }
 

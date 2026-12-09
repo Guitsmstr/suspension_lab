@@ -19,15 +19,47 @@ import {
   REAR_KINEMATICS,
   KWID_MACPHERSON,
   KWID_TWIST_BEAM,
+  BUMP_LIMIT,
+  DROOP_LIMIT,
+  BUMPSTOP_START,
+  DROOPSTOP_START,
+  STOP_STIFFNESS,
   type AxleKinematics,
 } from './suspension';
 
-export type CarId = 'sport' | 'offroad' | 'kwid';
+export type CarId = 'sport' | 'offroad' | 'kwid' | 'jimny';
 
 export interface CornerHardpoints {
   lateral: number; // |x| of the damper top mount [m]
   height: number; // y of the damper top mount, body frame [m]
   axleOffset: number; // z relative to the axle line [m] (− = fore, + = aft)
+}
+/**
+ * Per-axle wheel travel (E2-S8 design §3.5). `s` is the compression from the
+ * static position [m]; the legacy values are the `suspension.ts` constants.
+ */
+export interface TravelSpec {
+  /** Hard limits of the wheel travel `s` [m]. */
+  bump: number;
+  droop: number;
+  /** Where the progressive stops start [m]. */
+  bumpStopStart: number;
+  droopStopStart: number;
+  /** Quadratic stop stiffness [N/m²]. */
+  stopStiffness: number;
+}
+/** Rigid (solid) axle data (E2-S8 design §3.1); `null` = independent corners. */
+export interface RigidAxleSpec {
+  /** Whole unsprung assembly incl. wheels, brakes and housing [kg]. */
+  axleMass: number;
+  /** About the axle centre, longitudinal axis [kg·m²]. */
+  rollInertia: number;
+  /** Lateral spacing of the coil seats [m] (< track). */
+  springBase: number;
+  /** Diff-housing bottom below the axle centre [m]. */
+  housingDrop: number;
+  /** Lateral offset of the housing [m]. */
+  housingX: number;
 }
 export interface CarSuspensionData {
   front: CornerHardpoints;
@@ -36,16 +68,79 @@ export interface CarSuspensionData {
   tireWidthFactor: number;
   /** Per-axle kinematics (motion ratio, camber, roll centre, anti-geometry). */
   kinematics: { front: AxleKinematics; rear: AxleKinematics };
+  /** Per-axle travel limits and stops (`LEGACY_TRAVEL` for the shared constants). */
+  travel: { front: TravelSpec; rear: TravelSpec };
+  /** Per-axle rigid-axle data (`LEGACY_RIGID` = both null: independent corners). */
+  rigid: { front: RigidAxleSpec | null; rear: RigidAxleSpec | null };
 }
-export type BodyBuilder = 'sport' | 'offroad';
+/** Axle differential lock factor per axle (`splitAxleTorqueInto`); 0 = open. */
+export interface DifferentialSpec {
+  front: number;
+  rear: number;
+  /**
+   * Kinematic open differential (E2-S8 T13b, ADR D29): the engine and
+   * driveline inertia sits on each driven axle's carrier (the mean of its two
+   * wheel speeds) instead of on each wheel, so the left/right difference mode
+   * carries only the wheel inertia. Equal side-shaft torque then is limited by
+   * what the lower-reaction wheel resists: a free wheel spins up and the grip
+   * wheel gets ≈ 0 drive. Only meaningful with lock factors 0. Default false
+   * (legacy split, bit-exact).
+   */
+  kinematicOpen: boolean;
+}
+export interface TransferRange {
+  ratio: number;
+  efficiency: number;
+}
+/** Part-time transfer case (E2-S8 design §4); `CarSpec.transfer` null = none. */
+export interface TransferSpec {
+  /** 4H (and 2H). */
+  high: TransferRange;
+  /** 4L. */
+  low: TransferRange;
+  /** 2H ↔ 4H allowed below this speed [m/s]. */
+  onTheFlyMaxSpeed: number;
+  /** Into or out of 4L allowed below this speed [m/s]. */
+  lowShiftMaxSpeed: number;
+  /** ESP suspended in 4L (R42). */
+  espOffInLow: boolean;
+  /** TCS may cut engine torque in 4L (false: brake-only, R41). */
+  tcsTorqueCutInLow: boolean;
+  /** Idle governor enabled in 4L (R21). */
+  idleGovernorInLow: boolean;
+}
+/** Chassis integration data (E2-S8 design §3.7). */
+export interface ChassisSpec {
+  /**
+   * 'sprung' (legacy): the chassis translates with the sprung mass only.
+   * 'total': the component along body up uses the sprung mass, the rest the
+   * total mass (the links carry the rigid axles horizontally with the body).
+   */
+  translationalMass: 'sprung' | 'total';
+}
+export type BodyBuilder = 'sport' | 'offroad' | 'jimny';
 export type WheelStyle = 'spokes-lip' | 'steel-lugs';
-export type ShellAttach = 'raw' | 'sport' | 'kwid';
+/** `fitted`: body + wheels (+ rigid axles) shell (E2-S8 T10); `kwid` is its alias. */
+export type ShellAttach = 'raw' | 'sport' | 'kwid' | 'fitted';
 export interface ShellStep {
   loader: string;
   attach: ShellAttach;
 }
-export interface CarVisualData {
-  bodyBuilder: BodyBuilder;
+export interface BoxyFallbackDimensions {
+  bodyWidth: number;
+  flareWidth: number;
+  frontOverhang: number;
+  rearOverhang: number;
+  beltHeight: number;
+  roofSkinHeight: number;
+  /** Roof panel dimensions [m] and longitudinal center in the body frame. */
+  roofPanel: { width: number; thickness: number; length: number; centerZ: number };
+  windscreenBaseZ: number;
+  windscreenTopZ: number;
+  spareWidth: number;
+}
+
+interface CarVisualBase {
   wheelStyle: WheelStyle;
   paint: number; // hex
   rimColor: number; // hex
@@ -53,7 +148,13 @@ export interface CarVisualData {
   suspHardY: number; // visual damper-top height, body frame [m]
   bodyShiftZ: number; // shell placement correction [m]
   shellChain: ShellStep[]; // external-asset attempts in order; [] = procedural-only
+  /** Recolour the fitted shell's `Roof` material black (two-tone, E2-S8 §16). */
+  blackRoof: boolean;
 }
+export type CarVisualData = CarVisualBase & (
+  | { bodyBuilder: Exclude<BodyBuilder, 'jimny'> }
+  | { bodyBuilder: 'jimny'; fallback: BoxyFallbackDimensions }
+);
 export type EngineLoop = 'engine_offroad_loop' | 'engine_kwid_loop';
 
 export interface EngineSpec {
@@ -70,6 +171,8 @@ export interface EngineSpec {
   inertia: number;
   /** brake > 0.3 && throttle < 0.05 → reflected inertia and engine brake off (legacy false). */
   declutchOnBrake: boolean;
+  /** 4L idle governor (E2-S8 design §4.5); null = none (legacy). */
+  idleGovernor: { maxThrottle: number; gain: number } | null;
 }
 export interface GearboxSpec {
   /** Forward gears, 1st first. */
@@ -115,10 +218,32 @@ export interface BrakeSpec {
 export interface TireSpec {
   /** Longitudinal/lateral friction ratio (legacy 1). */
   muLongScale: number;
+  /** Per-surface grip multiplier on the surface μ (A/T tyres); null = none (legacy). */
+  surfaceGrip: { dirt: number; grass: number } | null;
+}
+/** Hill descent control data (E2-S8 design §6.3). */
+export interface HdcSpec {
+  /** Target speeds in 4H / 4L [m/s]. */
+  targetHigh: number;
+  targetLow: number;
+  /** Inactive at or above this speed [m/s]. */
+  maxSpeed: number;
+  /** Engages only while descending steeper than this (sine of the grade). */
+  minSinGrade: number;
+  /** PI gains [pedal per m/s], [pedal per m] and integrator clamp [pedal]. */
+  kp: number;
+  ki: number;
+  iMax: number;
+  /** Pedal-equivalent brake cap. */
+  brakeMax: number;
+  /** Per-wheel braking slip cap below the ABS speed floor. */
+  slipCap: number;
 }
 export interface AidsSpec {
   abs: { lockSlip: number; reapplySlip: number; releaseRate: number; applyRate: number; minSpeed: number };
   tcs: {
+    /** Compare drive slip with the opposite wheel on the same axle. */
+    brakeLsd?: boolean;
     slip: number;
     torqueGain: number;
     torqueDownRate: number;
@@ -142,6 +267,31 @@ export interface AidsSpec {
     torqueFloor: number;
   };
   hsa: { minGrade: number; holdTime: number; holdTorque: number; releaseTime: number };
+  /** Hill descent control; null = none. */
+  hdc: HdcSpec | null;
+}
+/**
+ * Engine synth layer (E2-S2 D18, generalised by E2-S8 design §7). The optional
+ * fields default to the pre-E2-S8 constants in `gameAudio.ts`.
+ */
+export interface EngineSynthSpec {
+  order: number;
+  halfOrderMix: number;
+  rockDepthIdle: number;
+  gain: number;
+  /** Harmonic amplitudes of the firing wave (default `FIRING_HARMONICS`). */
+  harmonics?: readonly number[];
+  /** Odd-harmonic emphasis (default 1.15). */
+  oddEmphasis?: number;
+  /** Sub-order oscillator at `fFire·subRatio` (default 1/3). */
+  subRatio?: number;
+  /** Low-pass cutoff `filterBase + filterPerRpm·rpm` [Hz] (default 600 + 0.6·rpm). */
+  filterBase?: number;
+  filterPerRpm?: number;
+  /** Rpm where the idle rock fades out (default 3000). */
+  rockFadeRpm?: number;
+  /** Multiplier on the recorded loop's gain (default 1). */
+  loopMix?: number;
 }
 export interface EngineAudioSpec {
   /** Legacy 900/6800/0.55/1.75. */
@@ -151,7 +301,7 @@ export interface EngineAudioSpec {
   rateSpan: number;
   /** 0 = no duck (legacy). */
   cutDuck: number;
-  synth: { order: number; halfOrderMix: number; rockDepthIdle: number; gain: number } | null;
+  synth: EngineSynthSpec | null;
 }
 export interface HudSpec {
   tachMinRpm: number;
@@ -181,6 +331,7 @@ export const LEGACY_ENGINE: EngineSpec = {
   engineBrakePerKrpm: 18,
   inertia: 0,
   declutchOnBrake: false,
+  idleGovernor: null,
 };
 
 export const LEGACY_GEARBOX: GearboxSpec = {
@@ -207,7 +358,32 @@ export const LEGACY_BRAKES: BrakeSpec = {
   handbrakeTorque: 4200,
 };
 
-export const LEGACY_TIRE: TireSpec = { muLongScale: 1 };
+export const LEGACY_TIRE: TireSpec = { muLongScale: 1, surfaceGrip: null };
+
+/** The shared travel constants of `suspension.ts`, by reference (E2-S8 design §3.5). */
+const LEGACY_AXLE_TRAVEL: TravelSpec = {
+  bump: BUMP_LIMIT,
+  droop: DROOP_LIMIT,
+  bumpStopStart: BUMPSTOP_START,
+  droopStopStart: DROOPSTOP_START,
+  stopStiffness: STOP_STIFFNESS,
+};
+export const LEGACY_TRAVEL: { front: TravelSpec; rear: TravelSpec } = {
+  front: LEGACY_AXLE_TRAVEL,
+  rear: LEGACY_AXLE_TRAVEL,
+};
+
+/** Independent corners on both axles. */
+export const LEGACY_RIGID: { front: RigidAxleSpec | null; rear: RigidAxleSpec | null } = {
+  front: null,
+  rear: null,
+};
+
+/** The shared limited-slip lock factor (`splitAxleTorqueInto` default 0.35). */
+export const LEGACY_DIFF: DifferentialSpec = { front: 0.35, rear: 0.35, kinematicOpen: false };
+
+/** Sprung-mass-only chassis translation. */
+export const LEGACY_CHASSIS: ChassisSpec = { translationalMass: 'sprung' };
 
 export const LEGACY_ENGINE_AUDIO: EngineAudioSpec = {
   rpmIdle: 900,
@@ -266,6 +442,12 @@ export interface CarSpec {
   tire: TireSpec;
   /** Driver aids; null = none (every aid call site is skipped). */
   aids: AidsSpec | null;
+  /** Axle differential lock factors (`LEGACY_DIFF` = the shared 0.35). */
+  differential: DifferentialSpec;
+  /** Part-time transfer case; null = fixed `driveBias` split (legacy). */
+  transfer: TransferSpec | null;
+  /** Chassis integration data (`LEGACY_CHASSIS`). */
+  chassis: ChassisSpec;
   engineAudio: EngineAudioSpec;
   hud: HudSpec;
 }
@@ -335,7 +517,7 @@ export const KWID_BRAKES: BrakeSpec = {
 };
 
 /** Economy 165/70 R14: braking peaks above steady cornering (design §4.6, R19/R22). */
-export const KWID_TIRE: TireSpec = { muLongScale: 1.15 };
+export const KWID_TIRE: TireSpec = { muLongScale: 1.15, surfaceGrip: null };
 
 /**
  * Kwid driver aids (design §5): ABS and hill-start assist are standard on the
@@ -368,6 +550,7 @@ export const KWID_AIDS: AidsSpec = {
   },
   // Holds up to ≈ 45 % grade (825·g·0.2·0.293 = 474 N·m at 20 %), 2 s (R26).
   hsa: { minGrade: 0.05, holdTime: 2.0, holdTorque: 1200, releaseTime: 0.2 },
+  hdc: null,
 };
 
 /**
@@ -400,6 +583,7 @@ export const KWID_ENGINE: EngineSpec = {
   engineBrakePerKrpm: 3.5, // ~20 N·m closed-throttle drag at 6000 rpm (1.0 L)
   inertia: 0.15, // flywheel + clutch 0.11, crank/pistons 0.02, gearbox input 0.02
   declutchOnBrake: true,
+  idleGovernor: null,
 };
 
 /**
@@ -426,6 +610,118 @@ export const KWID_GEARBOX: GearboxSpec = {
   reverseCut: true,
   cruiseUpshiftAccel: 0.25, // R11: take 5th once 4th stops pulling
   loadAwareUpshift: true, // R6: no upshift hunting on grades
+};
+
+/**
+ * Jimny body/frame low points, body frame from the CoM (design §3.6). First
+ * estimate with the settled ground at y ≈ −0.64: bumper corners on the 37° /
+ * 49° approach / departure lines from the contact patches (overhangs 0.60 /
+ * 0.63 m from the axles at z +1.0125 / −1.2375), frame rails at the 28°
+ * breakover clearance (L/2)·tan 14° = 0.28 m at mid-wheelbase. Verified by
+ * J13 once the rigid axles land (T8).
+ */
+const JIMNY_CONTACTS: Array<[number, number, number]> = [
+  [0, -0.19, 1.61],
+  [-0.55, -0.19, 1.58],
+  [0.55, -0.19, 1.58],
+  [-0.45, -0.36, 0.3],
+  [0.45, -0.36, 0.3],
+  [-0.45, -0.36, -0.1125],
+  [0.45, -0.36, -0.1125],
+  [-0.45, -0.36, -0.55],
+  [0.45, -0.36, -0.55],
+  [0, 0.08, -1.86],
+  [-0.55, 0.08, -1.83],
+  [0.55, 0.08, -1.83],
+];
+
+/**
+ * Jimny rigid-axle link kinematics (design §2.2): coil directly on the axle
+ * (motion ratio 1, no camber curve), roll centre at the Panhard / lateral-link
+ * height (0.43 / 0.46, 2 cm under the §2.2 start for the J14 roll gradient),
+ * trailing-link anti-dive / anti-squat.
+ */
+const JIMNY_KINEMATICS: { front: AxleKinematics; rear: AxleKinematics } = {
+  front: { motionRatio: 1, motionRatioSlope: 0, camberStatic: 0, camberGain: 0, rollCenter: 0.43, antiGeometry: 0.25 },
+  rear: { motionRatio: 1, motionRatioSlope: 0, camberStatic: 0, camberGain: 0, rollCenter: 0.46, antiGeometry: 0.35 },
+};
+
+/**
+ * Jimny travel (design §3.5, R30). T8 first pass against J12 (front lift
+ * 300–420 mm, rear 380–500 mm): front +0.10/−0.11 and rear droop −0.13 gave
+ * 451 mm at the front, so front +0.09/−0.085 and rear droop −0.115. Stops
+ * engage 30 mm before each hard limit. Final tuning in T15.
+ */
+const JIMNY_TRAVEL: { front: TravelSpec; rear: TravelSpec } = {
+  front: { bump: 0.09, droop: -0.085, bumpStopStart: 0.06, droopStopStart: -0.055, stopStiffness: 3.2e6 },
+  rear: { bump: 0.11, droop: -0.115, bumpStopStart: 0.08, droopStopStart: -0.085, stopStiffness: 3.2e6 },
+};
+
+/**
+ * Jimny rigid axles (design §2.2, R27–R29): whole unsprung assembly (wheels
+ * 2 × 22 kg, hubs/brakes, housing, shafts); diff housing 0.125 m below the
+ * axle centre (0.335 − 0.21, R29), offset 0.12 m on the front axle.
+ * springBase 0.90 (design §3.8 lever; 0.95 gave a J14 roll gradient of only
+ * 1.13 × the Kwid's).
+ */
+const JIMNY_RIGID: { front: RigidAxleSpec | null; rear: RigidAxleSpec | null } = {
+  front: { axleMass: 97, rollInertia: 38, springBase: 0.9, housingDrop: 0.125, housingX: 0.12 },
+  rear: { axleMass: 88, rollInertia: 34, springBase: 0.9, housingDrop: 0.125, housingX: 0 },
+};
+
+/**
+ * Jimny K15B 1.5 L NA inline-4 full-load curve [rpm, N·m] (design §4.1, R2–R4):
+ * peak 130 N·m @ 4000 rpm, 75.0 kW @ 6000 rpm. T15 (J3): the points below
+ * 3000 rpm sit +5 % over the §4.1 start (2500 rpm +3 % to keep the curve
+ * monotonic into 3000), the long-stroke VVT mid-range; T(2000)/T_peak 0.856.
+ */
+const JIMNY_ENGINE: EngineSpec = {
+  torqueCurve: [
+    [800, 92.4],
+    [1500, 102.9],
+    [2000, 111.3],
+    [2500, 116.4],
+    [3000, 120],
+    [3500, 126],
+    [4000, 130],
+    [4500, 129],
+    [5000, 127],
+    [5500, 124],
+    [6000, 119.4],
+    [6400, 108],
+    [6800, 80],
+  ],
+  idleRpm: 800, // R4 estimate (not published)
+  limiterRpm: 6400, // R4 estimate (not published)
+  overrevRpm: 150,
+  engineBrakePerKrpm: 15, // ≈ 30 N·m at 2000 rpm: 30 % 4L descent < 8 km/h (design §4.5, calibrated by J9)
+  inertia: 0.19, // 1.5 L flywheel + clutch, crank/pistons, gearbox input (R9)
+  declutchOnBrake: true,
+  // 4L idle governor (R21, design §4.5): ≈ 2.8 km/h crawl in 1L with no pedals.
+  idleGovernor: { maxThrottle: 0.5, gain: 2.0 },
+};
+
+/**
+ * Jimny 5-speed manual (OEM ratios, R5) shifted automatically with the Kwid's
+ * manual-style cut (R7). Full-throttle upshift at 6100 rpm (300 under the
+ * limiter); post-upshift rpm into 2nd 6100 · 2.304/4.425 = 3176 clears the
+ * 2600 kickdown + 500 hysteresis guard (Kwid map pattern).
+ */
+const JIMNY_GEARBOX: GearboxSpec = {
+  ratios: [4.425, 2.304, 1.674, 1.19, 1.0],
+  reverseRatio: 5.151,
+  finalDrive: 4.09,
+  efficiency: 0.88, // ladder-frame driveline with a transfer case (T15: research top-speed check ≈ 0.88)
+  shiftUpRpm: [2200, 6100],
+  shiftDownRpm: [1200, 2600],
+  hysteresisRpm: 500,
+  cooldown: 0.6,
+  cutTime: 0.2,
+  cutResidual: 0,
+  cutRamp: 0.1,
+  reverseCut: true,
+  cruiseUpshiftAccel: 0.25,
+  loadAwareUpshift: true,
 };
 
 export const CARS: Record<CarId, CarSpec> = {
@@ -477,6 +773,8 @@ export const CARS: Record<CarId, CarSpec> = {
       rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
       tireWidthFactor: 1.0,
       kinematics: LEGACY_KINEMATICS,
+      travel: LEGACY_TRAVEL,
+      rigid: LEGACY_RIGID,
     },
     visual: {
       bodyBuilder: 'sport',
@@ -490,6 +788,7 @@ export const CARS: Record<CarId, CarSpec> = {
         { loader: 'loadTeslaBody', attach: 'raw' },
         { loader: 'loadSportBody', attach: 'sport' },
       ],
+      blackRoof: false,
     },
     engineLoop: null,
     engine: LEGACY_ENGINE,
@@ -497,6 +796,9 @@ export const CARS: Record<CarId, CarSpec> = {
     brakes: LEGACY_BRAKES,
     tire: LEGACY_TIRE,
     aids: null,
+    differential: LEGACY_DIFF,
+    transfer: null,
+    chassis: LEGACY_CHASSIS,
     engineAudio: LEGACY_ENGINE_AUDIO,
     hud: LEGACY_HUD,
   },
@@ -546,6 +848,8 @@ export const CARS: Record<CarId, CarSpec> = {
       rear: { lateral: 0.54, height: 0.18, axleOffset: 0.1 },
       tireWidthFactor: 1.22,
       kinematics: LEGACY_KINEMATICS,
+      travel: LEGACY_TRAVEL,
+      rigid: LEGACY_RIGID,
     },
     visual: {
       bodyBuilder: 'offroad',
@@ -556,6 +860,7 @@ export const CARS: Record<CarId, CarSpec> = {
       suspHardY: 0.3,
       bodyShiftZ: 0,
       shellChain: [],
+      blackRoof: false,
     },
     engineLoop: 'engine_offroad_loop',
     engine: LEGACY_ENGINE,
@@ -563,6 +868,9 @@ export const CARS: Record<CarId, CarSpec> = {
     brakes: LEGACY_BRAKES,
     tire: LEGACY_TIRE,
     aids: null,
+    differential: LEGACY_DIFF,
+    transfer: null,
+    chassis: LEGACY_CHASSIS,
     engineAudio: LEGACY_ENGINE_AUDIO,
     hud: LEGACY_HUD,
   },
@@ -619,6 +927,8 @@ export const CARS: Record<CarId, CarSpec> = {
       rear: { lateral: 0.55, height: 0.14, axleOffset: -0.05 },
       tireWidthFactor: 1.0,
       kinematics: KWID_KINEMATICS,
+      travel: LEGACY_TRAVEL,
+      rigid: LEGACY_RIGID,
     },
     visual: {
       bodyBuilder: 'sport',
@@ -632,6 +942,7 @@ export const CARS: Record<CarId, CarSpec> = {
         { loader: 'loadKwidShell', attach: 'kwid' },
         { loader: 'loadKwidProceduralBody', attach: 'sport' },
       ],
+      blackRoof: false,
     },
     engineLoop: 'engine_kwid_loop',
     engine: KWID_ENGINE,
@@ -639,6 +950,9 @@ export const CARS: Record<CarId, CarSpec> = {
     brakes: KWID_BRAKES,
     tire: KWID_TIRE,
     aids: KWID_AIDS,
+    differential: LEGACY_DIFF,
+    transfer: null,
+    chassis: LEGACY_CHASSIS,
     engineAudio: {
       rpmIdle: 850,
       rpmMax: 6200,
@@ -649,9 +963,153 @@ export const CARS: Record<CarId, CarSpec> = {
     },
     hud: { tachMinRpm: 850, tachMaxRpm: 6200, redZoneRpm: 5600 },
   },
+  jimny: {
+    id: 'jimny',
+    name: 'Jimny',
+    badge: '🚙 Jimny · 4x4',
+    blurb: 'Todoterreno compacto con chasis de largueros, ejes rígidos y reductora. Lento en asfalto, imparable en el monte.',
+    mass: 1095, // OEM kerb weight (R24)
+    comHeight: 0.65, // tall ladder-frame body (R25)
+    wheelbase: 2.25,
+    track: 1.4, // within ±2 % of both 1395 / 1405 mm (R24)
+    wheelRadius: 0.3465, // 195/80 R15 unloaded; loaded ≈ 0.335 m via tireVertStiff 190 (R26)
+    unsprungFront: 48.5, // half the 97 kg front axle assembly (design §2.2)
+    unsprungRear: 44, // half the 88 kg rear axle assembly
+    frontShare: 0.55, // R25
+    wheelInertiaFront: 1.2, // R9: 195/80 R15 on steel (≈ 22 kg) plus disc, heavier than the Kwid's 0.55
+    wheelInertiaRear: 1.15, // drum
+    inertia: [880, 950, 330], // sprung box estimate × 0.75, engine and frame long and low (design §3.8)
+    dragArea: 1.3, // Cd·A (R11): top of the research 1.15–1.30 envelope; J5 ≈ 146.8 km/h (T15)
+    liftArea: -0.15, // tall, boxy body: slight lift
+    chassisContacts: JIMNY_CONTACTS,
+    hoodY: 1.4,
+    preset: {
+      // Ride ≈ 1.42 / 1.50 Hz with the coil on the axle (design §3.8)
+      fSpring: 20,
+      fBump: 1900,
+      fRebound: 3000,
+      fArb: 0, // none published (design §2.2)
+      fPreload: 0,
+      rSpring: 18,
+      rBump: 1600,
+      rRebound: 2550,
+      rArb: 0,
+      rPreload: 0,
+      tireMu: 0.82, // 195/80 R15 A/T: ≈ 0.70 g on the asphalt skidpad (R34 0.65–0.80, J16, T15)
+      tireVertStiff: 190,
+      tireVertDamp: 750,
+      tireLoadSens: 0.15,
+      enginePower: 1.0, // JIMNY_ENGINE is in absolute N·m
+      driveBias: 0, // unused: the transfer case sets the split (hidden in the panel, R63)
+      brakeStrength: 1.0,
+      steerLock: 32, // ≈ 9.9 m kerb-to-kerb (R33 10.0 ± 0.5, J15; geometry 31.6°, T15)
+      aidAbs: 1,
+      aidTcs: 1,
+      aidEsp: 1,
+      aidHdc: 0, // the real HDC is a push-button that starts off (R45)
+    },
+    suspension: {
+      // Coil seats at ±springBase/2 on the axles (design §3.2).
+      front: { lateral: 0.475, height: 0.2, axleOffset: 0 },
+      rear: { lateral: 0.475, height: 0.2, axleOffset: 0 },
+      tireWidthFactor: 1.1, // 195/80 R15 A/T: chunky sidewall (visual only)
+      kinematics: JIMNY_KINEMATICS,
+      travel: JIMNY_TRAVEL,
+      rigid: JIMNY_RIGID,
+    },
+    visual: {
+      // Procedural Jimny (R55 fallback) until the fitted shell attaches (T10).
+      bodyBuilder: 'jimny',
+      fallback: {
+        bodyWidth: 1.475, flareWidth: 1.645,
+        frontOverhang: 0.60, rearOverhang: 0.63, // from axles to bumper faces
+        beltHeight: 1.13, roofSkinHeight: 1.695, // above ground
+        roofPanel: { width: 1.38, thickness: 0.045, length: 1.98, centerZ: -0.83 },
+        windscreenBaseZ: 0.36, windscreenTopZ: 0.16, // body frame
+        spareWidth: 0.195,
+      },
+      wheelStyle: 'steel-lugs',
+      paint: 0x475e37, // Jungle Green, the model's `Paint` sRGB (scripts/jimny_build.py, R51)
+      rimColor: 0x3a3f45,
+      springLen: 0.44,
+      suspHardY: 0.3,
+      bodyShiftZ: 0, // the shell's arches already sit on the physical hubs
+      shellChain: [{ loader: 'loadJimnyShell', attach: 'fitted' }],
+      blackRoof: false, // two-tone roof decided at the functional review (R51)
+    },
+    engineLoop: 'engine_kwid_loop', // CC0 4-cylinder recording (design §7, D21)
+    engine: JIMNY_ENGINE,
+    gearbox: JIMNY_GEARBOX,
+    brakes: { maxTorque: 5000, shareFront: 0.34, shareRear: 0.16, handbrakeTorque: 1800 }, // 68 % front (R38)
+    // A/T (R34). Dirt 1.18 → 1.22 in T15: at vehicle level the RWD, tall Jimny
+    // keeps less of its tyre μ on dirt than the Kwid (factor 1.0 would give
+    // ×0.93 of the Kwid's dirt ratio), so 1.18 measured ×1.097 < the J16 ×1.10.
+    tire: { muLongScale: 1.1, surfaceGrip: { dirt: 1.22, grass: 1.22 } },
+    // Kwid aids for now (own objects); the Jimny block lands in T13.
+    aids: {
+      abs: { ...KWID_AIDS.abs }, // Kwid R23 behaviour in every mode (R40)
+      // Brake LSD (R41, design §6.1): 1L wheel torque reaches ≈ 1 kN·m per wheel.
+      // brakeGain 2400 (ADR D32): with the kinematic open diff the spinning
+      // wheel's difference mode carries only its own inertia, so the explicit
+      // per-step loop gain brakeGain·dt·R/(I_w·vRef) must stay < 2 (6000 gave ≈ 4.8).
+      tcs: { ...KWID_AIDS.tcs, brakeLsd: true, slip: 0.12, brakeGain: 2400, brakeMax: 1500 },
+      esp: { ...KWID_AIDS.esp, muRef: 0.72 }, // measured asphalt limit 0.70–0.72 g (J16, T15)
+      // Hold scaled to mass: 1095·g·0.45·0.3465 ≈ 1680 N·m (R43, design §6.4).
+      hsa: { ...KWID_AIDS.hsa, holdTorque: 1700 },
+      // Hill descent control (R44, design §6.3): 10 km/h in 4H, 5 km/h in 4L.
+      hdc: {
+        targetHigh: 10 / 3.6,
+        targetLow: 5 / 3.6,
+        maxSpeed: 25 / 3.6,
+        minSinGrade: 0.03,
+        kp: 0.35,
+        ki: 0.25,
+        iMax: 0.4,
+        brakeMax: 0.6,
+        slipCap: 0.1,
+      },
+    },
+    // Open axle differentials (R23), modelled kinematically (T13b, ADR D29).
+    differential: { front: 0, rear: 0, kinematicOpen: true },
+    // Part-time transfer case (R12–R21): 2H / 4H 1.000 / 4L 2.002; 2H↔4H on the
+    // fly below 100 km/h, 4L only stopped (< 1 km/h).
+    transfer: {
+      high: { ratio: 1.0, efficiency: 1.0 },
+      low: { ratio: 2.002, efficiency: 0.97 },
+      onTheFlyMaxSpeed: 100 / 3.6,
+      lowShiftMaxSpeed: 1 / 3.6,
+      espOffInLow: true,
+      tcsTorqueCutInLow: false,
+      idleGovernorInLow: true,
+    },
+    chassis: { translationalMass: 'total' }, // links carry the axles with the body (design §3.7, D24)
+    // Inline-4 synthesis (R56–R58, design §7): 2nd-order fundamental (100 Hz
+    // at 3000 rpm vs the Kwid's 75 Hz), no half-orders, even firing, smooth
+    // idle, a filter that opens hard near the limiter, synth-dominant mix.
+    // The CC0 4-cylinder loop is re-mapped to the 2nd order (rate = rpm/1800).
+    engineAudio: {
+      rpmIdle: 800,
+      rpmMax: 6400,
+      rateMin: 800 / 1800,
+      rateSpan: 5600 / 1800,
+      cutDuck: 0.55,
+      synth: {
+        order: 2,
+        halfOrderMix: 0,
+        rockDepthIdle: 0.08,
+        gain: 0.8,
+        harmonics: [1, 0.6, 0.3, 0.45, 0.15],
+        oddEmphasis: 1.0,
+        filterBase: 450,
+        filterPerRpm: 0.75,
+        loopMix: 0.55,
+      },
+    },
+    hud: { tachMinRpm: 800, tachMaxRpm: 6400, redZoneRpm: 6000 },
+  },
 };
 
-export const CAR_ORDER: CarId[] = ['sport', 'offroad', 'kwid'];
+export const CAR_ORDER: CarId[] = ['sport', 'offroad', 'kwid', 'jimny'];
 
 /** Contactos como vectores three.js (la física los necesita en ese formato). */
 export function chassisVectors(spec: CarSpec): THREE.Vector3[] {

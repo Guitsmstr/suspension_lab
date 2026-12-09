@@ -88,12 +88,14 @@ await page.screenshot({ path: `${OUT}/02-loaded.png` });
 
 // E3-S5 R9/R10: fixture coche → URLs de modelo — mapa loader→URL en
 // `src/render/sportBody.ts:14-20`, cadenas por coche en `src/vehicle/cars.ts`
-// (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster fijo en 3 por D10;
+// (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster de 4 (E2-S8 R68);
 // la comprobación de cobertura falla en cerrado si aparece un id nuevo.
+// Jimny: fitted shell (E2-S8 T10); its procedural body is only the R55 fallback.
 const CAR_MODEL_URLS = {
   sport: ['/assets/cars/tesla.glb', '/assets/cars/sport.glb'],
   offroad: [],
   kwid: ['/assets/cars/kwid_body.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
+  jimny: ['/assets/cars/jimny_body.glb', '/assets/cars/jimny_wheels.glb'],
 };
 
 // --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---
@@ -413,6 +415,8 @@ const waitCarId = async (id) => {
   }
 };
 const roster = await page.evaluate(() => window.__sim.roster());
+check('el garaje ofrece 4 coches con el Jimny al final (E2-S8 R61/R68)',
+  roster.length === 4 && roster.join(',') === 'sport,offroad,kwid,jimny', roster.join(','));
 const startId = await page.evaluate(() => window.__sim.carId());
 const startIdx = roster.indexOf(startId);
 const comHeights = [await page.evaluate(() => window.__sim.vehicle.comHeight)];
@@ -627,7 +631,7 @@ await page.waitForTimeout(1800);
 await page.screenshot({ path: `${OUT}/07-front.png` });
 
 // --- 5e. E2-S2 T10 (R27/R28/R29/R38/R39): aids HUD, tachometer and gear per car ---
-// Cycles cars with V (sport → offroad → kwid) and reads the real DOM.
+// Cycles cars with V (sport → offroad → kwid → jimny) and reads the real DOM.
 const hudAids = () => page.evaluate(() => {
   const vis = (id) => {
     const el = document.getElementById(id);
@@ -642,12 +646,35 @@ const hudAids = () => page.evaluate(() => {
     toggleCount: toggles.length,
     togglesShown: toggles.filter((el) => el.parentElement?.offsetParent !== null).length,
     labels: [...document.querySelectorAll('#params .param')]
-      .filter((el) => el.querySelector('input[type=checkbox]'))
+      // Visible toggles only (E2-S8: the HDC toggle is gated to cars with HDC).
+      .filter((el) => el.querySelector('input[type=checkbox]') && el.offsetParent !== null)
       .map((el) => el.querySelector('.label')?.textContent),
   };
 });
+// E2-S8 T14 (R18/R63/R69): Jimny-only controls, read from the real DOM.
+const transferUi = () => page.evaluate(() => {
+  const shown = (key) => {
+    const el = document.querySelector(`#params .param[data-key="${key}"]`);
+    return el ? el.offsetParent !== null : false;
+  };
+  const badge = document.getElementById('transfer');
+  const notice = document.getElementById('hud-notice');
+  return {
+    car: window.__sim.carId(),
+    badge: badge && !badge.hidden && badge.offsetParent !== null ? badge.textContent : null,
+    selector: shown('transferMode'),
+    selectorValue: document.querySelector('#params .param[data-key="transferMode"] select')?.value ?? null,
+    hdc: shown('aidHdc'),
+    abs: shown('aidAbs'), tcs: shown('aidTcs'), esp: shown('aidEsp'),
+    driveBias: shown('driveBias'),
+    mode: window.__sim.vehicle.transferMode,
+    notice: notice && !notice.hidden ? notice.textContent : null,
+    espOff: getComputedStyle(document.getElementById('aid-espoff')).visibility,
+  };
+});
 const switchCar = async (id) => {
-  for (let i = 0; i < 3 && (await page.evaluate(() => window.__sim.carId())) !== id; i++) {
+  const n = await page.evaluate(() => window.__sim.roster().length);
+  for (let i = 0; i < n && (await page.evaluate(() => window.__sim.carId())) !== id; i++) {
     await page.keyboard.press('v');
     await page.waitForTimeout(1500);
   }
@@ -688,6 +715,109 @@ await switchCar('kwid');
   const rpmFill = await page.evaluate(() => document.getElementById('rpm-fill')?.style.width ?? '');
   check('kwid: la barra de rpm se escala con su rango (R38)', parseFloat(rpmFill) >= 0 && parseFloat(rpmFill) <= 100, rpmFill);
   await page.screenshot({ path: `${OUT}/09-kwid-hud.png` });
+  const u = await transferUi();
+  check('kwid: sin indicador de tracción, selector «Tracción» ni HDC; reparto visible (R63/R69)',
+    u.badge === null && !u.selector && !u.hdc && u.driveBias, JSON.stringify(u));
+  await page.keyboard.press('l');
+  await page.waitForTimeout(300);
+  const after = await transferUi();
+  check('kwid: la tecla L no tiene efecto (R17)', after.mode === 0 && after.notice === null && after.badge === null,
+    `modo=${after.mode} aviso=${after.notice}`);
+}
+// E2-S8 T7 (R59): the Jimny's tach range and red zone come from its own data.
+await switchCar('jimny');
+{
+  const h = await hudAids();
+  const want = ((6000 - 800) / (6400 - 800)) * 100;
+  check('jimny: marcador de zona roja visible al 92.9 % (R59)',
+    h.car === 'jimny' && h.redline === 'visible' && Math.abs(parseFloat(h.redLeft) - want) < 0.05,
+    `redline=${h.redline} left=${h.redLeft}`);
+  await page.screenshot({ path: `${OUT}/09b-jimny-hud.png` });
+  // E2-S8 T14 (R17/R18/R19/R45/R63/R69): transfer badge, selector, HDC and aid toggles.
+  const u = await transferUi();
+  check('jimny: indicador «2H» junto a la marcha y selector «Tracción» en 2H (R18/R19)',
+    u.badge === '2H' && u.selector && u.selectorValue === '0' && u.mode === 0, JSON.stringify(u));
+  check('jimny: interruptores HDC, ABS, TC y ESP visibles; reparto oculto (R45/R63)',
+    u.hdc && u.abs && u.tcs && u.esp && !u.driveBias, JSON.stringify(u));
+  const on = await page.evaluate(() => ['aidAbs', 'aidTcs', 'aidEsp', 'aidHdc'].map((k) => window.__sim.params.get(k)));
+  check('jimny: ABS, TC y ESP activados por defecto; HDC desactivado (R45)', on.join(',') === '1,1,1,0', on.join(','));
+  // Scripted speeds: the request reads the body speed, so set it and press L.
+  const atSpeed = async (kmh) => {
+    await page.evaluate((v) => {
+      const sim = window.__sim;
+      sim.vehicle.reset();
+      const q = sim.vehicle.quaternion;
+      const fx = 2 * (q.x * q.z + q.w * q.y);
+      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+      sim.vehicle.velocity.set(fx * v, 0, fz * v);
+    }, kmh / 3.6);
+    await page.keyboard.press('l');
+    await page.waitForTimeout(250);
+    return transferUi();
+  };
+  const stopped = async () => {
+    await page.keyboard.press('r');
+    await page.waitForFunction(() => window.__sim.vehicle.velocity.length() < 0.2, null, { timeout: 8000 })
+      .catch(() => undefined);
+  };
+  const r15 = await atSpeed(110);
+  check('jimny: 2H→4H a 110 km/h rechazado con el aviso de R15',
+    r15.mode === 0 && r15.badge === '2H' && r15.notice === 'Reduce a menos de 100 km/h para cambiar la tracción',
+    `modo=${r15.badge} aviso=«${r15.notice}»`);
+  await page.screenshot({ path: `${OUT}/09c-jimny-notice.png` });
+  const to4h = await atSpeed(60);
+  check('jimny: 2H→4H en marcha por debajo de 100 km/h (R15)', to4h.mode === 1 && to4h.badge === '4H',
+    `modo=${to4h.badge}`);
+  const r16 = await atSpeed(30);
+  check('jimny: 4H→4L en marcha rechazado con el aviso de R16',
+    r16.mode === 1 && r16.notice === 'Detén el vehículo para engranar o soltar la reductora (4L)',
+    `modo=${r16.badge} aviso=«${r16.notice}»`);
+  await stopped();
+  await page.keyboard.press('l');
+  await page.waitForTimeout(400);
+  const low = await transferUi();
+  check('jimny: 4L parado; selector, indicador y «ESP OFF» lo reflejan (R16/R18/R46)',
+    low.mode === 2 && low.badge === '4L' && low.selectorValue === '2' && low.espOff === 'visible', JSON.stringify(low));
+  await page.keyboard.press('r');
+  await page.waitForTimeout(400);
+  const kept = await transferUi();
+  check('jimny: reiniciar (R) conserva la tracción (R19)', kept.mode === 2 && kept.badge === '4L', `modo=${kept.badge}`);
+  await page.screenshot({ path: `${OUT}/09d-jimny-4l.png` });
+  // Panel selector: routed through requestTransfer (back to 2H while stopped).
+  await stopped();
+  await page.selectOption('#params .param[data-key="transferMode"] select', '0').catch(() => undefined);
+  await page.waitForTimeout(300);
+  const viaPanel = await transferUi();
+  check('jimny: el selector «Tracción» del panel cambia el modo (R17)',
+    viaPanel.mode === 0 && viaPanel.badge === '2H' && viaPanel.espOff === 'hidden', JSON.stringify(viaPanel));
+  await page.keyboard.press('l');
+  await page.waitForTimeout(300);
+}
+// E2-S8 T12 (R57): offline spectral probe of each car's synth chain at 3000 rpm.
+{
+  const probe = await page.evaluate(async () => ({
+    jimny: await window.__sim.audioProbe('jimny', 3000),
+    kwid: await window.__sim.audioProbe('kwid', 3000),
+  }));
+  const jz = probe.jimny?.peakHz ?? NaN;
+  const kz = probe.kwid?.peakHz ?? NaN;
+  check('jimny: síntesis de 4 cilindros con fundamental a 100 ± 5 Hz a 3000 rpm (R57)', Math.abs(jz - 100) <= 5,
+    `pico=${jz} Hz (orden de encendido ${probe.jimny?.fireHz} Hz)`);
+  check('kwid: síntesis con fundamental a 75 ± 5 Hz a 3000 rpm (R57)', Math.abs(kz - 75) <= 5,
+    `pico=${kz} Hz (orden de encendido ${probe.kwid?.fireHz} Hz)`);
+}
+// E2-S8 T14 (R17/R19): leaving the Jimny hides its controls; selecting it again starts in 2H.
+{
+  const before = await page.evaluate(() => window.__sim.vehicle.transferMode);
+  await switchCar('sport');
+  const sp = await transferUi();
+  check('sport: sin controles del Jimny tras cambiar de coche (R63)',
+    sp.badge === null && !sp.selector && !sp.hdc && sp.espOff === 'hidden', JSON.stringify(sp));
+  await switchCar('jimny');
+  const back = await transferUi();
+  check('jimny: al volver a elegirlo arranca en 2H (R19)',
+    before === 1 && back.mode === 0 && back.badge === '2H' && back.selectorValue === '0',
+    `antes=${before} ahora=${back.badge}`);
 }
 
 // --- 6. sin errores de consola ni de página ---

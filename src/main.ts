@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { Input } from './input';
 import { ParamStore } from './vehicle/params';
 import { CARS, CAR_ORDER, type CarId } from './vehicle/cars';
-import { Vehicle } from './vehicle/vehicle';
+import { Vehicle, type TransferMode } from './vehicle/vehicle';
 import { Terrain } from './world/terrain';
 import { buildEnvironment, followSun } from './world/environment';
 import { buildScenery, type SceneryHandle } from './world/scenery';
@@ -36,7 +36,7 @@ import { Panel } from './ui/panel';
 import { Menu } from './ui/menu';
 import { TouchControls } from './ui/touchControls';
 import { Loader, installErrorReporter } from './ui/loader';
-import { GameAudio } from './audio/gameAudio';
+import { GameAudio, buildSynthChain, synthFrameInto, type SynthFrame } from './audio/gameAudio';
 
 /** Paso de física fijo (s): suficientemente pequeño para la rigidez de los neumáticos. */
 const PHYSICS_DT = 1 / 300;
@@ -74,7 +74,7 @@ export interface SimDebug {
    * as `tracks()`: registered `els` keys plus sensor/tilt gating state.
    * Assigned after the touch controls are constructed; never read per frame.
    */
-  touch?: () => { keys: string[]; hasSensor: boolean; tiltOn: boolean };
+  touch?: () => { keys: string[]; hasSensor: boolean; tiltOn: boolean; transfer: boolean };
   /**
    * Cold audio-boot oracle for E2E only (`page.evaluate`), never per frame
    * (E3-S4 `tracks()` precedent: allocates per call). `firstFrameAt` uses
@@ -89,6 +89,59 @@ export interface SimDebug {
   };
   paused: () => boolean;
   race: RaceDirector;
+  /**
+   * Test-only spectral probe (E2-S8 R57, design §7): renders the car's synth
+   * chain at a fixed `rpm` for 1 s on an `OfflineAudioContext` and returns
+   * the strongest frequency in 20–400 Hz. Cold, allocates; never per frame.
+   */
+  audioProbe: (carId: CarId, rpm: number) => Promise<{ peakHz: number; fireHz: number } | null>;
+}
+
+/** Offline render length and rate of `__sim.audioProbe`. */
+const PROBE_RATE = 48000;
+const PROBE_SECONDS = 1;
+
+/**
+ * `__sim.audioProbe` body: builds the car's synth chain with `buildSynthChain`
+ * on an `OfflineAudioContext`, holds the per-frame targets at `rpm`, renders
+ * 1 s and scans 20–400 Hz in 1 Hz bins (Goertzel over the last 0.75 s).
+ */
+async function probeSynthPeak(carId: CarId, rpm: number): Promise<{ peakHz: number; fireHz: number } | null> {
+  const ea = CARS[carId].engineAudio;
+  const spec = ea.synth;
+  if (spec === null) return null;
+  const ctx = new OfflineAudioContext(1, PROBE_RATE * PROBE_SECONDS, PROBE_RATE);
+  const rig = buildSynthChain(ctx, spec, ctx.destination);
+  const f: SynthFrame = { fire: 0, sub: 0, rock: 0, rockDepth: 0, filter: 0 };
+  synthFrameInto(ea, spec, rpm, f);
+  rig.oscFire.frequency.value = f.fire;
+  rig.oscHalf.frequency.value = f.sub;
+  rig.oscRock.frequency.value = f.rock;
+  rig.rockDepth.gain.value = f.rockDepth;
+  rig.filter.frequency.value = f.filter;
+  rig.out.gain.value = spec.gain;
+  const data = (await ctx.startRendering()).getChannelData(0);
+  const start = Math.floor(data.length * 0.25);
+  const n = data.length - start;
+  let peakHz = 0;
+  let peakPow = -1;
+  for (let hz = 20; hz <= 400; hz++) {
+    const w = (2 * Math.PI * hz) / PROBE_RATE;
+    const c = 2 * Math.cos(w);
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = 0; i < n; i++) {
+      const s0 = data[start + i] + c * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+    }
+    const pow = s1 * s1 + s2 * s2 - c * s1 * s2;
+    if (pow > peakPow) {
+      peakPow = pow;
+      peakHz = hz;
+    }
+  }
+  return { peakHz, fireHz: f.fire };
 }
 
 declare global {
@@ -299,6 +352,47 @@ async function boot(): Promise<void> {
     panel.setCameraLabel(cameraRig.modeLabel);
     panel.syncFromStore();
 
+    // ---------------- Transfer case (E2-S8 R15–R19, design §8.2) ----------------
+    // Cold paths only (key, touch chip, panel selector). The physics never reads
+    // `P.transferMode`: every change goes through `Vehicle.requestTransfer`.
+    const TRANSFER_LABELS = ['2H', '4H', '4L'] as const;
+    const NOTICE_TRANSFER_4WD = 'Reduce a menos de 100 km/h para cambiar la tracción';
+    const NOTICE_TRANSFER_LOW = 'Detén el vehículo para engranar o soltar la reductora (4L)';
+    /** Touch controls, assigned once they are built (after the first `applyCar`). */
+    let touchControls: TouchControls | null = null;
+    /** Echo guard: writing the mode back into the store must not re-request it. */
+    let transferEcho = false;
+    /** Mirrors the engaged mode into the store, the panel selector and the touch chip. */
+    const syncTransfer = (): void => {
+      const mode = vehicle.transferMode;
+      transferEcho = true;
+      params.set('transferMode', mode);
+      transferEcho = false;
+      panel.syncFromStore();
+      touchControls?.setTransferLabel(TRANSFER_LABELS[mode]);
+    };
+    /** Requests a mode; a refusal shows the R15/R16 notice and leaves the mode. */
+    const requestTransferMode = (mode: TransferMode): void => {
+      const res = vehicle.requestTransfer(mode);
+      if (res === 'refused-speed-4wd') panel.showNotice(NOTICE_TRANSFER_4WD);
+      else if (res === 'refused-speed-low') panel.showNotice(NOTICE_TRANSFER_LOW);
+      syncTransfer();
+    };
+    /** `L` key and touch chip: 2H → 4H → 4L → 2H; no effect without a transfer case (R17). */
+    const cycleTransfer = (): void => {
+      if (vehicle.transfer === null) return;
+      requestTransferMode(((vehicle.transferMode + 1) % 3) as TransferMode);
+    };
+    // Panel selector: the store change is routed through `requestTransfer`.
+    params.onChange((key, value) => {
+      if (key !== 'transferMode' || transferEcho) return;
+      if (vehicle.transfer === null) {
+        syncTransfer();
+        return;
+      }
+      requestTransferMode(Math.max(0, Math.min(2, Math.round(value))) as TransferMode);
+    });
+
     // ---------------- Garaje y circuitos ----------------
     const trackBadge = document.getElementById('track-badge');
     const carBadge = document.getElementById('car-badge');
@@ -364,6 +458,9 @@ async function boot(): Promise<void> {
         params.applyPreset(spec.preset);
         panel.syncFromStore();
         panel.setCar(spec);
+        // A car selection starts in 2H (R19): store, selector and chip follow.
+        touchControls?.setCapabilities({ transfer: spec.transfer !== null });
+        syncTransfer();
         panel.setRideModel(
           vehicle.sprungMassFront,
           vehicle.sprungMassRear,
@@ -442,6 +539,7 @@ async function boot(): Promise<void> {
       }),
       paused: () => paused,
       race,
+      audioProbe: probeSynthPeak,
     };
 
     // Ratón: arrastrar orbita, rueda hace zoom. En táctil el arrastre NO saca
@@ -528,7 +626,11 @@ async function boot(): Promise<void> {
         panel.setCameraLabel(cameraRig.nextMode());
         menu.refresh(carId, trackId, cameraRig.mode);
       },
+      onTransfer: () => cycleTransfer(),
     });
+    touchControls = touch;
+    touch.setCapabilities({ transfer: CARS[carId].transfer !== null });
+    syncTransfer();
     touchDrive = touch.isTouch;
     if (touch.isTouch) {
       while (cameraRig.mode !== 'chase') cameraRig.nextMode();
@@ -542,6 +644,7 @@ async function boot(): Promise<void> {
         keys: touch.controlKeys(),
         hasSensor: touch.hasSensor,
         tiltOn: touch.tiltEnabled,
+        transfer: touch.capabilities.transfer,
       });
     }
 
@@ -569,6 +672,7 @@ async function boot(): Promise<void> {
         if (input.consumePress('KeyH')) helpEl?.classList.toggle('hidden');
         if (input.consumePress('KeyT')) cycleTrack();
         if (input.consumePress('KeyV')) cycleCar();
+        if (input.consumePress('KeyL')) cycleTransfer();
         if (input.consumePress('KeyO')) panel.toggleCollapsed();
         if (input.consumePress('KeyN')) panel.setSoundLabel(!audio.toggleMuted());
         if (input.consumePress('KeyM')) {

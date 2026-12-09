@@ -84,3 +84,108 @@ Coordinator note (2026-11-22, T15 wheel budget): the T15 budget "at most 6 k tri
 ## D20 — Kwid drag area 0.80 compensates non-dissipative rolling resistance · 2026-11-22 · accepted
 
 The Kwid ships `dragArea` 0.80 (Cd ≈ 0.40 × ≈ 2.0 m²), above the 0.70–0.75 range of E2-S2 design §4.7 step 4 and the ≈ 0.74 envelope estimate. Context (T17 calibration, design §4.7 note): the shared rolling-resistance term in `src/vehicle/vehicle.ts` is subtracted from the tire `fx` and the wheel spin balance feeds `fx·R` back, so on a rolling wheel the slip absorbs it and it dissipates no energy (measured at vmax: drive force 918 N against drag 923 N, nothing for the 112 N of rolling resistance). Inside the §4.7 ranges K6 stays ≥ 159.8 km/h and K7 ≤ 18.3 s, so Kwid-only data absorbs the missing loss: CdA 0.80, `efficiency` 0.88 and the torque curve below 4000 rpm lowered by about 7 % (peak and K2 unchanged). Consequence: the value is a calibration stand-in, not a measured Cd. When E2-S3 (rolling resistance as a wheel torque) lands, the Kwid `dragArea` reverts to ≈ 0.74 (and the curve to the §2.3 shape) and K3/K6/K7 are re-calibrated. Rejected: fixing the shared rolling-resistance code inside E2-S2 (changes the Tesla/4x4 physics and the parity hashes; out of scope).
+
+## D21 — Suzuki Jimny JB74 as the 4th car; E2-S8 spec resolutions · 2026-12-08 · accepted
+
+The garage gains a 4th car, a Suzuki Jimny JB74 (2018+, 3-door, 1.5 K15B, 5-speed manual, ALLGRIP PRO part-time 4WD with low range, rigid axles front and rear). It is added to `CAR_ORDER` after the Kwid. The existing "Todoterreno 4x4" is not turned into a Jimny, and the Tesla, the 4x4 and the Kwid stay bit-exact. No existing parity fixture is re-captured; a Kwid golden is captured on the unmodified tree before any shared-code change (E2-S8 spec R66). The rigid-axle suspension, per-car differentials and travel limits, transfer coupling with low range, an idle governor and hill descent control are all new, opt-in, per-car capabilities in car data (D10). Cars that do not declare them take today's code path.
+
+Stakeholder resolutions (2026-12-08):
+1. The Jimny crawls at idle in 4L with no pedals, through a Jimny-only idle governor (R21).
+2. The body colour is Jungle Green; a black roof is optional (R51).
+3. The engine sound is synthesized only, with no new recordings (R57, D18 precedent).
+4. A/T 195/80 R15 tyres, instead of the OEM H/T fitment (R34).
+5. Transfer controls (R15–R17, R42, R44): the `L` key cycles 2H → 4H → 4L; one touch button; a "Tracción" panel selector; 4L only when stopped; 2H↔4H below 100 km/h; ESP suspended in 4L. HDC is off by default and holds 10 km/h in 4H and 5 km/h in 4L.
+
+Rejected:
+- Retuning the generic 4x4 into a Jimny. It breaks that car's parity and loses a distinct garage entry.
+- Faking rigid axles with zero camber gain on independent corners. That cannot reproduce axle roll, coaxial wheels or articulation.
+- A new engine recording. The stakeholder chose synthesis.
+
+From the E2-S8 spec (`docs/specs/e2-s8-suzuki-jimny/spec.md`).
+
+## D22 — Opt-in rigid-axle suspension (2-DOF axle, vertical pre-pass) · 2026-12-08 · accepted
+
+Cars may declare `suspension.rigid` per axle. A rigid axle is one unsprung body with heave and roll, integrated in a vertical pre-pass before the corner loop. Springs and dampers act at the coil seats (`springBase`), and wheel camber follows axle roll; the tyre receives road-relative camber. The travel clamp pivots the axle about the other wheel. The diff housings are axle-carried ground contacts. Per-car `suspension.travel` replaces the module travel constants through a same-shaped stop expression. Corners without a rigid axle run today's statements verbatim behind a baked boolean, so the Tesla, 4x4 and Kwid stay bit-exact. Rejected: zero camber gain on independent corners; a full multibody link model; integrating the axle inside the corner loop. From E2-S8 design §3.
+
+## D23 — Transfer case: centre-lock velocity projection, effective final drive, 4L idle governor · 2026-12-08 · accepted
+
+`CarSpec.transfer` (null for the other cars) adds 2H/4H/4L state on `Vehicle`. Mode requests come only from cold paths (key, touch, panel) and are gated by speed: 2H↔4H below 100 km/h, 4L only below 1 km/h. In 4H/4L, a momentum-conserving projection after wheel-spin integration equalises the front and rear carrier speeds while keeping the left/right differences; wind-up emerges from tyre slip. Low range rewrites the stored effective final drive (gearbox final × 2.002) on mode change only. In 4L, an idle governor holds idle while a drive-intent latch is set; the throttle sets the latch, and the brake, reverse or leaving 4L clear it. Rejected: a torsional spring centre coupling, which adds a stiff mode; a fixed 50/50 split, which is not a lock. From E2-S8 design §4.
+
+## D24 — Per-car differential lock factor, A/T surface grip, total translational mass for rigid-axle cars · 2026-12-08 · accepted
+
+`CarSpec.differential` passes the lock factor per axle: legacy 0.35 (equal to the old default argument), Jimny 0, open. `tire.surfaceGrip` scales μ on dirt and grass (Jimny A/T; null elsewhere). `chassis.translationalMass: 'total'` divides the horizontal force by the full mass for rigid-axle cars, because the links carry the axles with the body. `'sprung'` keeps the legacy expression. All three are identity at their legacy values. From E2-S8 design §3.7 and §5.
+
+## D25 — Brake LSD, ESP suspension in low range, hill descent control in DriverAids · 2026-12-08 · accepted
+
+The TCS brake path doubles as a brake LSD with Jimny gains. In 4L it is brake-only (no torque cut), and ESP is suspended (`espSuspended` drives the "ESP OFF" HUD flag). HDC (`aids.hdc`, null for the Kwid) is a PI controller producing an internal brake pedal, maxed with the driver's brake so ABS modulates it. It has its own slip cap below the ABS speed floor and is overridden by any pedal. Default off; it holds 10 km/h in 4H and 5 km/h in 4L. From E2-S8 design §6.
+
+## D26 — Jimny asset: procedural Blender build via MCP, fitted-shell loader, ≤ 1.6 MB · 2026-12-08 · accepted
+
+The Jimny is an original model built procedurally in Blender through the MCP from a checked-in, deterministic build script, `scripts/jimny_build.py`. Its source is `modeling/cars/jimny.blend` (not shipped, D12). The model has named material zones (`Paint`, `Roof`, `Black`, `Glass`, `Lamp`, `LampRed`, `Rim`, `Tyre`, `AxleBlack`), no logos or text, and it is exported by `scripts/jimny_export.py` to `jimny_body.glb` and `jimny_wheels.glb`, ≤ 1.6 MB total, loaded lazily. `generate_3d` is not used for shipped geometry (topology, material zones, licence clarity). The wheel and axle geometry is also original, built by `scripts/jimny_wheels_build.py`. Both GLBs are original work by the project author, all rights reserved, same terms as the rest of this repository. No separate asset licence or third-party generator terms apply; see [the companion notice](public/assets/cars/JIMNY-NOTICE.md). `loadKwidShell` is generalised into a fitted-shell loader with identical Kwid behaviour. A three.js procedural `'jimny'` builder is the fallback. The black roof is a data flag (`visual.blackRoof`, default `false`) that recolours the `Roof` zone; the choice is deferred to the functional review. From E2-S8 design §9.
+
+## D27 — Generalised engine synth spec with per-car cached waves · 2026-12-08 · accepted
+
+`EngineAudioSpec.synth` gains optional `harmonics`, `oddEmphasis`, `subRatio`, `filterBase`, `filterPerRpm`, `rockFadeRpm` and `loopMix`. Their defaults equal today's constants, so the Kwid sounds and computes the same. The periodic wave is cached per car and swapped on car change (cold). The Jimny is a 2nd-order inline-4 layer (no half-orders) over the existing CC0 4-cylinder loop, re-mapped to the 2nd order, with no new recordings (D21). A test-only offline probe checks the peak: Jimny 100 Hz and Kwid 75 Hz at 3000 rpm. From E2-S8 design §7.
+
+## D28 — Visible rigid axles (render only) · 2026-12-08 · accepted
+
+Stakeholder resolution on the E2-S8 design: the Jimny draws its axle tubes and differential housings (`Axle_F`/`Axle_R` in `jimny_wheels.glb`, material `AxleBlack`). Each frame they are posed from the interpolated hub positions (midpoint plus roll angle), so heave and articulation are visible. The housing geometry matches the physics contact (`housingX`, `housingDrop`). The axle nodes are gated on `suspension.rigid`, so the other cars build nothing and pay no per-frame cost. The procedural fallback draws the same axles. The physics is unchanged. From E2-S8 design §9.5.
+
+## D29 — Kinematic open differential for the Jimny (opt-in) · 2026-12-08 · accepted
+
+T13 found that the shared torque split (`splitAxleTorqueInto`, lock 0) hands each wheel half the axle torque regardless of what the other wheel can react. A cross-axled Jimny with TCS off then drove 54.1 m instead of sitting, so J10/R41 could not pass and the brake LSD had nothing real to rescue. Stakeholder decision: model a real open differential (speed-sum constraint, equal side-shaft torque limited by the lower-reaction wheel) for the Jimny only, behind a per-car data flag that defaults off; Tesla, 4x4 and Kwid stay bit-exact. Rejected: relaxing J10 to informational (the Jimny would be more capable off-road than the real car). Implemented by new task T13b in `docs/specs/e2-s8-suzuki-jimny/tasks.md`.
+
+## D30 — 40 % climb required only in 4L · 2026-12-08 · accepted
+
+At 800 rpm the K15B gives about 88 N·m and there is no clutch-slip launch, so a 40 % climb from rest in 4H is out of reach (measured −57.5 m), while the design's 6.0 kN estimate assumed the 130 N·m peak. Stakeholder decision: the 40 % climb is asserted only in 4L (as a real driver would use it); 4H is printed as informational. Rejected for this story: a Jimny-only launch-rpm floor (it pre-empts E2-S7, launch rpm / clutch slip). Applied in T15.
+
+
+## D31 — J10 cross-axle test uses μ 0 on the lifted diagonal · 2026-12-09 · accepted
+
+With the kinematic open differential (D29, T13b) a diagonal pair on μ 0.02 still pushes the Jimny forward: each spinning wheel's sliding friction plus the equal torque it sends to its grip partner add up to ≈ 0.02·m·g ≈ 215 N, above the rolling resistance (0.014·m·g ≈ 150 N), so the TC-off "teeth" crept 2.3 m in 10 s, which is correct physics for that μ. Stakeholder decision: the J10 diagonal wheels represent truly lifted wheels, so the test sampler uses μ 0 there (TC off 0.003 m). Rejected: relaxing the < 0.3 m teeth threshold.
+
+## D32 — Jimny TCS brake gain 2400 N·m per unit slip · 2026-12-09 · accepted
+
+With the kinematic open differential the spinning wheel's left/right difference mode carries only the wheel inertia (I_w ≈ 1.2 kg·m²) instead of the per-wheel share of the 4L reflected engine inertia. The TCS brake is explicit and proportional on slip, so its per-step loop gain is brakeGain·dt·R/(I_w·vRef) ≈ brakeGain·0.0008; the design value 6000 gave ≈ 4.8 (> 2, unstable), a front-axle limit cycle that held the 4L HDC descent at 2.10 km/h, so HDC never engaged (J22 failed). Stakeholder decision: the Jimny `aids.tcs.brakeGain` is 2400 (loop gain ≈ 1.9 < 2); per-car data in `cars.ts`, so other cars are unchanged (bit-exact parity). Sweep, J10 TC on / TC off (μ 0) and J22 4L: 6000 → 4.63 m / 0.003 m / 2.10 km/h (fail); 2400 → 7.56 m / 0.003 m / 5.00 km/h; 1200 → 35.6 m / 0.003 m / 5.00 km/h. Supersedes the design §6.1 gain of 6000. Rejected for this story: brake-pressure dynamics in the TCS path (an aids redesign).
+
+## D33 — Jimny spare kept above the 49° line by geometry; axle holder stretched to the hub distance · 2026-12-09 · accepted
+
+Two implementation decisions inside E2-S8 design §9 (T10), both render-only. (1) The T3 spare sat 5 cm too far back: 3.704 m long with the spare (R48 3.645) and the true rear low point at 47.75°, below the 49° departure line of design §9.2. `scripts/jimny_build.py` now centres the spare 0.1175 m behind the tailgate skin (2 cm gap): 3.654 m with the spare (+0.25 %) and the departure is 49.07° both with and without it (bumper-limited). Rejected: a spare-bottom point in `chassisContacts` (a physics change for a modelling error; the real JB74 spare clears the 49° line). (2) The physics keeps each rigid-axle hub at its lateral station (`s` is vertical in the body frame), so the hub distance grows as 1/cos(roll); a rigid tube rotated by atan2 would leave its ends ≈ 9 mm off the hubs at the 9.3° J12 pose. The axle holder is scaled along its own axis by hubDistance/track (zero allocations), which keeps the tube ends on the hubs (smoke: 0.000 mm); the housing moves by < 2 mm. Rejected: rotating hub positions in the physics (parity).
+
+## D34 — Jimny T15 calibration: dirt grip 1.22 and the J16 constant-steer ratio method · 2026-12-09 · accepted
+
+Two decisions from the T15 calibration (E2-S8). (1) The J16 surface ratios (R34) are measured with a constant-steer ramp (ISO 4138 style: fixed steer for a 30 m circle, 0.08 m/s² speed ramp, max 0.5 s mean of v·r, stop at 15° body slip) on asphalt, dirt and grass for the Jimny and the Kwid. The asphalt band keeps the K12 30 m skidpad tracker (0.699 g), but that tracker cannot hold its line on dirt or grass: its slow integral mode diverges at low cornering stiffness (Kwid and Jimny both, ≈ 0.12 g readings). (2) The Jimny `tire.surfaceGrip.dirt` goes from the design §2.2 value 1.18 to 1.22, the same as grass. At vehicle level the rear-driven, tall Jimny keeps less of its tyre μ on dirt than the front-driven Kwid: with factor 1.0 its dirt ratio would be ×0.93 of the Kwid's, and 1.18 measured ×1.097 (< 1.10). With 1.22 it measures ×1.134 (grass ×1.286). The rest of the calibration stays inside the design and research ranges: `dragArea` 1.30 (top of the research Cd·A envelope 1.15–1.30, so no D20-style stand-in), driveline `efficiency` 0.88 (research top-speed check), torque below 3000 rpm +5 % (2500 rpm +3 %), `tireMu` 0.82, `steerLock` 32°. Other cars are untouched (bit-exact parity). Rejected: a lower bar for the dirt ratio, and a dirt factor above the grass one.
+
+## D35 — J7 wind-up measured with a virtual shaft dynamometer · 2026-12-09 · accepted
+
+The stock engine and its torque cut cannot hold 2 m/s at full lock in 4H. The J7 test drives the shaft with a speed-feedback torque source, downstream of the engine torque cut, retaining the default brake aids, tyres, differentials and transfer physics. It measures the applied torque only after settling, requires both runs to hold 2 m/s within 0.02 m/s, and checks the R14 ratio. This is a test fixture, not a change to vehicle behaviour.
+
+## D36 — Rigid wheel roll follows the rendered hub line · 2026-12-09 · accepted
+
+The rendered axle and its wheels share the same roll from the interpolated hubs, including the visual tyre-deflection offset. Front wheels steer about the rolled up axis. The independent wheel render path and side-relative tyre camber in the physics are unchanged.
+
+## D37 — Brake LSD uses same-axle slip in the drive direction · 2026-12-09 · accepted
+
+The R41 brake LSD reuses the TCS brake path, but applies it only to excess drive slip over the axle peer. The Jimny opts in through aid data. In reverse, signed drive torque determines the slip direction and the reverse accelerator does not count as service braking for TCS. Low range still has no engine torque cut; legacy TCS keeps its original behavior.
+
+## D38 — Procedural Jimny fallback dimensions are car data · 2026-12-09 · accepted
+
+The fallback uses CarSpec for ground height, axle stations, tyre radius, body proportions and overhangs. The render builder retains only the primitive styling and offsets from those dimensions; it does not set the physical geometry.
+
+## D39 — R44 pedal deadband and HDC slip protection without ABS · 2026-12-09 · accepted
+
+This reconciles R44 with E2-S8 design §6.3. “Pressed” means throttle or brake input at or above 0.05: smaller inputs do not cancel HDC, so keyboard, touch and tilt noise cannot override it. At the threshold either pedal cancels HDC in the same substep. The engagement logic is unchanged.
+
+HDC uses ABS where available. With ABS switched off at any speed, or below its speed floor, HDC limits its own per-wheel brake torque using `slipCap`. It retains pressure modulation and bounds the one-step brake impulse so HDC does not drive wheel speed past the slip limit. The driver’s brake request remains independent and unmodulated with ABS off. This fallback is Jimny-only; legacy cars retain their brake behavior.
+
+## D40 — Guard the post-LSD 4H climb measurement · 2026-12-09 · accepted
+
+D37 (`1b1a83b`) changed the 4H reading from 20.0 m at 24.7 s to 9.3 m at 40 s. The old brake path braked both wheels on each axle even at equal slip (about 225 N·m per wheel at 0.05 s). The peer-aware LSD correctly does not: it cannot transfer torque between equally slipping wheels. The remaining high-range engine torque cut acts on the initial common slip, extending rollback before the car recovers; once settled the LSD is idle and the torque factor is 1. Restoring common-slip braking reaches 20.0 m but fails the J10 equal-slip check, and forcing forward-only slip still gives 9.3 m and breaks reverse J10. Keep D37 and guard the current measurement at 9.0 m; D30 still requires the 20 m climb only in 4L.
+
+## D41 — Exercise Baja whoops on the real dirt course · 2026-12-09 · accepted
+
+J18 keeps its straight 60 km/h rock stress run and adds a continuous 60-second Baja run using the shipped centerline and analytic heights. The test targets 60 km/h over the whoops and slows for the bends to stay on the course. It forces dirt grip because the shared road surface lookup can report asphalt where tracks overlap. Production surface lookup is unchanged.
+
+## D42 — Refine the Jimny silhouette within the existing body asset · 2026-12-09 · accepted
+
+Keep the stakeholder-approved green roof and the D33 spare. Use a 7° windscreen rake, a rounded rear quarter window, black sill and rolled bonnet lip to define the side profile. Model the five grille slot surrounds in the existing Black and Lamp zones so their edges catch light without textures or a new material. The wheel asset and physics remain unchanged.
