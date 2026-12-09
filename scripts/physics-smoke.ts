@@ -4370,7 +4370,7 @@ console.log('\n▶ E2-S8 T15: calibration (J4, J15, J16)');
 
   // J15 (R33): turning circle at 2 m/s, full lock, kerb-to-kerb (K11 method:
   // outer edge of the outer front tyre, 195 mm section).
-  {
+  for (const holdSpeed of [false, true]) {
     const params = new ParamStore();
     params.applyPreset(JM.preset);
     const v = new Vehicle(params, FLAT_TERRAIN, undefined, 'jimny');
@@ -4379,10 +4379,15 @@ console.log('\n▶ E2-S8 T15: calibration (J4, J15, J16)');
     const half = 0.195 / 2;
     const pts: Array<[number, number]> = [];
     const e = new THREE.Vector3();
+    let trim = 0.15, maxSpeedError = 0, speedSum = 0;
     for (let i = 0; i < Math.round(24 / DT); i++) {
-      const thr = Math.max(0, Math.min(1, 0.15 + 0.5 * (2 - v.telemetry.speed)));
+      const error = 2 - v.telemetry.speed;
+      if (holdSpeed) trim = THREE.MathUtils.clamp(trim + error * DT * 0.5, 0, 1);
+      const thr = THREE.MathUtils.clamp(trim + 0.5 * error, 0, 1);
       v.step(DT, { throttle: thr, brake: 0, steer: 1, handbrake: false });
+      if (i * DT > 8) maxSpeedError = Math.max(maxSpeedError, Math.abs(v.telemetry.speed - 2));
       if (i * DT > 8 && i % 15 === 0) {
+        speedSum += v.telemetry.speed;
         const c = v.corners[1];
         const st = v.cornerStates[1];
         e.set(c.x + half * Math.cos(st.steer), c.yStatic + st.s, c.z - half * Math.sin(st.steer))
@@ -4394,8 +4399,15 @@ console.log('\n▶ E2-S8 T15: calibration (J4, J15, J16)');
     for (let i = 0; i < pts.length; i++) {
       for (let j = i + 1; j < pts.length; j++) dMax = Math.max(dMax, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
     }
-    check('J15 turning circle (kerb-to-kerb) 10.0 ± 0.5 m (R33)', Math.abs(dMax - 10) <= 0.5,
-      `${dMax.toFixed(2)} m at ${v.telemetry.speed.toFixed(2)} m/s, steerLock ${params.get('steerLock')}°`);
+    const detail = `${dMax.toFixed(2)} m at ${v.telemetry.speed.toFixed(2)} m/s, steerLock ${params.get('steerLock')}°`;
+    if (holdSpeed) {
+      const meanSpeed = speedSum / pts.length;
+      check('J15 turning circle at 2.00 m/s: 10.0 ± 0.5 m kerb-to-kerb (R33)',
+        Math.abs(dMax - 10) <= 0.5 && Math.abs(meanSpeed - 2) < 0.005 && maxSpeedError < 0.01,
+        `${dMax.toFixed(2)} m at ${meanSpeed.toFixed(2)} m/s mean, max speed error ${maxSpeedError.toFixed(4)} m/s`);
+    } else {
+      check('J15 turning circle (kerb-to-kerb) 10.0 ± 0.5 m (R33)', Math.abs(dMax - 10) <= 0.5, detail);
+    }
   }
 
   // J16 (R34, R35): lateral grip.
