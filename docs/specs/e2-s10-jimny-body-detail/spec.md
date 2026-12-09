@@ -1,0 +1,10 @@
+# E2-S10 — JB74 body details
+
+Status: approved by stakeholder 2026-12-09. Design and tasks waived (visual-only change; see ADR D43). References: `docs/spec.md`, `docs/specs/e2-s8-suzuki-jimny/research.md`, ADRs D26 and D33.
+
+- R1. When viewed at normal gameplay distance, the two long side doors shall be distinguishable by dark, recessed 4–6 mm shut-lines at the front edge, B-pillar and above the sill, not painted lines. Each shall have a JB74-shaped window frame, black B-pillar, front hinges, handle and door-mounted mirror.
+- R2. Viewed from behind, the tailgate shall have hinges on the right and a handle on the left, an all-round recessed seam, its own glass and a visible spare mount. Animated opening is not required.
+- R3. The assembled visual shall target lengths of 3480/3645 mm without/with spare, width 1645 mm excluding mirrors, height 1720 mm from ground, wheelbase 2250 mm and front/rear tracks 1395/1405 mm. Before/after evidence shall distinguish body width from mirror span. Axle positions, origins and game orientation shall remain unchanged. The measured departure angle including the spare shall be at least 49°.
+- R4. The visual shall retain the upright cabin, short overhangs, short flat clamshell bonnet with wing-top seams, nearly vertical sides with mild tumblehome, straight shoulder, low beltline, tall glazing, rounded-square quarter glass and bilateral drip rails. Square front wings shall carry black flares; the grille shall contain round headlamps. Both bumpers shall be black with indicators at their ends.
+- R5. Both assets shall remain original, unbranded and text-free, retain existing zone names and the green roof, and total at most 1.6 MB. No physics or gameplay changes are permitted. If outer body bounds move more than about 10 mm, the implementation report shall identify any mismatch against the existing vehicle data.
+- R6. Acceptance evidence shall include front and rear three-quarter, side, straight rear and side-door detail renders, a documented visual comparison and at least one refinement, measured dimensions and departure angle, GLB byte counts, and passing launch and repository validation checks.
