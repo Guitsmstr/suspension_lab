@@ -429,7 +429,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W10
 
-- [ ] **T16 — Determinism, allocation tripwire, cost and final parity** `[sonnet]`
+- [x] **T16 — Determinism, allocation tripwire, cost and final parity** `[sonnet]`
   - **Files:**
     - `scripts/physics-smoke.ts`: J24, the J24 teeth check (hashes vary along the run), J26 final and J27;
     - `scripts/zero-alloc-workload.ts`: `runJimnyWorkload`, 9000 gauntlet substeps with every Jimny feature active: transfer changes, governor, HDC, ABS, LSD, the ramp articulation;
@@ -441,7 +441,16 @@ Rebase conflicts in those files are mechanical.
     - Layer B Δ = 0 B × 3 for all three workloads;
     - J27 quoted with both medians;
     - all goldens bit-exact.
-  - Commit: `test(e2-s8): Jimny determinism, allocation tripwire, cost bound and final parity lock`
+  - Commit: `ee95649` — `test(e2-s8): Jimny determinism, allocation tripwire, cost bound and final parity lock`
+  - Evidence:
+    - J24: `[PASS] J24 Jimny gauntlet twice: 30 per-second state hashes identical — final 02cfcd18698f22f4 / 02cfcd18698f22f4` · `[PASS] J24 teeth: hashes vary along the run — 30/30 distinct`
+    - `[INFO] J24 hashes: 9016a79828763154 e0891e538ba408f7 17bef473826007df 0ae68fdc95a324c8 71d6f65d637f0909 e84eacdce44188f8 b5ad5be973e5b31d 4fbebdbeb7e4c60a 25c50434c87218b8 5a1ff046c4085c8a bbcd10454dd8adc9 f55d32254cca60c1 a0f8750f3d095aab 8323bcfe63343ffa 266b4ef7642a810b 2c218f2d9858fa31 4418a8cadbf17e8e ffc07f89c68d1c15 ffe548534eaf4d9f 6d839e7e101aa1ea c90b5eed595183e9 67724c8651633522 039689390aac0765 be9b10949c40b658 7d57d2c459e060b0 ecd9b632650357d6 3e1dcbb0f132029c 41bfed314be6ca9d fb72c6ab863428e7 02cfcd18698f22f4`
+    - J25: `[PASS] barrido estático sin hallazgos — 36 regiones limpias` · `[PASS] J25 Jimny rep 1: zero heap delta — Δ=0 B, 9000 substeps` · `[PASS] J25 Jimny rep 2: zero heap delta — Δ=0 B, 9000 substeps` · `[PASS] J25 Jimny rep 3: zero heap delta — Δ=0 B, 9000 substeps`
+    - `[PASS] J25 Jimny gauntlet exercises the intended paths — 0–103.23 km/h, shifts=2, 4H@ 94.99 km/h, 4L@ 0.79 km/h, climb=1.07 m, ABS=908, ESP=184, LSD=210, governor=60, HDC=221, hold=150 substeps, ramp lift with opposite tyre unloaded=480 mm`
+    - J26: `[PASS] all 24 sequences hash bit-exactly — 132 checkpoints, mismatches: none` · `[PASS] all 12 Kwid sequences and the K20 gauntlet hash bit-exactly — 13 keys, 96 checkpoints, mismatches: none` · `[PASS] e3-s1 rep 1: paridad dorada — peorΔpos=0.00e+0 m, peorΔrel=0.00e+0, marcha=0` (reps 2 and 3 identical) · `[PASS] every K line identical to the snapshot — 71/71 lines`
+    - Legacy heap: `[PASS] e3-s1 rep 1: heap delta cero — Δ=0 B, 9000+360 en 37 ms` · `[PASS] K22 kwid rep 1: heap delta cero — Δ=0 B, 9000 subpasos` (both Δ=0 B in reps 2 and 3)
+    - J27: `[PASS] J27 Jimny median substep cost ≤ 1.25× Kwid (9000 substeps per sample) — Jimny 2.786 µs, Kwid 2.320 µs, 1.201× vs 1.25× budget`
+    - `./scripts/validate.sh`: `all checks passed`.
 
 ### W11
 
