@@ -370,7 +370,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W8
 
-- [ ] **T13b — Kinematic open differential (Jimny-only, opt-in)** `[opus]`
+- [x] **T13b — Kinematic open differential (Jimny-only, opt-in)** `[opus]` · `7b481c6`
   - Added 2026-12-08 by stakeholder decision (ADR D29) after T13 found J10 (R41) blocked: with diff lock 0, `splitAxleTorqueInto` (`src/vehicle/drivetrain.ts`) gives each wheel half the axle torque whatever the opposite wheel can react, so with TCS off the Jimny drove 54.1 m with a diagonal pair at μ≈0 instead of sitting (< 0.3 m).
   - Scope: a per-car opt-in data flag (e.g. `diff.kinematicOpen: true`, default false) for the Jimny's front and rear open axles. Model the open diff as a speed-sum constraint: both side shafts get the same torque, and that torque is limited by what the lower-reaction wheel resists (tire fx·R plus its spin inertia), so a free wheel spins up (≈2× carrier speed) and the grip wheel gets ≈0 drive. Keep it allocation-free and deterministic (fixed 1/300 s step, class scratch state), with no new per-step branching cost for cars without the flag. The centre lock (T9) and the brake LSD (T13) act on top: brake torque on the spinning wheel raises the reaction and so the torque sent to the grip wheel — that is how the brake LSD must rescue J10.
   - Tests: the J10 teeth line becomes a real assertion (TCS off: displacement < 0.3 m; TCS on: passes as today, ≥ the spec's threshold). Re-run J7, J9, J17, J19–J23 and report any band moves for T15.
