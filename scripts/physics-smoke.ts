@@ -3814,9 +3814,11 @@ console.log('\n▶ E2-S8 T9: transfer case (J1 transfer, J6, J7, J8, J9 climb)')
     check('J9 40 % dirt: 4L climbs 20 m from rest (R22)', c4L.along >= 20,
       `4L ${c4L.along.toFixed(1)} m in ${c4L.t.toFixed(1)} s`);
     // 4H 1st from rest launches at idle torque (no clutch-slip launch model,
-    // E2-S7), so the 4H climb is informational only (ADR D30): printed, not asserted.
+    // E2-S7), so reaching the top in 4H remains informational (D30).
+    // D40 guards the measured post-LSD baseline, not the 20 m target.
     print(`  [MEAS] J9 40 % dirt, 4H from rest (informational, D30): ` +
       `${c4H.along.toFixed(1)} m after ${c4H.t.toFixed(1)} s`);
+    check('J9 4H measurement regression floor: ≥ 9.0 m (D40; not the R22 climb target)', c4H.along >= 9);
     check('J9 40 % dirt: 2H fails (R22)', c2H.along < 20, `2H ${c2H.along.toFixed(1)} m after ${c2H.t.toFixed(1)} s`);
   }
 }
