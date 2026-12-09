@@ -185,3 +185,7 @@ D37 (`1b1a83b`) changed the 4H reading from 20.0 m at 24.7 s to 9.3 m at 40 s. T
 ## D41 — Exercise Baja whoops on the real dirt course · 2026-12-09 · accepted
 
 J18 keeps its straight 60 km/h rock stress run and adds a continuous 60-second Baja run using the shipped centerline and analytic heights. The test targets 60 km/h over the whoops and slows for the bends to stay on the course. It forces dirt grip because the shared road surface lookup can report asphalt where tracks overlap. Production surface lookup is unchanged.
+
+## D42 — Refine the Jimny silhouette within the existing body asset · 2026-12-09 · accepted
+
+Keep the stakeholder-approved green roof and the D33 spare. Use a 7° windscreen rake, a rounded rear quarter window, black sill and rolled bonnet lip to define the side profile. Model the five grille slot surrounds in the existing Black and Lamp zones so their edges catch light without textures or a new material. The wheel asset and physics remain unchanged.

@@ -85,7 +85,8 @@ def departure_h(y):
 BELT_H = 1.13
 GH_TOP_H = 1.695  # roof skin; the drip rails reach ROOF_H
 GH_X0, GH_X1 = 0.7355, 0.685  # greenhouse half-width at the belt / at the roof
-WS_Y0, WS_Y1 = -0.36, -0.16  # windscreen base / top (about 19.5 deg rake)
+WS_Y0 = -0.36
+WS_Y1 = WS_Y0 + (GH_TOP_H - BELT_H) * math.tan(math.radians(7))
 REAR_Y0, REAR_Y1 = 1.80, 1.79  # rear face at the belt / at the roof
 
 
@@ -487,7 +488,7 @@ def build_body():
         (0.96, Z(0.42)), (-0.64, Z(0.42)), (-0.70, Z(0.62)),
     ]
     tub = Part("Body").add(prism_x(tub_profile, -BODY_HW, BODY_HW), "Paint").build()
-    bevel(tub, 0.035, 3, 30)
+    bevel(tub, 0.045, 4, 30)
     cutters = []
     for sign in (1, -1):
         cutters.append(arch_cutter("cutF", FRONT_AXLE_Y, *sorted((sign * 0.40, sign * 0.95))))
@@ -515,7 +516,9 @@ def build_body():
     bonnet_profile = [(-1.552, Z(1.02)), (-1.552, Z(1.075)), (-1.53, Z(1.095)),
                       (-0.405, Z(1.128)), (-0.405, Z(1.02))]
     bon = Part("Bonnet").add(prism_x(bonnet_profile, -0.746, 0.746), "Paint").build()
-    bevel(bon, 0.022, 3, 30)
+    bevel(bon, 0.028, 4, 30)
+    # Dark return under the rolled lip: a continuous clamshell panel gap.
+    assign_faces(bon, "Black", lambda p: p.normal.z < -0.25 and p.center.z < Z(1.035))
     set_smooth(bon, 35)
     objs.append(bon)
 
@@ -528,7 +531,24 @@ def build_body():
     gr.add(box(-0.2775, 0.2775, -1.578, -1.545, Z(0.71), Z(0.765)), "Black")
     for x0 in (-0.2025, -0.0825, 0.0375, 0.1575):  # four bars -> five slots
         gr.add(box(x0, x0 + 0.045, -1.578, -1.545, Z(0.765), Z(0.99)), "Black")
-    objs.append(gr.build())
+    # Stamped slot surrounds: a narrow bright crest rolls into a deep black throat.
+    # Each ring overlaps the fascia; the back panel stays visible through the hole.
+    for slot in range(-2, 3):
+        rings = []
+        for hw, hh, depth in [(0.045, 0.120, -1.579), (0.041, 0.116, -1.584),
+                              (0.037, 0.112, -1.583), (0.030, 0.104, -1.552)]:
+            ring = []
+            radius = 0.015
+            for corner, (dx, dz) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
+                for j in range(5):
+                    a = (corner + j / 4) * math.pi / 2
+                    ring.append((slot * 0.12 + dx * (hw - radius) + radius * math.cos(a),
+                                 depth, Z(0.8775 + dz * (hh - radius) + radius * math.sin(a))))
+            rings.append(ring)
+        n = len(rings[0])
+        for outer, inner, mat in zip(rings, rings[1:], ("Black", "Lamp", "Black")):
+            gr.add((outer + inner, [(i, (i+1) % n, n + (i+1) % n, n+i) for i in range(n)]), mat)
+    objs.append(gr.build(recalc=False))
 
     lamps = Part("Lamps")
     for sx in (1, -1):
@@ -589,10 +609,16 @@ def build_body():
     window(glass, trim, rear_pt, [(-0.52, 1.395), (0.52, 1.395), (0.51, 1.635), (-0.51, 1.635)])
     for sx in (1, -1):
         sp = side_pt(sx)
+        # Moulded rocker joins the lower legs of the flares, clear of both arches.
+        sill = [(-0.50, Z(0.465)), (-0.485, Z(0.505)), (0.705, Z(0.505)),
+                (0.725, Z(0.465)), (0.725, Z(0.428)), (-0.50, Z(0.428))]
+        trim.add(prism_x(sill, *sorted((sx * 0.730, sx * 0.756))), "Black")
         door_win = [(y_ws(1.17) + 0.085, 1.17), (0.585, 1.17), (0.585, 1.635), (y_ws(1.635) + 0.085, 1.635)]
         window(glass, trim, sp, door_win)
-        window(glass, trim, sp, [(0.745, 1.17), (1.47, 1.17), (1.47, 1.635), (0.745, 1.635)])
-        trim.add(quad_on(sp, [(0.60, 1.15), (0.725, 1.15), (0.725, 1.665), (0.60, 1.665)], 0.003), "Black")
+        quarter = [(0.705, 1.17), (1.55, 1.17), (1.588, 1.186), (1.604, 1.224),
+                   (1.604, 1.581), (1.588, 1.619), (1.55, 1.635), (0.705, 1.635)]
+        window(glass, trim, sp, quarter)
+        trim.add(quad_on(sp, [(0.58, 1.156), (0.71, 1.156), (0.71, 1.649), (0.58, 1.649)], 0.003), "Black")
         # door shut line: sill, rear edge, front edge up the A-pillar
         door = [(0.625, 1.66), (0.625, 0.47), (-0.37, 0.47), (-0.37, BELT_H)]
         door += [(y_ws(h) + 0.012, h) for h in (BELT_H, 1.40, 1.66)]
@@ -619,7 +645,7 @@ def build_body():
     # drip rails (Roof zone: black with the two-tone roof)
     rails = Part("DripRails")
     for sx in (1, -1):
-        rails.add(box(*sorted((sx * 0.655, sx * 0.690)), -0.125, 1.765, Z(GH_TOP_H - 0.012), Z(ROOF_H)), "Roof")
+        rails.add(box(*sorted((sx * 0.655, sx * 0.690)), WS_Y1 + 0.035, 1.765, Z(GH_TOP_H - 0.012), Z(ROOF_H)), "Roof")
     rr = rails.build()
     bevel(rr, 0.006, 1, 30)
     objs.append(rr)
