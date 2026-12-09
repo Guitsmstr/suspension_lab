@@ -462,6 +462,15 @@ Rebase conflicts in those files are mechanical.
   - Covers: R68–R71.
   - Evidence: each command's summary output quoted.
   - Commit: `docs(e2-s8): amend product spec for the Jimny and record full-gate evidence`
+  - Evidence (full run from clean tracked tree at `c84b168`):
+    - `pnpm typecheck`: `$ tsc --noEmit` (exit 0).
+    - `pnpm test`: `✅ TODAS LAS PRUEBAS PASAN`.
+    - `pnpm build`: `✓ built in 154ms`.
+    - `pnpm check:launch`: `[PASS] al primer fotograma ningún modelo inactivo se ha traído (R9) — sport: 1 .glb de coche` · `[PASS] sin errores de consola ni de página — limpio` · `✅ LANZAMIENTO VALIDADO`.
+    - `pnpm check:touch`: `[PASS] escritorio: sin controles táctiles — tc=false body.touch=false` · `[PASS] móvil: el botón de tracción no cubre dirección, pedales ni freno de mano (RNF-05) — chip=[194,661,230,691] solapes=0` · `[PASS] móvil: Kwid sin botón de tracción ni indicador (R17/R69) — coche=kwid visible=false` · `✅ TÁCTIL VALIDADO`.
+    - `./scripts/validate.sh` (full): `all checks passed`.
+    - Distribution: `[PASS] dist/: 0 .blend or .map files`.
+    - Playwright request probe (boot car changed only in the served response, no source changes): `[PASS] Kwid boot: 0 Jimny GLB requests` · `[PASS] Jimny selected: requested jimny_body.glb and jimny_wheels.glb`.
 
 ### W12
 
