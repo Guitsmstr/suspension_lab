@@ -3506,7 +3506,7 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
         }
       }
     }
-    check('Visual sincronizado (Jimny): los tubos de los ejes rígidos llegan a los bujes ± 5 mm en la pose J12',
+    check('Jimny visual sync: rigid axle tubes meet the hubs within 5 mm in the J12 pose',
       axlesBuilt && endErr <= 0.005,
       `max error ${(endErr * 1000).toFixed(3)} mm at axle roll up to ${(maxRoll * 180 / Math.PI).toFixed(1)}°`);
     check('J12 visual camber: all wheel up vectors follow their rolled axles (R27a, R52)',
@@ -3641,7 +3641,7 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
       if (Math.abs(car.wheels[i].pivot.position.y - expected) > 1e-6) ok = false;
       if (Math.abs(car.wheels[i].pivot.rotation.y - st.steer) > 1e-9) ok = false;
     }
-    check('Visual sincronizado (Jimny): las ruedas siguen el recorrido de los ejes rígidos', ok);
+    check('Jimny visual sync: wheels follow rigid axle travel', ok);
   }
 }
 
