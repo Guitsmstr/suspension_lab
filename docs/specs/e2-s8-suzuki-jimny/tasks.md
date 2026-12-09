@@ -307,7 +307,7 @@ Rebase conflicts in those files are mechanical.
   - **Parity:** the parity line (`transfer === null` path untouched).
   - Commit: `feat(vehicle): part-time transfer case with low range and centre-lock coupling`
 
-- [ ] **T10 [P] — Jimny asset export, fitted-shell loader, procedural fallback and visible axles** `[opus]`
+- [x] **T10 [P] — Jimny asset export, fitted-shell loader, procedural fallback and visible axles** `[opus]` · `3ff366f`
   - **Files:**
     - `scripts/jimny_export.py` (new; headless, mirrors `scripts/kwid_wheels_export.py`);
     - `public/assets/cars/jimny_body.glb` and `jimny_wheels.glb` (new);
