@@ -3484,8 +3484,10 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
     // Visual sync (T10, design §9.5): at the J12 full-articulation poses the
     // posed axle's hub stations (±track/2 on its local axis) stay on the wheel
     // pivots ± 5 mm; render only (the physics state is just read).
-    let endErr = 0, maxRoll = 0, axlesBuilt = true;
+    let endErr = 0, maxRoll = 0, upError = 0, axlesBuilt = true;
     const tip = new THREE.Vector3();
+    const axleUp = new THREE.Vector3();
+    const wheelUp = new THREE.Vector3();
     for (const pose of [f.v, r.v]) {
       const car = new CarVisual('jimny');
       car.update(pose, 0, 1);
@@ -3494,16 +3496,22 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
         if (!g) { axlesBuilt = false; continue; }
         g.updateMatrix();
         maxRoll = Math.max(maxRoll, Math.abs(g.rotation.z));
+        axleUp.set(0, 1, 0).applyQuaternion(g.quaternion);
         for (const k of [0, 1] as const) {
-          const w = car.wheels[2 * a + k].pivot.position;
+          const w = car.wheels[2 * a + k].pivot;
           tip.set(k === 0 ? -JM.track / 2 : JM.track / 2, 0, 0).applyMatrix4(g.matrix);
-          endErr = Math.max(endErr, tip.distanceTo(w));
+          endErr = Math.max(endErr, tip.distanceTo(w.position));
+          wheelUp.set(0, 1, 0).applyQuaternion(w.quaternion);
+          upError = Math.max(upError, wheelUp.distanceTo(axleUp));
         }
       }
     }
     check('Visual sincronizado (Jimny): los tubos de los ejes rígidos llegan a los bujes ± 5 mm en la pose J12',
       axlesBuilt && endErr <= 0.005,
       `max error ${(endErr * 1000).toFixed(3)} mm at axle roll up to ${(maxRoll * 180 / Math.PI).toFixed(1)}°`);
+    check('J12 visual camber: all wheel up vectors follow their rolled axles (R27a, R52)',
+      axlesBuilt && maxRoll > 0.05 && upError < 1e-6,
+      `max direction error ${upError.toExponential(2)} at up to ${(maxRoll * 180 / Math.PI).toFixed(1)}° axle roll`);
     const noAxles = (['sport', 'offroad', 'kwid'] as const).every((id) => {
       const cv = new CarVisual(id);
       return cv.axleVisuals[0] === null && cv.axleVisuals[1] === null;

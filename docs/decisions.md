@@ -159,3 +159,7 @@ Two decisions from the T15 calibration (E2-S8). (1) The J16 surface ratios (R34)
 ## D35 — J7 wind-up measured with a virtual shaft dynamometer · 2026-12-09 · accepted
 
 The stock engine and its torque cut cannot hold 2 m/s at full lock in 4H. The J7 test drives the shaft with a speed-feedback torque source, downstream of the engine torque cut, retaining the default brake aids, tyres, differentials and transfer physics. It measures the applied torque only after settling, requires both runs to hold 2 m/s within 0.02 m/s, and checks the R14 ratio. This is a test fixture, not a change to vehicle behaviour.
+
+## D36 — Rigid wheel roll follows the rendered hub line · 2026-12-09 · accepted
+
+The rendered axle and its wheels share the same roll from the interpolated hubs, including the visual tyre-deflection offset. Front wheels steer about the rolled up axis. The independent wheel render path and side-relative tyre camber in the physics are unchanged.

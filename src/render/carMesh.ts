@@ -1287,7 +1287,8 @@ export class CarVisual {
       // aparece enterrada en cargas fuertes).
       const yLocal = c.yStatic + st.s + Math.min(st.tireDeflection, VISUAL_TIRE_DEFLECTION);
       w.pivot.position.set(c.x, yLocal, c.z);
-      w.pivot.rotation.set(0, st.steer, st.camber);
+      // Rigid wheel roll comes from the rendered hub line in poseAxle.
+      w.pivot.rotation.set(0, st.steer, c.rigid ? 0 : st.camber);
 
       w.spinAngle += st.wheelOmega * dt;
       w.spin.rotation.x = w.spinAngle;
@@ -1322,12 +1323,18 @@ export class CarVisual {
   private poseAxle(a: 0 | 1): void {
     const g = this.axleVisuals[a];
     if (g === null) return;
-    const r = this.wheels[2 * a].pivot.position; // −X (car's right)
-    const l = this.wheels[2 * a + 1].pivot.position; // +X (car's left)
+    const right = this.wheels[2 * a].pivot;
+    const left = this.wheels[2 * a + 1].pivot;
+    const r = right.position; // −X (car's right)
+    const l = left.position; // +X (car's left)
     const dx = l.x - r.x;
     const dy = l.y - r.y;
+    const roll = Math.atan2(dy, dx);
+    // Roll both wheel frames with the tube; steer about the rolled axle's up axis.
+    right.rotation.set(0, right.rotation.y, roll, 'ZYX');
+    left.rotation.set(0, left.rotation.y, roll, 'ZYX');
     g.position.set((l.x + r.x) * 0.5, (l.y + r.y) * 0.5, (l.z + r.z) * 0.5);
-    g.rotation.set(0, 0, Math.atan2(dy, dx));
+    g.rotation.set(0, 0, roll);
     g.scale.set(Math.sqrt(dx * dx + dy * dy) / (2 * this.trackHalf), 1, 1);
   }
 
