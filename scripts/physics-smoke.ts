@@ -46,6 +46,7 @@ import { SURFACE_MU, surfaceAtLegacy, surfaceInfoAt, type SurfaceInfo } from '..
 import { runZeroAllocScan, ZERO_ALLOC_REGION_COUNT } from './zero-alloc-scan';
 import { ENGINE_LOOPS } from '../src/audio/gameAudio';
 import { runZeroAllocWorkload, runKwidAidsWorkload, runKwidGauntlet, makeKwidVehicle, newKwidCov } from './zero-alloc-workload';
+import { makeJimnyVehicle, newJimnyCoverage, runJimnyGauntlet, runJimnyWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
 
 // El script se ejecuta con node, fuera del navegador
@@ -4398,6 +4399,64 @@ console.log('\n▶ E2-S8 T15: calibration (J4, J15, J16)');
     check('J16 balance run: understeer (aF − aR > 0.15°) and stable (β < 0.17 rad) (R35)',
       meanDiff > 0.15 && peakBeta < 0.17, `Δ=${meanDiff.toFixed(3)}°, β=${((peakBeta * 180) / Math.PI).toFixed(1)}°`);
   }
+}
+
+// ---------------- E2-S8 T16: Jimny determinism and physics budgets (J24–J27) ----------------
+console.log('\n▶ E2-S8 T16: Jimny determinism, allocations and substep cost');
+{
+  const gauntletHashes = (): string[] => {
+    const hashes: string[] = [];
+    runJimnyGauntlet(makeJimnyVehicle(), newJimnyCoverage(), (v) => hashes.push(stateHash(v)));
+    return hashes;
+  };
+  const a = gauntletHashes();
+  const b = gauntletHashes();
+  check('J24 Jimny gauntlet twice: 30 per-second state hashes identical',
+    a.length === 30 && a.length === b.length && a.every((hash, i) => hash === b[i]),
+    `final ${a.at(-1)} / ${b.at(-1)}`);
+  print(`  [INFO] J24 hashes: ${a.join(' ')}`);
+  const distinct = new Set(a).size;
+  check('J24 teeth: hashes vary along the run', distinct > 20, `${distinct}/30 distinct`);
+}
+runJimnyWorkload(check);
+
+// J26 is enforced by the unmodified legacy, Kwid and D8 goldens above, and
+// the exact comparison of all K-series output below. No fixtures re-captured.
+{
+  const benchmarkVehicle = (id: 'jimny' | 'kwid'): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(CARS[id].preset);
+    return new Vehicle(params, FLAT_TERRAIN, undefined, id);
+  };
+  const jimny = benchmarkVehicle('jimny');
+  const kwid = benchmarkVehicle('kwid');
+  const input = { ...NO_INPUT };
+  const steps = 9000;
+  const sample = (v: Vehicle): number => {
+    v.setSpawn(0, 0);
+    if (v.transfer !== null) v.requestTransfer(1); // include centre-lock cost
+    const start = performance.now();
+    for (let i = 0; i < steps; i++) {
+      input.throttle = i < 4500 ? 1 : i < 6900 ? 0.5 : 0;
+      input.steer = i >= 4500 && i < 6900 ? 0.15 : 0;
+      input.brake = i >= 6900 ? 0.8 : 0;
+      v.step(DT, input);
+    }
+    return (performance.now() - start) * 1000 / steps;
+  };
+  for (let i = 0; i < 6; i++) { sample(jimny); sample(kwid); }
+  const j: number[] = [];
+  const k: number[] = [];
+  for (let i = 0; i < 9; i++) {
+    // Alternate order to balance time-dependent host load.
+    if (i % 2 === 0) { j.push(sample(jimny)); k.push(sample(kwid)); }
+    else { k.push(sample(kwid)); j.push(sample(jimny)); }
+  }
+  const jMedian = j.sort((a, b) => a - b)[4];
+  const kMedian = k.sort((a, b) => a - b)[4];
+  const ratio = jMedian / kMedian;
+  check('J27 Jimny median substep cost ≤ 1.25× Kwid (9000 substeps per sample)', ratio <= 1.25,
+    `Jimny ${jMedian.toFixed(3)} µs, Kwid ${kMedian.toFixed(3)} µs, ${ratio.toFixed(3)}× vs 1.25× budget`);
 }
 
 /**
