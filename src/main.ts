@@ -36,7 +36,7 @@ import { Panel } from './ui/panel';
 import { Menu } from './ui/menu';
 import { TouchControls } from './ui/touchControls';
 import { Loader, installErrorReporter } from './ui/loader';
-import { GameAudio } from './audio/gameAudio';
+import { GameAudio, buildSynthChain, synthFrameInto, type SynthFrame } from './audio/gameAudio';
 
 /** Paso de física fijo (s): suficientemente pequeño para la rigidez de los neumáticos. */
 const PHYSICS_DT = 1 / 300;
@@ -89,6 +89,59 @@ export interface SimDebug {
   };
   paused: () => boolean;
   race: RaceDirector;
+  /**
+   * Test-only spectral probe (E2-S8 R57, design §7): renders the car's synth
+   * chain at a fixed `rpm` for 1 s on an `OfflineAudioContext` and returns
+   * the strongest frequency in 20–400 Hz. Cold, allocates; never per frame.
+   */
+  audioProbe: (carId: CarId, rpm: number) => Promise<{ peakHz: number; fireHz: number } | null>;
+}
+
+/** Offline render length and rate of `__sim.audioProbe`. */
+const PROBE_RATE = 48000;
+const PROBE_SECONDS = 1;
+
+/**
+ * `__sim.audioProbe` body: builds the car's synth chain with `buildSynthChain`
+ * on an `OfflineAudioContext`, holds the per-frame targets at `rpm`, renders
+ * 1 s and scans 20–400 Hz in 1 Hz bins (Goertzel over the last 0.75 s).
+ */
+async function probeSynthPeak(carId: CarId, rpm: number): Promise<{ peakHz: number; fireHz: number } | null> {
+  const ea = CARS[carId].engineAudio;
+  const spec = ea.synth;
+  if (spec === null) return null;
+  const ctx = new OfflineAudioContext(1, PROBE_RATE * PROBE_SECONDS, PROBE_RATE);
+  const rig = buildSynthChain(ctx, spec, ctx.destination);
+  const f: SynthFrame = { fire: 0, sub: 0, rock: 0, rockDepth: 0, filter: 0 };
+  synthFrameInto(ea, spec, rpm, f);
+  rig.oscFire.frequency.value = f.fire;
+  rig.oscHalf.frequency.value = f.sub;
+  rig.oscRock.frequency.value = f.rock;
+  rig.rockDepth.gain.value = f.rockDepth;
+  rig.filter.frequency.value = f.filter;
+  rig.out.gain.value = spec.gain;
+  const data = (await ctx.startRendering()).getChannelData(0);
+  const start = Math.floor(data.length * 0.25);
+  const n = data.length - start;
+  let peakHz = 0;
+  let peakPow = -1;
+  for (let hz = 20; hz <= 400; hz++) {
+    const w = (2 * Math.PI * hz) / PROBE_RATE;
+    const c = 2 * Math.cos(w);
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = 0; i < n; i++) {
+      const s0 = data[start + i] + c * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+    }
+    const pow = s1 * s1 + s2 * s2 - c * s1 * s2;
+    if (pow > peakPow) {
+      peakPow = pow;
+      peakHz = hz;
+    }
+  }
+  return { peakHz, fireHz: f.fire };
 }
 
 declare global {
@@ -442,6 +495,7 @@ async function boot(): Promise<void> {
       }),
       paused: () => paused,
       race,
+      audioProbe: probeSynthPeak,
     };
 
     // Ratón: arrastrar orbita, rueda hace zoom. En táctil el arrastre NO saca

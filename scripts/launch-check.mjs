@@ -704,6 +704,19 @@ await switchCar('jimny');
     `redline=${h.redline} left=${h.redLeft}`);
   await page.screenshot({ path: `${OUT}/09b-jimny-hud.png` });
 }
+// E2-S8 T12 (R57): offline spectral probe of each car's synth chain at 3000 rpm.
+{
+  const probe = await page.evaluate(async () => ({
+    jimny: await window.__sim.audioProbe('jimny', 3000),
+    kwid: await window.__sim.audioProbe('kwid', 3000),
+  }));
+  const jz = probe.jimny?.peakHz ?? NaN;
+  const kz = probe.kwid?.peakHz ?? NaN;
+  check('jimny: síntesis de 4 cilindros con fundamental a 100 ± 5 Hz a 3000 rpm (R57)', Math.abs(jz - 100) <= 5,
+    `pico=${jz} Hz (orden de encendido ${probe.jimny?.fireHz} Hz)`);
+  check('kwid: síntesis con fundamental a 75 ± 5 Hz a 3000 rpm (R57)', Math.abs(kz - 75) <= 5,
+    `pico=${kz} Hz (orden de encendido ${probe.kwid?.fireHz} Hz)`);
+}
 
 // --- 6. sin errores de consola ni de página ---
 const errors = findings.filter((f) => f.level === 'error');

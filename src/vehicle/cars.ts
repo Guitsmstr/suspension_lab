@@ -1023,14 +1023,27 @@ export const CARS: Record<CarId, CarSpec> = {
       idleGovernorInLow: true,
     },
     chassis: { translationalMass: 'total' }, // links carry the axles with the body (design §3.7, D24)
-    // Kwid synth for now; the Jimny inline-4 block lands in T12.
+    // Inline-4 synthesis (R56–R58, design §7): 2nd-order fundamental (100 Hz
+    // at 3000 rpm vs the Kwid's 75 Hz), no half-orders, even firing, smooth
+    // idle, a filter that opens hard near the limiter, synth-dominant mix.
+    // The CC0 4-cylinder loop is re-mapped to the 2nd order (rate = rpm/1800).
     engineAudio: {
       rpmIdle: 800,
       rpmMax: 6400,
-      rateMin: 800 / 2400,
-      rateSpan: 5600 / 2400,
+      rateMin: 800 / 1800,
+      rateSpan: 5600 / 1800,
       cutDuck: 0.55,
-      synth: { order: 1.5, halfOrderMix: 0.35, rockDepthIdle: 0.5, gain: 0.5 },
+      synth: {
+        order: 2,
+        halfOrderMix: 0,
+        rockDepthIdle: 0.08,
+        gain: 0.8,
+        harmonics: [1, 0.6, 0.3, 0.45, 0.15],
+        oddEmphasis: 1.0,
+        filterBase: 450,
+        filterPerRpm: 0.75,
+        loopMix: 0.55,
+      },
     },
     hud: { tachMinRpm: 800, tachMaxRpm: 6400, redZoneRpm: 6000 },
   },
