@@ -4123,8 +4123,8 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
   };
   {
     // Skidpad: 30 m radius, speed ramped 0.05 m/s² until it runs 6 m wide.
-    const skid = (esp: number): { maxTilt: number; loaded: boolean; finite: boolean; best: number } => {
-      const v = jimnyAt(FLAT_TERRAIN, 0, { aidEsp: esp });
+    const skid = (mode: 0 | 1, esp: number): { maxTilt: number; loaded: boolean; finite: boolean; best: number } => {
+      const v = jimnyAt(FLAT_TERRAIN, mode, { aidEsp: esp });
       const R = 30;
       const lock = (JM.preset.steerLock * Math.PI) / 180;
       const ff = Math.atan(JM.wheelbase / R) / lock;
@@ -4148,8 +4148,8 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
       run(v, 3, { throttle: 0, brake: 0.4, steer: 0, handbrake: false });
       return { maxTilt, loaded: allLoaded(v), finite: finite(v), best };
     };
-    const turn = (): { maxTilt: number; loaded: boolean } => {
-      const v = jimnyAt(FLAT_TERRAIN, 0);
+    const turn = (mode: 0 | 1): { maxTilt: number; loaded: boolean } => {
+      const v = jimnyAt(FLAT_TERRAIN, mode);
       let maxTilt = 0;
       for (let i = 0; i < Math.round(20 / DT); i++) {
         const thr = Math.max(0, Math.min(1, 0.3 + 0.6 * (2 - v.telemetry.speed)));
@@ -4159,15 +4159,16 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
       run(v, 3, { throttle: 0, brake: 0.4, steer: 0, handbrake: false });
       return { maxTilt, loaded: allLoaded(v) };
     };
-    const sk = skid(1);
-    const tc = turn();
-    const sw = swd(0, 1, 80);
-    const ok45 = (x: number): boolean => x < Math.PI / 4;
-    check('J17 ESP on: skidpad, turning circle and 80 km/h sine with dwell stay upright, four tyres loaded after (R36)',
-      ok45(sk.maxTilt) && sk.loaded && ok45(tc.maxTilt) && tc.loaded && ok45(sw.maxTilt) && sw.loaded,
-      `skidpad max tilt ${deg(sk.maxTilt)} @ ≤ ${sk.best.toFixed(2)} g, turning circle ${deg(tc.maxTilt)}, ` +
-        `sine with dwell ${deg(sw.maxTilt)}`);
-    const skOff = skid(0);
+    for (const mode of [0, 1] as const) {
+      const sk = skid(mode, 1);
+      const tc = turn(mode);
+      const sw = swd(mode, 1, 80);
+      check(`J17 ${mode === 0 ? '2H' : '4H'} ESP on: all three manoeuvres stay below 45° and recover four contacts (R36)`,
+        [sk, tc, sw].every((r) => r.maxTilt < Math.PI / 4 && r.loaded),
+        `skidpad max tilt ${deg(sk.maxTilt)} @ ≤ ${sk.best.toFixed(2)} g, turning circle ${deg(tc.maxTilt)}, ` +
+          `sine with dwell ${deg(sw.maxTilt)}`);
+    }
+    const skOff = skid(0, 0);
     const swOff = swd(0, 0, 80);
     check('J17 ESP off: skidpad and sine with dwell stay finite', skOff.finite && swOff.finite,
       `skidpad max tilt ${deg(skOff.maxTilt)}, sine with dwell ${deg(swOff.maxTilt)}`);
@@ -4208,13 +4209,56 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
     }
   }
 
-  // J20 (R42): sine with dwell at 60 km/h — ESP in 2H; suspended in 4L.
+  // R40: steer while braking, using the Kwid K15 grass manoeuvre in every range.
   {
-    const on = swd(0, 1, 60);
-    const off = swd(0, 0, 60);
-    check('J20 2H 60 km/h sine with dwell: ESP on cuts peak |β| by ≥ 3° vs off (R42)',
-      on.peakBeta <= off.peakBeta - (3 * Math.PI) / 180 && on.espActive,
-      `on ${deg(on.peakBeta)}, off ${deg(off.peakBeta)}, ESP ${on.espActive ? 'active' : 'idle'}`);
+    const grass = { heightAt: () => 0, surfaceMuAt: () => SURFACE_MU.grass, surfaceKindAt: () => 'grass' };
+    for (const mode of [0, 1, 2] as const) {
+      const v = jimnyAt(grass, mode);
+      const speed = 20;
+      v.velocity.set(0, 0, speed);
+      for (const st of v.cornerStates) st.wheelOmega = speed / JM.wheelRadius;
+      let absActive = false, lockRun = 0, longestLock = 0, yawSum = 0, samples = 0;
+      const input = { ...NO_INPUT, brake: 1 };
+      for (let i = 0; i < Math.round(12 / DT); i++) {
+        input.steer = i * DT < 0.5 ? 0 : 0.3;
+        v.step(DT, input);
+        if (v.telemetry.speedKph <= 5) break;
+        if (v.telemetry.aidAbs === 0) absActive = true;
+        lockRun = v.cornerStates.some((st) => Math.abs(st.kappa) > 0.3) ? lockRun + DT : 0;
+        longestLock = Math.max(longestLock, lockRun);
+        if (input.steer !== 0 && v.telemetry.speed > 5) { yawSum -= v.omega.y; samples++; }
+      }
+      const yaw = yawSum / samples;
+      check(`J19 ${['2H', '4H', '4L'][mode]} ABS active on grass: no sustained lock and turns as commanded (R40)`,
+        absActive && longestLock < 0.05 && yaw > 0.05,
+        `mean commanded yaw ${yaw.toFixed(3)} rad/s, longest lock ${(longestLock * 1000).toFixed(0)} ms`);
+    }
+  }
+
+  // J20 (R42): sine with dwell at 60 km/h — ESP in 2H and 4H; suspended in 4L.
+  {
+    for (const mode of [0, 1] as const) {
+      const on = swd(mode, 1, 60);
+      const off = swd(mode, 0, 60);
+      check(`J20 ${mode === 0 ? '2H' : '4H'} 60 km/h sine with dwell: ESP on cuts peak |β| by ≥ 3° vs off (R42)`,
+        on.peakBeta <= off.peakBeta - (3 * Math.PI) / 180 && on.espActive,
+        `on ${deg(on.peakBeta)}, off ${deg(off.peakBeta)}, ESP ${on.espActive ? 'active' : 'idle'}`);
+    }
+    const normal = jimnyAt(FLAT_TERRAIN, 1);
+    accelTo(normal, 60);
+    const target = 60 / 3.6;
+    const lock = JM.preset.steerLock * Math.PI / 180;
+    const steer = (JM.wheelbase + JM.aids!.esp.understeerGradient * target * target)
+      * 0.25 * 9.81 / (target * target * lock);
+    let acted = false;
+    for (let i = 0; i < Math.round(6 / DT); i++) {
+      const throttle = THREE.MathUtils.clamp(0.15 + 0.5 * (target - normal.telemetry.speed), 0, 1);
+      normal.step(DT, { ...NO_INPUT, throttle, steer: i * DT >= 0.5 ? steer : 0 });
+      if (normal.telemetry.aidEsp === 0) acted = true;
+    }
+    const latG = normal.telemetry.speed * Math.abs(normal.omega.y) / 9.81;
+    check('J20 4H ESP stays idle in a gentle asphalt corner (R42)',
+      !acted && latG > 0.15 && latG < 0.35, `${latG.toFixed(2)} g`);
     // Calibration note (T15): with ESP suspended in 4L the 60 km/h sine with
     // dwell spins the car (peak |β| ≈ 60°: 61° at T13, 62° after T13b, 58°
     // after T15). R36 allows a loss of control in 4L as emergent physics; J20
@@ -4367,6 +4411,22 @@ console.log('\n▶ E2-S8 T15: calibration (J4, J15, J16)');
     v.velocity.set(0, 0, mps);
     for (const st of v.cornerStates) st.wheelOmega = mps / CARS[car].wheelRadius;
   };
+
+  // R6: full-throttle high-range upshifts, with the center locked on flat asphalt.
+  {
+    const v = onTerrain('jimny', FLAT_TERRAIN);
+    const engaged = v.requestTransfer(1) === 'ok';
+    const gears = [v.telemetry.gear];
+    let peakRpm = 0;
+    for (let i = 0; i < Math.round(30 / DT) && v.telemetry.speedKph < 100; i++) {
+      v.step(DT, { ...NO_INPUT, throttle: 1 });
+      if (v.telemetry.gear !== gears[gears.length - 1]) gears.push(v.telemetry.gear);
+      peakRpm = Math.max(peakRpm, v.telemetry.rpm);
+    }
+    check('4H full throttle: reaches 100 km/h through 1→2→3 without downshift or limiter (R6)',
+      engaged && v.transferMode === 1 && v.telemetry.speedKph >= 100 && gears.join(',') === '1,2,3'
+        && peakRpm < JM.engine.limiterRpm, `${gears.join('→')}, peak ${peakRpm.toFixed(0)} rpm`);
+  }
 
   // J4 (R6): no hunting with the K5 P speed controller, 70 s, counted after
   // 10 s, on flat ground and on a steady 8 % asphalt grade.

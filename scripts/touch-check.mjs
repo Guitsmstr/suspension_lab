@@ -8,6 +8,15 @@ function check(name, ok, detail = '') {
   console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
+async function switchCar(page, id) {
+  for (let i = 0; i < 6; i++) {
+    const current = await page.evaluate(() => window.__sim?.carId());
+    if (current === id) return;
+    await page.keyboard.press('v');
+    await page.waitForFunction((prev) => window.__sim?.carId() !== prev, current, { timeout: 5000 });
+  }
+}
+
 const browser = await chromium.launch({
   args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
@@ -33,6 +42,14 @@ const browser = await chromium.launch({
   check('escritorio: carga completa', st.done === true);
   check('escritorio: sin controles táctiles', st.tc === null && st.touchCls === false,
     `tc=${!!st.tc} body.touch=${st.touchCls}`);
+  await switchCar(page, 'jimny');
+  const desktopJimny = await page.evaluate(() => ({
+    car: window.__sim?.carId(),
+    touch: document.body.classList.contains('touch'),
+    chip: !!document.querySelector('[data-tc="transfer"]'),
+  }));
+  check('desktop: Jimny active without a touch transfer button (R69)',
+    desktopJimny.car === 'jimny' && !desktopJimny.touch && !desktopJimny.chip);
   check('escritorio: sin errores de consola', errors.length === 0, errors.join(' | '));
   await page.close();
 }
@@ -216,13 +233,6 @@ const browser = await chromium.launch({
     t.active = false;
     t.steer = 0;
   });
-  const switchCar = async (id) => {
-    for (let i = 0; i < 6 && (await page.evaluate(() => window.__sim.carId())) !== id; i++) {
-      await page.keyboard.press('v');
-      await page.waitForTimeout(1200);
-    }
-    await page.waitForTimeout(600);
-  };
   const chipState = () => page.evaluate(() => {
     const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
     const chip = document.querySelector('[data-tc="transfer"]');
@@ -246,7 +256,7 @@ const browser = await chromium.launch({
     };
   });
   const hits = (a, list) => list.filter((c) => a && a.l < c.r && a.r > c.l && a.t < c.b && a.b > c.t).length;
-  await switchCar('jimny');
+  await switchCar(page, 'jimny');
   const j = await chipState();
   check('móvil: Jimny muestra el botón de tracción «2H» (R17)',
     j.car === 'jimny' && j.snap.transfer === true && j.shown && j.label === '2H', `coche=${j.car} etiqueta=${j.label}`);
@@ -281,7 +291,7 @@ const browser = await chromium.launch({
     `aviso=«${n.notice?.text}» caja=${n.notice ? [n.notice.rect.l, n.notice.rect.t, n.notice.rect.r, n.notice.rect.b].map(Math.round).join(',') : '-'}`);
   await page.screenshot({ path: '.launch/12-touch-jimny.png' });
   await page.keyboard.press('r');
-  await switchCar('kwid');
+  await switchCar(page, 'kwid');
   const k = await chipState();
   check('móvil: Kwid sin botón de tracción ni indicador (R17/R69)',
     k.car === 'kwid' && k.snap.transfer === false && !k.shown && k.badge === null, `coche=${k.car} visible=${k.shown}`);
