@@ -5,6 +5,7 @@ export const SHOULDER = 1.5;
 export const NORMAL_SPACING = 0.06;
 const ROUTE_START = { x: 0, z: -98, yaw: 0 } as const;
 export const COCORA_SPAWN = { x: 0, z: -92, yaw: 0 } as const;
+export const TRIAL_RULES = { stuckTicks: 1500, stuckThrottle: 0.20, stuckSpeed: 0.35, maxStepDistance: 1 } as const;
 
 interface Span {
   readonly x: number;
@@ -125,6 +126,9 @@ export const COCORA_SECTIONS = [
 ] as const;
 
 export const GRADE = [{ toe: 14, start: 16, end: 25, apron: 27, slope: 0.4 },
+  // The ruts climb a shallow bench: a diagonal without drive cannot coast
+  // across on approach momentum alone.
+  { toe: 36.1, start: 37.1, end: 41, apron: 42, slope: 0.16 },
   { toe: 64, start: 66, end: 79, apron: 81, slope: -0.3 }] as const;
 
 export const PATCHES = [
@@ -153,16 +157,24 @@ export function gradeHeight(s: number): number {
   return h;
 }
 
+// Opposed ruts share a short deep floor so an unloaded diagonal cannot
+// regain both contacts from a small fore/aft movement.
+export const COCORA_TRAP_STATION = 39.25;
+const RUTS = [[38, -0.70], [40.25, 0.70]] as const;
+const RUT_DEPTH = 0.35;
+const RUT_FLOOR = 0.6;
+const RUT_LIP = 0.9;
+const RUT_HALF_WIDTH = 0.59;
+
 // Compact C1 lobes (s, o, along radius, cross radius, signed relief).
 const LOBES = [
-  [38, -0.70, 1.2, 0.53, -0.31], [40.25, 0.70, 1.2, 0.53, -0.31],
   [50, -0.68, 0.66, 0.58, 0.10], [51.4, 0.67, 0.67, 0.62, 0.12],
   [52.9, -0.70, 0.70, 0.62, 0.13], [54.5, 0.61, 0.68, 0.60, 0.11],
   [56.1, -0.48, 0.69, 0.60, 0.09], [57, 0.76, 0.68, 0.58, 0.10],
   [163.5, -0.57, 0.65, 0.49, 0.045], [165, 0.52, 0.54, 0.45, 0.065],
   [166.6, -0.34, 0.70, 0.6, 0.05],
 ] as const;
-const LOGS_AND_DITCH = [[141, 0.56, 0.14], [144, 0.65, 0.16], [147.5, 1.42, -0.23]] as const;
+export const LOGS_AND_DITCH = [[141, 0.56, 0.14], [144, 0.65, 0.16], [147.5, 1.42, -0.23]] as const;
 const WATER = PATCHES[2];
 const FORD_CUT = 0.27;
 export const WATER_Y = gradeHeight(WATER.start) - 0.03;
@@ -171,7 +183,14 @@ export function corridorHeight(s: number, o: number): number {
   let h = gradeHeight(s);
   const crossfall = 0.018 * smooth((s - 28) / 4) * smooth((48 - s) / 4);
   h += crossfall * o;
-  if (s > 36 && s < 58 || s > WATER.start && s < WATER.end) {
+  if (s > 36 && s < 42) {
+    for (let i = 0; i < RUTS.length; i++) {
+      const rut = RUTS[i];
+      h -= RUT_DEPTH * smooth((RUT_FLOOR + RUT_LIP - Math.abs(s - rut[0])) / RUT_LIP)
+        * smooth((RUT_HALF_WIDTH - Math.abs(o - rut[1])) / 0.37);
+    }
+  }
+  if (s > 49 && s < 58 || s > WATER.start && s < WATER.end) {
     for (let i = 0; i < LOBES.length; i++) {
       const f = LOBES[i];
       const along = (s - f[0]) / f[2];
