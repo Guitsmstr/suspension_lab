@@ -26,6 +26,7 @@ import {
   type CarId,
   type CarSpec,
   type RigidAxleSpec,
+  type TransferSpec,
   type TravelSpec,
 } from './cars';
 import { DriverAids } from './aids';
@@ -197,6 +198,14 @@ interface SurfaceMemoEntry {
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const RIGHT = new THREE.Vector3(1, 0, 0);
+
+/** Transfer modes (E2-S8 design §4.2): 0 = 2H, 1 = 4H, 2 = 4L. */
+export type TransferMode = 0 | 1 | 2;
+/**
+ * Outcome of `Vehicle.requestTransfer` (R15, R16). `unavailable`: the active
+ * car has no transfer case (the request has no effect, R17).
+ */
+export type TransferResult = 'ok' | 'refused-speed-4wd' | 'refused-speed-low' | 'unavailable';
 
 export interface CornerSpec {
   index: number;
@@ -473,6 +482,10 @@ export class Vehicle {
   /** Total and unsprung mass [kg] of the active car (translational split only). */
   private totalMass = CAR_MASS;
   private unsprungTotal = 2 * UNSPRUNG_FRONT + 2 * UNSPRUNG_REAR;
+  /** Part-time transfer case of the active car (E2-S8 design §4.2); null = fixed `driveBias` split. */
+  private transferSpec: TransferSpec | null = null;
+  /** Engaged transfer mode (0 = 2H, 1 = 4H, 2 = 4L); 0 for cars without a transfer case. */
+  transferMode: TransferMode = 0;
   /** Rigid-axle data per axle [front, rear] (E2-S8 design §3); null = independent corners. */
   private readonly rigidSpecs: Array<RigidAxleSpec | null> = [null, null];
   /** Baked: any axle of the active car is rigid. */
@@ -588,6 +601,37 @@ export class Vehicle {
     this.drivetrain.holdGear = i;
   }
 
+  /**
+   * Transfer-case request (cold: key, touch, panel; E2-S8 design §4.2,
+   * R15/R16). 2H↔4H below `onTheFlyMaxSpeed`; any change touching 4L only
+   * below `lowShiftMaxSpeed`. A refusal leaves the mode unchanged.
+   */
+  requestTransfer(mode: TransferMode): TransferResult {
+    const tr = this.transferSpec;
+    if (tr === null) return 'unavailable';
+    if (mode === this.transferMode) return 'ok';
+    const speed = this.velocity.length();
+    if (mode === 2 || this.transferMode === 2) {
+      if (!(speed < tr.lowShiftMaxSpeed)) return 'refused-speed-low';
+    } else if (!(speed < tr.onTheFlyMaxSpeed)) {
+      return 'refused-speed-4wd';
+    }
+    this.transferMode = mode;
+    const range = mode === 2 ? tr.low : tr.high;
+    this.drivetrain.setTransfer(range.ratio, range.efficiency);
+    return 'ok';
+  }
+
+  /** Active transfer-case data (null = none). */
+  get transfer(): TransferSpec | null {
+    return this.transferSpec;
+  }
+
+  /** Effective final drive of the running drivetrain (transfer ratio included). */
+  get effectiveFinalDrive(): number {
+    return this.drivetrain.effectiveFinalDrive;
+  }
+
   /** Cambia de coche: reconstruye esquinas con la nueva geometría y reaparece. */
   setCar(carId: CarId): void {
     const spec = CARS[carId];
@@ -624,6 +668,10 @@ export class Vehicle {
     this.rigidSpecs[1] = spec.suspension.rigid.rear;
     this.hasRigid = this.rigidSpecs[0] !== null || this.rigidSpecs[1] !== null;
     this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius, spec.mass);
+    // Transfer case (R19): a car selection starts in 2H; `reset()` keeps the mode.
+    this.transferSpec = spec.transfer;
+    this.transferMode = 0;
+    if (spec.transfer !== null) this.drivetrain.setTransfer(spec.transfer.high.ratio, spec.transfer.high.efficiency);
     for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
     this.aids = spec.aids !== null
@@ -848,7 +896,10 @@ export class Vehicle {
     const steerInput = Math.sign(lockRad) * steerMax;
 
     // ---------------- Tren motriz ----------------
-    const frontShare = P.driveBias;
+    // Transfer case (E2-S8 design §4.3): 2H rear only, 4H/4L a 0.5 seed split
+    // with the centre-lock projection below. Legacy cars read `driveBias`.
+    const transfer = this.transferSpec;
+    const frontShare = transfer === null ? P.driveBias : this.transferMode === 0 ? 0 : 0.5;
     let drivenOmega = 0;
     let drivenCount = 0;
     for (let i = 0; i < 4; i++) {
@@ -1224,6 +1275,11 @@ export class Vehicle {
       }
     }
 
+    // Centre lock (E2-S8 design §4.3): no centre differential in 4H/4L, so the
+    // front and rear carrier speeds are projected onto their common,
+    // momentum-conserving value; left/right differences are kept.
+    if (transfer !== null && this.transferMode !== 0) this.centreLock(dtv.reflectedInertia, frontShare);
+
     // ---------------- Contacto de la carrocería con el terreno ----------------
     // La rueda muestrea el terreno bajo su eje, pero la carrocería es sólida:
     // sin estos puntos el chasis atraviesa el suelo en badenes, pendientes y
@@ -1396,6 +1452,28 @@ export class Vehicle {
   }
 
   /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */
+  /**
+   * Centre-lock projection (E2-S8 design §4.3), after the spin integration.
+   * Inertias as in the corner loop (reflected engine inertia by axle share).
+   */
+  private centreLock(refl: number, frontShare: number): void {
+    const cs = this.cornerStates;
+    const c = this.corners;
+    const rf = refl > 0 ? refl * frontShare * 0.5 : 0;
+    const rr = refl > 0 ? refl * (1 - frontShare) * 0.5 : 0;
+    const iF = c[0].wheelInertia + rf + c[1].wheelInertia + rf;
+    const iR = c[2].wheelInertia + rr + c[3].wheelInertia + rr;
+    const wF = (cs[0].wheelOmega + cs[1].wheelOmega) * 0.5;
+    const wR = (cs[2].wheelOmega + cs[3].wheelOmega) * 0.5;
+    const wC = (iF * wF + iR * wR) / (iF + iR);
+    const dF = wC - wF;
+    const dR = wC - wR;
+    cs[0].wheelOmega += dF;
+    cs[1].wheelOmega += dF;
+    cs[2].wheelOmega += dR;
+    cs[3].wheelOmega += dR;
+  }
+
   /**
    * Rigid-axle vertical pre-pass (E2-S8 design §3.1–3.6). Each rigid axle is
    * a 2-DOF unsprung body: heave `z` along body up and roll `φ` vs the body,

@@ -968,7 +968,7 @@ export const CARS: Record<CarId, CarSpec> = {
       tireVertDamp: 750,
       tireLoadSens: 0.15,
       enginePower: 1.0, // JIMNY_ENGINE is in absolute N·m
-      driveBias: 0, // 2H: rear-wheel drive (the transfer case takes over in T9)
+      driveBias: 0, // unused: the transfer case sets the split (hidden in the panel, R63)
       brakeStrength: 1.0,
       steerLock: 33, // 10 m kerb-to-kerb start point (design §3.8, J15)
       aidAbs: 1,
@@ -1010,7 +1010,17 @@ export const CARS: Record<CarId, CarSpec> = {
       hdc: null,
     },
     differential: { front: 0, rear: 0 }, // open axle differentials (R23)
-    transfer: null, // part-time transfer case lands in T9
+    // Part-time transfer case (R12–R21): 2H / 4H 1.000 / 4L 2.002; 2H↔4H on the
+    // fly below 100 km/h, 4L only stopped (< 1 km/h).
+    transfer: {
+      high: { ratio: 1.0, efficiency: 1.0 },
+      low: { ratio: 2.002, efficiency: 0.97 },
+      onTheFlyMaxSpeed: 100 / 3.6,
+      lowShiftMaxSpeed: 1 / 3.6,
+      espOffInLow: true,
+      tcsTorqueCutInLow: false,
+      idleGovernorInLow: true,
+    },
     chassis: { translationalMass: 'total' }, // links carry the axles with the body (design §3.7, D24)
     // Kwid synth for now; the Jimny inline-4 block lands in T12.
     engineAudio: {

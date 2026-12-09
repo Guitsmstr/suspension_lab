@@ -3413,8 +3413,7 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
   // J12 (R30, R31): 20° ramp under FL (forward) then RL (reverse). Lift =
   // ground height under the ramp wheel when any tyre first drops below 5 %
   // of its static load; the opposite same-axle wheel must droop vs the body.
-  // 4WD via driveBias 0.5 (the transfer case lands in T9) so the climb is
-  // not traction-limited.
+  // In 4H so the climb is not traction-limited.
   const rampLift = (wheel: 0 | 2): { lift: number; opp: number; who: number } => {
     const probe = jimnyOn(FLAT_TERRAIN);
     run(probe, 2, NO_INPUT);
@@ -3422,8 +3421,9 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
     const front = wheel === 0;
     const zWheel = probe.corners[wheel].z;
     const ramp = RampSampler(20, xc, 0.22, front ? zWheel + 0.6 : zWheel - 0.6, front ? 1 : -1, 0.8);
-    const v = jimnyOn(ramp, undefined, { driveBias: 0.5 });
+    const v = jimnyOn(ramp);
     run(v, 2, NO_INPUT);
+    v.requestTransfer(1);
     const statics = v.cornerStates.map((st) => st.tireLoad);
     const p = new THREE.Vector3();
     let lift = NaN, opp = NaN, who = -1;
@@ -3583,6 +3583,207 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
       if (Math.abs(car.wheels[i].pivot.rotation.y - st.steer) > 1e-9) ok = false;
     }
     check('Visual sincronizado (Jimny): las ruedas siguen el recorrido de los ejes rígidos', ok);
+  }
+}
+
+// ---------------- E2-S8 T9: transfer case (J1 transfer, J6, J7, J8, J9 climb) ----------------
+/** Analytic slope `y = grade·z` with one surface kind (test-only, design §14). */
+function SlopeSampler(grade: number, kind: 'asphalt' | 'dirt' | 'grass'): TerrainSampler {
+  const n = new THREE.Vector3(0, 1, -grade).normalize();
+  return {
+    heightAt: (_x: number, z: number): number => grade * z,
+    normalAt: (_x: number, _z: number, out: THREE.Vector3): THREE.Vector3 => out.copy(n),
+    surfaceKindAt: (): string => kind,
+    surfaceMuAt: (): number => SURFACE_MU[kind],
+  };
+}
+/** Flat asphalt with near-zero μ (`mu`) inside the given rectangles (test-only, design §14). */
+function MuPatchSampler(patches: ReadonlyArray<{ x0: number; x1: number; z0: number; z1: number }>, mu = 0.02): TerrainSampler {
+  const inPatch = (x: number, z: number): boolean => patches.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1);
+  return {
+    heightAt: (): number => 0,
+    surfaceKindAt: (): string => 'asphalt',
+    surfaceMuAt: (x: number, z: number): number => (inPatch(x, z) ? mu : 1),
+  };
+}
+console.log('\n▶ E2-S8 T9: transfer case (J1 transfer, J6, J7, J8, J9 climb)');
+{
+  const JM = CARS.jimny;
+  const TR = JM.transfer!;
+  const BOX = JM.gearbox;
+  const RPM_PER_OMEGA = 60 / (2 * Math.PI);
+  const jimnyOn = (terrain: TerrainSampler): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(JM.preset);
+    const v = new Vehicle(params, terrain, undefined, 'jimny');
+    v.setSpawn(0, 0, 0);
+    return v;
+  };
+  const meanOmega = (v: Vehicle, a: 0 | 1): number => (v.cornerStates[2 * a].wheelOmega + v.cornerStates[2 * a + 1].wheelOmega) / 2;
+
+  // J1 transfer read-back (R12, R20): 36.23 / 42.18 through the running drivetrain.
+  {
+    const d = new Drivetrain(JM.engine, BOX, JM.wheelRadius);
+    d.setTransfer(TR.low.ratio, TR.low.efficiency);
+    const cfg = { frontTorqueShare: 0.5, powerScale: 1, reverse: false };
+    const o = d.update(DT, 0, 0, cfg);
+    d.holdGear = 0;
+    const omega = 3000 / (36.23 * RPM_PER_OMEGA);
+    d.updateInto(DT, 0.3, omega, cfg, o);
+    const crawl = o.rpm / (omega * RPM_PER_OMEGA);
+    cfg.reverse = true;
+    const omegaR = 3000 / (42.18 * RPM_PER_OMEGA);
+    d.updateInto(DT, 0.3, -omegaR, cfg, o);
+    const revLow = o.rpm / (omegaR * RPM_PER_OMEGA);
+    check('J1 transfer data: high 1.000, low 2.002 (R12)',
+      TR.high.ratio === 1 && TR.low.ratio === 2.002 && TR.onTheFlyMaxSpeed === 100 / 3.6 && TR.lowShiftMaxSpeed === 1 / 3.6);
+    check('J1 4L read-back: 1st 36.23:1 and reverse 42.18:1 (± 0.1 %, R20)',
+      Math.abs(crawl / 36.23 - 1) <= 1e-3 && Math.abs(revLow / 42.18 - 1) <= 1e-3,
+      `1st ${crawl.toFixed(3)}:1, reverse ${revLow.toFixed(3)}:1`);
+    const v = jimnyOn(FLAT_TERRAIN);
+    const fd2H = v.effectiveFinalDrive;
+    v.requestTransfer(1);
+    const fd4H = v.effectiveFinalDrive;
+    v.requestTransfer(2);
+    const fd4L = v.effectiveFinalDrive;
+    check('J1 effective final drive 2H / 4H / 4L = 4.090 / 4.090 / 8.188',
+      fd2H === BOX.finalDrive && fd4H === BOX.finalDrive && Math.abs(fd4L - BOX.finalDrive * 2.002) < 1e-12,
+      `${fd2H} / ${fd4H} / ${fd4L.toFixed(4)}`);
+  }
+
+  // J6 (R8): reverse in 2H and 4L — ratio read-back and the cut on the change of direction.
+  for (const mode of [0, 2] as const) {
+    const v = jimnyOn(FLAT_TERRAIN);
+    run(v, 2, NO_INPUT);
+    check(`J6 ${mode === 0 ? '2H' : '4L'} engaged at rest`, v.requestTransfer(mode) === 'ok' && v.transferMode === mode);
+    let minCut = 1;
+    let ratio = NaN;
+    for (let i = 0; i < Math.round(6 / DT); i++) {
+      v.step(DT, { throttle: 0, brake: 1, steer: 0, handbrake: false });
+      if (v.reversing) minCut = Math.min(minCut, v.telemetry.driveCut);
+      const w = Math.abs(meanOmega(v, 1));
+      if (v.telemetry.rpm > JM.engine.idleRpm + 200 && w > 0.5) ratio = v.telemetry.rpm / (w * RPM_PER_OMEGA);
+    }
+    const want = BOX.reverseRatio * BOX.finalDrive * (mode === 2 ? TR.low.ratio : 1);
+    check(`J6 reverse ${mode === 0 ? '2H' : '4L'}: rpm ÷ wheel rpm = ${want.toFixed(2)} (± 0.1 %), driveCut dips`,
+      v.reversing && Math.abs(ratio / want - 1) <= 1e-3 && minCut < 0.5,
+      `${ratio.toFixed(3)}:1, min driveCut ${minCut.toFixed(2)}, ${v.telemetry.speedKph.toFixed(1)} km/h`);
+  }
+
+  // J7 (R13): split-μ in 4H — rear axle on μ 0.02, front on dry asphalt.
+  {
+    const probe = jimnyOn(FLAT_TERRAIN);
+    const zb = (probe.corners[0].z + probe.corners[2].z) / 2;
+    const terrain = MuPatchSampler([{ x0: -5, x1: 5, z0: -10, z1: zb }]);
+    const go = (mode: 0 | 1): { dist: number; carrier: number; t: number } => {
+      const v = jimnyOn(terrain);
+      run(v, 1.5, NO_INPUT);
+      v.requestTransfer(mode);
+      const z0 = v.position.z;
+      let carrier = 0;
+      const steps = Math.round(4 / DT);
+      let t = 0;
+      for (let i = 0; i < steps; i++) {
+        v.step(DT, { throttle: 0.5, brake: 0, steer: 0, handbrake: false });
+        t = (i + 1) * DT;
+        const wF = meanOmega(v, 0);
+        const wR = meanOmega(v, 1);
+        if (Math.abs(wR) * JM.wheelRadius > 0.3) carrier = Math.max(carrier, Math.abs(wF - wR) / Math.abs(wR));
+        // Stop while the rear axle is still on the patch.
+        if (v.corners[2].z + v.position.z - z0 > zb - 0.3 + 1e-9 && v.position.z - z0 > 1.2) break;
+      }
+      return { dist: v.position.z - z0, carrier, t };
+    };
+    const h4 = go(1);
+    const h2 = go(0);
+    check('J7 split-μ 4H: front/rear carrier speeds within 1 %, the car moves (R13)',
+      h4.carrier <= 0.01 && h4.dist > 1, `Δω ${(h4.carrier * 100).toFixed(3)} %, ${h4.dist.toFixed(2)} m in ${h4.t.toFixed(2)} s`);
+    check('J7 split-μ 2H: stuck (rear on the patch)', h2.dist < 0.3, `${h2.dist.toFixed(2)} m in ${h2.t.toFixed(2)} s`);
+  }
+
+  // J7 (R14): wind-up — engine load to hold 2 m/s at full lock on dry asphalt, 4H vs 2H.
+  {
+    const hold = (mode: 0 | 1): { load: number; rpm: number; speed: number } => {
+      const v = jimnyOn(FLAT_TERRAIN);
+      run(v, 1, NO_INPUT);
+      v.requestTransfer(mode);
+      let load = 0, rpm = 0, speed = 0, n = 0;
+      let thr = 0.1;
+      for (let i = 0; i < Math.round(20 / DT); i++) {
+        thr = Math.max(0, Math.min(1, thr + (2 - v.telemetry.speed) * 0.4 * DT * 10));
+        v.step(DT, { throttle: thr, brake: 0, steer: 1, handbrake: false });
+        if (i * DT > 12) { load += thr; rpm += v.telemetry.rpm; speed += v.telemetry.speed; n++; }
+      }
+      return { load: load / n, rpm: rpm / n, speed: speed / n };
+    };
+    const w4 = hold(1);
+    const w2 = hold(0);
+    check('J7 wind-up: hold throttle at 2 m/s full lock, 4H ≥ 1.10 × 2H (R14)', w4.load >= 1.1 * w2.load,
+      `4H ${w4.load.toFixed(4)} @ ${w4.rpm.toFixed(0)} rpm ${w4.speed.toFixed(2)} m/s, ` +
+        `2H ${w2.load.toFixed(4)} @ ${w2.rpm.toFixed(0)} rpm ${w2.speed.toFixed(2)} m/s ` +
+        `(×${(w4.load / w2.load).toFixed(2)})`);
+  }
+
+  // J8 (R15–R19): transfer state machine.
+  {
+    const v = jimnyOn(FLAT_TERRAIN);
+    const at = (kph: number): void => { v.velocity.set(0, 0, kph / 3.6); };
+    const log: string[] = [];
+    const expect = (want: string, got: string, mode: number): boolean => {
+      log.push(got);
+      return got === want && v.transferMode === mode;
+    };
+    let ok = v.transferMode === 0;
+    at(0); ok = expect('ok', v.requestTransfer(1), 1) && ok;
+    at(0); ok = expect('ok', v.requestTransfer(0), 0) && ok;
+    at(90); ok = expect('ok', v.requestTransfer(1), 1) && ok;
+    at(90); ok = expect('ok', v.requestTransfer(0), 0) && ok;
+    at(110); ok = expect('refused-speed-4wd', v.requestTransfer(1), 0) && ok;
+    at(5); ok = expect('refused-speed-low', v.requestTransfer(2), 0) && ok;
+    at(0.9); ok = expect('ok', v.requestTransfer(2), 2) && ok;
+    at(5); ok = expect('refused-speed-low', v.requestTransfer(1), 2) && ok;
+    at(5); ok = expect('refused-speed-low', v.requestTransfer(0), 2) && ok;
+    v.reset();
+    const keep = v.transferMode === 2 && Math.abs(v.effectiveFinalDrive - BOX.finalDrive * 2.002) < 1e-12;
+    v.setCar('jimny');
+    const fresh = v.transferMode === 0 && v.effectiveFinalDrive === BOX.finalDrive;
+    v.setCar('kwid');
+    const none = v.requestTransfer(1) === 'unavailable' && v.transferMode === 0;
+    check('J8 2H↔4H at 0/90 km/h, refused at 110; 4L only < 1 km/h; refusals keep the mode',
+      ok, log.join(', '));
+    check('J8 reset keeps the mode; car selection starts in 2H; cars without a transfer: unavailable',
+      keep && fresh && none);
+  }
+
+  // J9 climb (R22): 40 % dirt slope from rest at full throttle, 20 m along the slope.
+  {
+    const grade = 0.4;
+    const climb = (mode: 0 | 1 | 2): { along: number; t: number } => {
+      const v = jimnyOn(SlopeSampler(grade, 'dirt'));
+      v.requestTransfer(mode);
+      const z0 = v.position.z;
+      let t = 0;
+      let along = 0;
+      for (let i = 0; i < Math.round(40 / DT); i++) {
+        v.step(DT, { throttle: 1, brake: 0, steer: 0, handbrake: false });
+        t = (i + 1) * DT;
+        along = (v.position.z - z0) * Math.sqrt(1 + grade * grade);
+        if (along >= 20) break;
+      }
+      return { along, t };
+    };
+    const c4L = climb(2);
+    const c4H = climb(1);
+    const c2H = climb(0);
+    check('J9 40 % dirt: 4L climbs 20 m from rest (R22)', c4L.along >= 20,
+      `4L ${c4L.along.toFixed(1)} m in ${c4L.t.toFixed(1)} s`);
+    // 4H 1st from rest is torque-limited at idle (88 N·m: no clutch-slip launch
+    // model, so the design §4.6 6.0 kN estimate at the 130 N·m peak is not
+    // reachable); T15 tightens this from measured to asserted.
+    const ok4H = c4H.along >= 20;
+    print(`  [MEAS ${ok4H ? 'IN ' : 'OUT'}] J9 40 % dirt: 4H climbs 20 m from rest (R22): ` +
+      `${c4H.along.toFixed(1)} m after ${c4H.t.toFixed(1)} s (band ≥ 20, calibrated in T15)`);
+    check('J9 40 % dirt: 2H fails (R22)', c2H.along < 20, `2H ${c2H.along.toFixed(1)} m after ${c2H.t.toFixed(1)} s`);
   }
 }
 

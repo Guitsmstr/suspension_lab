@@ -83,6 +83,7 @@ const REGIONS: Region[] = [
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.publishAids', pattern: /^  private publishAids\(/m },
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.stepRigidAxles', pattern: /^  private stepRigidAxles\(/m },
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.housingContact', pattern: /^  private housingContact\(/m },
+  { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.centreLock', pattern: /^  private centreLock\(/m },
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.reset', pattern: /^  reset\(/m },
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.preDrive', pattern: /^  preDrive\(/m },
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.wheelBrake', pattern: /^  wheelBrake\(/m },

@@ -171,6 +171,22 @@ export class Drivetrain {
     if (this.gearIndex >= this.gearCount) this.gearIndex = this.gearCount - 1;
   }
 
+  /**
+   * Cold path (transfer-case event, E2-S8 design §4.2): the stored effective
+   * final drive becomes `gearbox.finalDrive · ratio` and the efficiency
+   * `gearbox.efficiency · efficiency`. Cars without a transfer case never call
+   * it; `configure` restores the plain gearbox values.
+   */
+  setTransfer(ratio: number, efficiency: number): void {
+    this.finalDrive = this.gearbox.finalDrive * ratio;
+    this.efficiency = this.gearbox.efficiency * efficiency;
+  }
+
+  /** Effective final drive (`finalDrive` × the transfer ratio when one is engaged). */
+  get effectiveFinalDrive(): number {
+    return this.finalDrive;
+  }
+
   /** Active engine data (reference stored by `configure`). */
   get engineSpec(): EngineSpec {
     return this.engine;
