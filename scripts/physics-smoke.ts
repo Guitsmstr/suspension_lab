@@ -4182,26 +4182,33 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
         v.velocity.set(0, 0, opts.v0);
         for (const st of v.cornerStates) st.wheelOmega = opts.v0 / JM.wheelRadius;
       }
-      let sum = 0, n = 0, maxLockRun = 0, lockRun = 0, hdcSeen = false, overridden = true, early = Infinity;
+      let sum = 0, n = 0, maxLockRun = 0, lockRun = 0, hdcSeen = false, overridden = true;
+      let fastSteps = 0, fastActive = 0;
       for (let i = 0; i < Math.round(30 / DT); i++) {
         const t = i * DT;
         const pedal = opts.pedalAt !== undefined && t > 20 && t < 22;
+        // HDC decides using the speed at the start of the substep.
+        const aboveCutoff = v.velocity.length() > 25 / 3.6;
         v.step(DT, {
           throttle: pedal && opts.pedalAt === 'throttle' ? 0.3 : 0,
           brake: pedal && opts.pedalAt === 'brake' ? 0.3 : 0,
           steer: 0,
           handbrake: false,
         });
-        if (v.telemetry.hdcActive === 0) hdcSeen = true;
-        if (t < 1) early = Math.min(early, v.telemetry.hdcActive);
-        if (pedal && t > 20.01 && v.telemetry.hdcActive === 0) overridden = false;
+        const active = v.telemetry.hdcActive === 0;
+        if (active) hdcSeen = true;
+        if (aboveCutoff) {
+          fastSteps++;
+          if (active) fastActive++;
+        }
+        if (pedal && active) overridden = false;
         let locked = false;
         for (const st of v.cornerStates) if (st.kappa < -0.9 && v.velocity.length() > 0.3) locked = true;
         lockRun = locked ? lockRun + DT : 0;
         maxLockRun = Math.max(maxLockRun, lockRun);
         if (t > 15 && t < 20) { sum += v.telemetry.speedKph; n++; }
       }
-      return { kph: sum / n, maxLockRun, hdcSeen, overridden, early };
+      return { kph: sum / n, maxLockRun, hdcSeen, overridden, fastSteps, fastActive };
     };
     const h4 = descent(1, 1);
     const l4 = descent(2, 1);
@@ -4217,9 +4224,11 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
     check('J22 brake or throttle overrides HDC immediately (R44)', br.overridden && th.overridden);
     const h2 = descent(0, 1);
     check('J22 2H: HDC inactive even when armed (R44)', !h2.hdcSeen, `${h2.kph.toFixed(1)} km/h`);
-    const fast = descent(1, 1, { v0: 30 / 3.6 });
-    check('J22 above 25 km/h: HDC inactive at the 30 km/h start (R44)', fast.early > 0,
-      `first second idle ${fast.early === Infinity ? 'never active' : `${fast.early.toFixed(2)} s`}`);
+    const fastH = descent(1, 1, { v0: 30 / 3.6 });
+    const fastL = descent(2, 1, { v0: 30 / 3.6 });
+    check('J22 above 25 km/h: HDC inactive on every substep in 4H and 4L (R44)',
+      fastH.fastSteps > 0 && fastL.fastSteps > 0 && fastH.fastActive === 0 && fastL.fastActive === 0,
+      `active substeps: 4H ${fastH.fastActive}/${fastH.fastSteps}, 4L ${fastL.fastActive}/${fastL.fastSteps}`);
   }
 
   // J23 (R45–R47): defaults and isolation.
