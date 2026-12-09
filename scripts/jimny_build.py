@@ -39,6 +39,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+from mathutils import Vector
 
 # ---------------------------------------------------------------------------
 # Dimensions (research "Mass and dimensions"; design 2.2, 3.6, 9.2)
@@ -120,6 +121,7 @@ MATERIAL_SPECS = {
     "Black": ((0x1C, 0x1D, 0x1E), 0.62, 0.0, 0.0),
     "Glass": ((0x16, 0x1C, 0x22), 0.06, 0.0, 0.0),
     "Lamp": ((0xDA, 0xDF, 0xE3), 0.12, 0.65, 0.0),
+    "RedHook": ((0xC9, 0x28, 0x21), 0.40, 0.35, 0.0),
     "LampRed": ((0x9A, 0x0E, 0x10), 0.18, 0.0, 0.0),
     "Plate": ((0xE6, 0xE6, 0xDF), 0.45, 0.0, 0.0),
     "Tyre": ((0x12, 0x12, 0x12), 0.88, 0.0, 0.0),
@@ -481,6 +483,85 @@ def mirror_geometry(sx):
     return hexa([ring[0], ring[1], ring[5], ring[4], ring[3], ring[2], ring[6], ring[7]])
 
 
+def tube(path, radius, sides=10):
+    """Sweep a bevelled circular section along an open path (x, y, height)."""
+    points = [Vector((x, y, Z(h))) for x, y, h in path]
+    dirs = [(b - a).normalized() for a, b in zip(points, points[1:])]
+    prev = dirs[0]
+    u = prev.orthogonal().normalized()
+    verts, faces = [], []
+    for i, p in enumerate(points):
+        tangent = (dirs[max(0, i-1)] + dirs[min(i, len(dirs)-1)]).normalized()
+        u = prev.rotation_difference(tangent) @ u
+        v = tangent.cross(u)
+        prev = tangent
+        for j in range(sides):
+            a = math.tau * j / sides
+            verts.append(tuple(p + radius * (math.cos(a)*u + math.sin(a)*v)))
+            if i:
+                k, n = i*sides+j, i*sides+(j+1)%sides
+                faces.append((k-sides, n-sides, n, k))
+    faces.extend((tuple(reversed(range(sides))), tuple(range(len(verts)-sides, len(verts)))))
+    return verts, faces
+
+
+def accessories():
+    p = Part('Accessories')
+
+    def rail(path, radius, mat='Black'):
+        p.add(tube(path, radius), mat)
+
+    # Two bent longitudinal rails and a recessed, open slatted deck.
+    for s in (-1, 1):
+        rail([(s*x,y,1.82) for x,y in [(0.56,-0.20),(0.62,-0.19),(0.65,-0.14),
+             (0.65,1.66),(0.62,1.71),(0.56,1.72)]], 0.022)
+        for y in (0.01,0.78,1.55):
+            rail([(s*0.674,y,1.71),(s*0.65,y,1.82)], 0.023)
+    for y in (-0.20,1.72):
+        rail([(-0.56,y,1.82),(0.56,y,1.82)], 0.022)
+    for y in (0.04,0.39,0.74,1.09,1.44):
+        rail([(-0.65,y,1.81),(0.65,y,1.81)], 0.015)
+
+    for x in (0.395,0.64):
+        rail([(x,1.79,0.96),(x,1.875,0.96),(x,1.90,0.985),
+              (x,1.90,1.74),(x,1.88,1.79),(x,1.83,1.82),(x,1.70,1.82)], 0.018)
+    for h in (1.01,1.24,1.47,1.70):
+        rail([(0.395,1.90,h),(0.64,1.90,h)], 0.014)
+
+    # Wing-mounted intake follows the rake and tumblehome of the right pillar.
+    rail([(-0.726,-0.72,1.04),(-0.76,-0.67,1.09),(-0.76,-0.43,1.135),
+          (-0.759,-0.377,1.19),(-0.708,-0.304,1.73),(-0.709,-0.32,1.785)], 0.042)
+    p.add(prism_x([(-0.395,Z(1.755)),(-0.269,Z(1.735)),(-0.269,Z(1.79)),
+                   (-0.30,Z(1.824)),(-0.402,Z(1.824))], -0.764,-0.656), 'Black')
+
+    # Rolled lip and two visible ribs across the forward-facing intake mouth.
+    for h in (1.77, 1.79, 1.813):
+        rail([(-0.759,-0.401,h),(-0.661,-0.401,h)], 0.004)
+
+    for s in (-1, 1):
+        rail([(s*0.71,-0.445,0.414),(s*0.801,-0.413,0.39),(s*0.83,-0.35,0.385),
+              (s*0.83,0.59,0.385),(s*0.801,0.653,0.39),(s*0.71,0.685,0.414)], 0.028)
+        p.add(box(*sorted((s*0.731,s*0.83)), -0.34,0.58,Z(0.375),Z(0.40)), 'Black')
+        # Tuck the rear flap closer to the tyre so its trailing edge can hang
+        # visibly below the flare without crossing the 49-degree ramp line.
+        for axle,offset,low in ((FRONT_AXLE_Y,0.475,0.26),(REAR_AXLE_Y,0.37,0.455)):
+            y = axle + offset
+            p.add(prism_x([(y-0.03,Z(0.715)),(y,Z(0.715)),(y+0.015,Z(low)),
+                           (y,Z(low))], *sorted((s*0.62,s*0.813))), 'Black')
+
+        rail([(s*0.48,-1.58,0.68),(s*0.48,-1.674,0.68),(s*0.46,-1.69,0.73),
+              (s*0.39,-1.69,0.85),(s*0.346,-1.69,0.876),(s*0.29,-1.69,0.88)], 0.027)
+        rail([(s*0.34,-1.585,0.626),(s*0.34,-1.669,0.626),(s*0.34,-1.681,0.641),
+              (s*0.34,-1.681,0.666)], 0.016, 'RedHook')
+        center = (s*0.225,-1.69,Z(0.782))
+        p.add(revolve_y([(0,-0.04),(0.059,-0.03),(0.077,0),(0.075,0.021),(0,0.021)],
+                        24,center,sign=-1), 'Black')
+        p.add(revolve_y([(0.066,0.021),(0.063,0.026),(0,0.032)],24,center,sign=-1), 'Lamp')
+    rail([(-0.29,-1.69,0.88),(0.29,-1.69,0.88)],0.027)
+    rail([(-0.48,-1.674,0.695),(0.48,-1.674,0.695)],0.021)
+    return p.build(smooth_angle=45)
+
+
 def build_body():
     objs = []
 
@@ -694,7 +775,7 @@ def build_body():
         [(0.0, 0.118), (0.10, 0.1175), (0.18, 0.115), (0.235, 0.110), (0.262, 0.104), (0.278, 0.095)],
         48, sc), "Black").build(recalc=False)
     set_smooth(cover, 40)
-    objs.append(cover)
+    objs.extend((cover, accessories()))
     return objs
 
 
@@ -713,7 +794,7 @@ z = -0.315. glTF export with +Y up gives the game frame (X width, Y up,
 Rebuild: Blender -b --python scripts/jimny_build.py -- --blend <this file>
 Materials: Paint (Jungle Green sRGB #475E37), Roof (roof panel + drip
 rails, Paint colour; recoloured by the loader for visual.blackRoof),
-Black, Glass, Lamp, LampRed, Plate, Tyre.
+Black, Glass, Lamp, LampRed, Plate, Tyre, RedHook.
 """
 
 
