@@ -1002,12 +1002,13 @@ export class CarVisual {
       this.addPart(new THREE.BoxGeometry(0.05, ROOF - BELT, 0.16), paint, sx * 0.69, (BELT + ROOF) / 2, -1.12);
       this.addPart(new THREE.BoxGeometry(0.08, ROOF - BELT, 0.08), paint, sx * 0.68, (BELT + ROOF) / 2, Z_REAR + 0.04);
       // Drip rail and door shut line
-      this.addPart(new THREE.BoxGeometry(0.035, 0.03, 1.9), roofMat, sx * 0.672, ROOF + 0.012, -0.83);
+      this.addPart(new THREE.BoxGeometry(0.035, 0.03, 1.9), roofMat, sx * 0.672, ROOF + 0.012, dims.roofPanel.centerZ);
       this.addPart(new THREE.BoxGeometry(0.01, BELT - y(0.42), 0.012), black, sx * (BODY_W / 2 + 0.002), (BELT + y(0.42)) / 2, -0.6);
       // Mirror
       this.addPart(new THREE.BoxGeometry(0.06, 0.12, 0.16), black, sx * 0.84, y(1.2), 0.24);
     }
-    this.addPart(new RoundedBoxGeometry(1.38, 0.045, 1.98, 2, 0.015), roofMat, 0, ROOF, -0.83);
+    const { width, thickness, length, centerZ } = dims.roofPanel;
+    this.addPart(new RoundedBoxGeometry(width, thickness, length, 2, 0.015), roofMat, 0, ROOF, centerZ).name = 'JimnyFallbackRoof';
 
     // ---- Clamshell bonnet: its own panel with a shut line ----
     const bonnet = this.addPart(new RoundedBoxGeometry(BODY_W - 0.02, 0.05, 1.2, 2, 0.015), paint, 0, y(1.075), 0.96);

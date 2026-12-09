@@ -133,6 +133,8 @@ export interface BoxyFallbackDimensions {
   rearOverhang: number;
   beltHeight: number;
   roofSkinHeight: number;
+  /** Roof panel dimensions [m] and longitudinal center in the body frame. */
+  roofPanel: { width: number; thickness: number; length: number; centerZ: number };
   windscreenBaseZ: number;
   windscreenTopZ: number;
   spareWidth: number;
@@ -1022,6 +1024,7 @@ export const CARS: Record<CarId, CarSpec> = {
         bodyWidth: 1.475, flareWidth: 1.645,
         frontOverhang: 0.60, rearOverhang: 0.63, // from axles to bumper faces
         beltHeight: 1.13, roofSkinHeight: 1.695, // above ground
+        roofPanel: { width: 1.38, thickness: 0.045, length: 1.98, centerZ: -0.83 },
         windscreenBaseZ: 0.36, windscreenTopZ: 0.16, // body frame
         spareWidth: 0.195,
       },

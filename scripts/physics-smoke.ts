@@ -3686,6 +3686,30 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
         `${(whoopsAtSpeed * DT).toFixed(1)} s in whoops at 57–63 km/h, ${(over * 1000).toFixed(3)} mm overshoot`);
   }
 
+  // Exercise the real shell chain with the GLB loader reporting failure.
+  {
+    const visual = JM.visual;
+    if (visual.bodyBuilder !== 'jimny') throw new Error('Jimny fallback data missing');
+    const original = REGISTRY.loadJimnyShell;
+    let attempts = 0;
+    Object.assign(REGISTRY, { loadJimnyShell: async () => { attempts++; return null; } });
+    try {
+      const car = await CarVisual.create('jimny');
+      const roof = car.group.getObjectByName('JimnyFallbackRoof');
+      const box = roof ? new THREE.Box3().setFromObject(roof, true) : new THREE.Box3();
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const { width, thickness, length, centerZ } = visual.fallback.roofPanel;
+      check('Jimny fallback roof bounds match CarSpec after GLB failure (R55/R62)',
+        attempts === 1 && roof !== undefined
+          && size.distanceTo(new THREE.Vector3(width, thickness, length)) < 1e-6
+          && center.distanceTo(new THREE.Vector3(0, visual.fallback.roofSkinHeight - JM.comHeight, centerZ)) < 1e-6,
+        `${size.toArray().map((m) => m.toFixed(3)).join(' × ')} m`);
+    } finally {
+      Object.assign(REGISTRY, { loadJimnyShell: original });
+    }
+  }
+
   // Visual sync (the scenario above, on the Jimny): wheels follow the axle travel.
   {
     const v = jimnyOn(FLAT_TERRAIN);
