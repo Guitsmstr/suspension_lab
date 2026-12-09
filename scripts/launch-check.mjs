@@ -1,16 +1,31 @@
 /**
  * Validación del lanzamiento en un navegador real (headless).
  *
- *   pnpm check:launch
+ *   pnpm check:launch           (private production preview)
+ *   LAUNCH_URL=… pnpm check:launch   (explicit existing server)
  *
  * Comprueba que la app arranca sin errores, que la pantalla de carga avanza y
  * desaparece, que el bucle de render funciona, que la cámara se coloca detrás
  * del coche y que el coche responde al teclado. Guarda capturas en .launch/.
  */
 import { chromium } from 'playwright';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { build, preview } from 'vite';
 
-const URL = process.env.LAUNCH_URL ?? 'http://127.0.0.1:5173';
+async function startPreview() {
+  const outDir = mkdtempSync(join(tmpdir(), 'susplab-launch-'));
+  // Also clean up on an uncaught test failure. The server runs in this process.
+  process.once('exit', () => rmSync(outDir, { recursive: true, force: true }));
+  const config = { build: { outDir }, logLevel: 'error' };
+  await build(config);
+  return preview({ ...config, preview: { host: '127.0.0.1', port: 0 } });
+}
+
+const server = process.env.LAUNCH_URL === undefined ? await startPreview() : null;
+const URL = process.env.LAUNCH_URL ?? server.resolvedUrls.local[0];
 const OUT = '.launch';
 
 const findings = [];
@@ -652,14 +667,14 @@ const hudAids = () => page.evaluate(() => {
   };
 });
 // E2-S8 T14 (R18/R63/R69): Jimny-only controls, read from the real DOM.
-const transferUi = () => page.evaluate(() => {
+const readTransferUi = (ready) => {
   const shown = (key) => {
     const el = document.querySelector(`#params .param[data-key="${key}"]`);
     return el ? el.offsetParent !== null : false;
   };
   const badge = document.getElementById('transfer');
   const notice = document.getElementById('hud-notice');
-  return {
+  const state = {
     car: window.__sim.carId(),
     badge: badge && !badge.hidden && badge.offsetParent !== null ? badge.textContent : null,
     selector: shown('transferMode'),
@@ -671,15 +686,36 @@ const transferUi = () => page.evaluate(() => {
     notice: notice && !notice.hidden ? notice.textContent : null,
     espOff: getComputedStyle(document.getElementById('aid-espoff')).visibility,
   };
-});
-const switchCar = async (id) => {
-  const n = await page.evaluate(() => window.__sim.roster().length);
-  for (let i = 0; i < n && (await page.evaluate(() => window.__sim.carId())) !== id; i++) {
-    await page.keyboard.press('v');
-    await page.waitForTimeout(1500);
+  if (ready?.freshNotice && state.notice === null) return false;
+  if (ready?.mode !== undefined && (state.mode !== ready.mode || state.badge !== ready.badge)) return false;
+  if (ready?.espOff !== undefined && state.espOff !== ready.espOff) return false;
+  if (ready?.selectorValue !== undefined && state.selectorValue !== ready.selectorValue) return false;
+  return state;
+};
+const transferUi = () => page.evaluate(readTransferUi);
+const transferTimeout = 15000;
+const waitForTransferUi = async (ready) => {
+  const snapshot = await page.waitForFunction(readTransferUi, ready, { timeout: transferTimeout });
+  try {
+    return await snapshot.jsonValue();
+  } finally {
+    await snapshot.dispose();
   }
-  await page.waitForFunction((want) => window.__sim.carId() === want, id, { timeout: 15000 }).catch(() => undefined);
-  await page.waitForTimeout(800);
+};
+const switchCar = async (id) => {
+  const roster = await page.evaluate(() => window.__sim.roster());
+  let current = await page.evaluate(() => window.__sim.carId());
+  for (let i = 0; i < roster.length; i++) {
+    // Car ID changes before the async visual swap and its final respawn.
+    await page.waitForFunction((want) => window.__sim.carVisual.carId === want,
+      current, { timeout: transferTimeout });
+    if (current === id) return;
+    const next = roster[(roster.indexOf(current) + 1) % roster.length];
+    await page.keyboard.press('v');
+    await page.waitForFunction((want) => window.__sim.carId() === want, next, { timeout: transferTimeout });
+    current = next;
+  }
+  throw new Error(`Could not select car ${id}`);
 };
 await page.keyboard.press('r');
 for (const id of ['sport', 'offroad']) {
@@ -741,57 +777,74 @@ await switchCar('jimny');
     u.hdc && u.abs && u.tcs && u.esp && !u.driveBias, JSON.stringify(u));
   const on = await page.evaluate(() => ['aidAbs', 'aidTcs', 'aidEsp', 'aidHdc'].map((k) => window.__sim.params.get(k)));
   check('jimny: ABS, TC y ESP activados por defecto; HDC desactivado (R45)', on.join(',') === '1,1,1,0', on.join(','));
-  // Scripted speeds: the request reads the body speed, so set it and press L.
-  const atSpeed = async (kmh) => {
-    await page.evaluate((v) => {
-      const sim = window.__sim;
-      sim.vehicle.reset();
-      const q = sim.vehicle.quaternion;
-      const fx = 2 * (q.x * q.z + q.w * q.y);
-      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
-      sim.vehicle.velocity.set(fx * v, 0, fz * v);
-    }, kmh / 3.6);
+  // Pause physics, not input or rendering: the exact scripted speed then survives
+  // until the frame that consumes L, even under slow software rendering.
+  const setPaused = async (want) => {
+    if ((await page.evaluate(() => window.__sim.paused())) !== want) await page.keyboard.press('p');
+    await page.waitForFunction((paused) => window.__sim.paused() === paused, want, { timeout: transferTimeout });
+  };
+  const wasPaused = await page.evaluate(() => window.__sim.paused());
+  await setPaused(true);
+  const seedSpeed = async (kmh) => {
+    await page.evaluate((v) => window.__sim.vehicle.velocity.set(0, 0, v), kmh / 3.6);
+    await page.waitForFunction((want) => Math.abs(window.__sim.vehicle.velocity.length() * 3.6 - want) < 1e-6,
+      kmh, { timeout: transferTimeout });
+  };
+  const stopped = () => page.waitForFunction(() => window.__sim.vehicle.velocity.length() < 0.2,
+    undefined, { timeout: transferTimeout });
+  const observeShift = async (ready) => {
+    await page.waitForFunction((mode) => window.__sim.vehicle.transferMode === mode,
+      ready.mode, { timeout: transferTimeout });
+    // The HUD gets transfer and aid telemetry from the next physics step.
+    await setPaused(false);
+    return waitForTransferUi(ready);
+  };
+  const shiftWithL = async (ready) => {
     await page.keyboard.press('l');
-    await page.waitForTimeout(250);
-    return transferUi();
+    return observeShift(ready);
   };
-  const stopped = async () => {
-    await page.keyboard.press('r');
-    await page.waitForFunction(() => window.__sim.vehicle.velocity.length() < 0.2, null, { timeout: 8000 })
-      .catch(() => undefined);
+  const rejectL = async (kmh) => {
+    // Read the first freshly visible notice in the polling frame, not after a
+    // fixed delay or from an earlier refusal. Assert its exact text below.
+    await page.locator('#hud-notice').waitFor({ state: 'hidden', timeout: transferTimeout });
+    await seedSpeed(kmh);
+    const [state] = await Promise.all([waitForTransferUi({ freshNotice: true }), page.keyboard.press('l')]);
+    return state;
   };
-  const r15 = await atSpeed(110);
+  const r15 = await rejectL(110);
   check('jimny: 2H→4H a 110 km/h rechazado con el aviso de R15',
     r15.mode === 0 && r15.badge === '2H' && r15.notice === 'Reduce a menos de 100 km/h para cambiar la tracción',
     `modo=${r15.badge} aviso=«${r15.notice}»`);
   await page.screenshot({ path: `${OUT}/09c-jimny-notice.png` });
-  const to4h = await atSpeed(60);
+  await seedSpeed(60);
+  const to4h = await shiftWithL({ mode: 1, badge: '4H' });
   check('jimny: 2H→4H en marcha por debajo de 100 km/h (R15)', to4h.mode === 1 && to4h.badge === '4H',
     `modo=${to4h.badge}`);
-  const r16 = await atSpeed(30);
+  await setPaused(true);
+  const r16 = await rejectL(30);
   check('jimny: 4H→4L en marcha rechazado con el aviso de R16',
     r16.mode === 1 && r16.notice === 'Detén el vehículo para engranar o soltar la reductora (4L)',
     `modo=${r16.badge} aviso=«${r16.notice}»`);
+  await page.keyboard.press('r');
   await stopped();
-  await page.keyboard.press('l');
-  await page.waitForTimeout(400);
-  const low = await transferUi();
+  const low = await shiftWithL({ mode: 2, badge: '4L', selectorValue: '2', espOff: 'visible' });
   check('jimny: 4L parado; selector, indicador y «ESP OFF» lo reflejan (R16/R18/R46)',
     low.mode === 2 && low.badge === '4L' && low.selectorValue === '2' && low.espOff === 'visible', JSON.stringify(low));
+  // Seed a nonzero speed so the stopped predicate proves that R really ran.
+  await setPaused(true);
+  await seedSpeed(30);
   await page.keyboard.press('r');
-  await page.waitForTimeout(400);
+  await stopped();
   const kept = await transferUi();
   check('jimny: reiniciar (R) conserva la tracción (R19)', kept.mode === 2 && kept.badge === '4L', `modo=${kept.badge}`);
   await page.screenshot({ path: `${OUT}/09d-jimny-4l.png` });
   // Panel selector: routed through requestTransfer (back to 2H while stopped).
-  await stopped();
-  await page.selectOption('#params .param[data-key="transferMode"] select', '0').catch(() => undefined);
-  await page.waitForTimeout(300);
-  const viaPanel = await transferUi();
+  await page.selectOption('#params .param[data-key="transferMode"] select', '0', { timeout: transferTimeout });
+  const viaPanel = await observeShift({ mode: 0, badge: '2H', espOff: 'hidden' });
   check('jimny: el selector «Tracción» del panel cambia el modo (R17)',
     viaPanel.mode === 0 && viaPanel.badge === '2H' && viaPanel.espOff === 'hidden', JSON.stringify(viaPanel));
-  await page.keyboard.press('l');
-  await page.waitForTimeout(300);
+  await shiftWithL({ mode: 1, badge: '4H' });
+  await setPaused(wasPaused);
 }
 // E2-S8 T12 (R57): offline spectral probe of each car's synth chain at 3000 rpm.
 {
@@ -846,4 +899,5 @@ console.log(`Capturas guardadas en ${OUT}/`);
 console.log(failures === 0 ? '✅ LANZAMIENTO VALIDADO' : `❌ ${failures} COMPROBACIÓN(ES) FALLAN`);
 
 await browser.close();
-process.exit(failures === 0 ? 0 : 1);
+await server?.close();
+process.exitCode = failures === 0 ? 0 : 1;
