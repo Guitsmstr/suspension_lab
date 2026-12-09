@@ -3752,31 +3752,51 @@ console.log('\n▶ E2-S8 T9: transfer case (J1 transfer, J6, J7, J8, J9 climb)')
     check('J7 split-μ 2H: stuck (rear on the patch)', h2.dist < 0.3, `${h2.dist.toFixed(2)} m in ${h2.t.toFixed(2)} s`);
   }
 
-  // J7 (R14): wind-up — engine load to hold 2 m/s at full lock on dry asphalt, 4H vs 2H.
+  // J7 (R14): measure the torque demand with a virtual shaft dynamometer.
+  // With the stock engine saturated in 4H, a throttle controller cannot
+  // hold 2 m/s. Drive the shaft directly, downstream of the engine torque
+  // cut. Keep the default brake aids, axle differentials, centre lock and
+  // tyres; vehicle speed is measured, never imposed.
   {
-    const hold = (mode: 0 | 1): { load: number; rpm: number; speed: number } => {
+    const hold = (mode: 0 | 1) => {
       const v = jimnyOn(FLAT_TERRAIN);
       run(v, 1, NO_INPUT);
-      v.requestTransfer(mode);
-      let load = 0, rpm = 0, speed = 0, n = 0;
-      let thr = 0.1;
-      for (let i = 0; i < Math.round(20 / DT); i++) {
-        thr = Math.max(0, Math.min(1, thr + (2 - v.telemetry.speed) * 0.4 * DT * 10));
-        v.step(DT, { throttle: thr, brake: 0, steer: 1, handbrake: false });
-        if (i * DT > 12) { load += thr; rpm += v.telemetry.rpm; speed += v.telemetry.speed; n++; }
+      if (v.requestTransfer(mode) !== 'ok') throw new Error('J7: transfer mode refused at rest');
+      v.setGearHold(0);
+      let command = 0, integral = 0;
+      const aids = v['aids']!;
+      const preDrive = aids.preDrive.bind(aids);
+      aids.preDrive = (...args) => {
+        preDrive(...args);
+        aids.torqueFactor = 1;
+      };
+      const dyno = v['drivetrain'];
+      const update = dyno.updateInto.bind(dyno);
+      dyno.updateInto = (dt, throttle, omega, cfg, out) => {
+        update(dt, throttle, omega, cfg, out);
+        out.driveTorque = command;
+        out.engineBrakeTorque = 0;
+      };
+      let torque = 0, maxSpeedError = 0, n = 0;
+      for (let i = 0; i < Math.round(45 / DT); i++) {
+        const error = 2 - v.telemetry.speed;
+        integral = Math.max(0, integral + 250 * error * DT);
+        command = Math.max(0, 500 * error + integral);
+        v.step(DT, { ...NO_INPUT, throttle: 1, steer: Math.min(1, Math.max(0, (i * DT - 5) / 5)) });
+        if (i * DT > 35) {
+          torque += command;
+          maxSpeedError = Math.max(maxSpeedError, Math.abs(v.telemetry.speed - 2));
+          n++;
+        }
       }
-      return { load: load / n, rpm: rpm / n, speed: speed / n };
+      return { torque: torque / n, maxSpeedError };
     };
-    // Calibration note (T15): in 4H the bound driveline cannot hold 2 m/s at
-    // full lock even at full throttle; it crawls at ≈ 1 m/s at the 800 rpm
-    // idle floor (0.94 m/s at T13, 1.05 after T13b, 1.16 after the T15 data).
-    // That is the expected tight-turn binding of a locked centre, not a fault.
     const w4 = hold(1);
     const w2 = hold(0);
-    check('J7 wind-up: hold throttle at 2 m/s full lock, 4H ≥ 1.10 × 2H (R14)', w4.load >= 1.1 * w2.load,
-      `4H ${w4.load.toFixed(4)} @ ${w4.rpm.toFixed(0)} rpm ${w4.speed.toFixed(2)} m/s, ` +
-        `2H ${w2.load.toFixed(4)} @ ${w2.rpm.toFixed(0)} rpm ${w2.speed.toFixed(2)} m/s ` +
-        `(×${(w4.load / w2.load).toFixed(2)})`);
+    check('J7 wind-up: drive torque at 2 m/s full lock, 4H ≥ 1.10 × 2H (R14)',
+      Math.max(w4.maxSpeedError, w2.maxSpeedError) <= 0.02 && w2.torque > 0 && w4.torque >= 1.1 * w2.torque,
+      `4H ${w4.torque.toFixed(1)} vs 2H ${w2.torque.toFixed(1)} N·m (×${(w4.torque / w2.torque).toFixed(2)}), ` +
+      `max speed error ${w4.maxSpeedError.toFixed(3)} / ${w2.maxSpeedError.toFixed(3)} m/s`);
   }
 
   // J8 (R15–R19): transfer state machine.
