@@ -25,6 +25,7 @@ import {
   chassisVectors,
   type CarId,
   type CarSpec,
+  type RigidAxleSpec,
   type TravelSpec,
 } from './cars';
 import { DriverAids } from './aids';
@@ -213,6 +214,8 @@ export interface CornerSpec {
   kin: AxleKinematics;
   /** Travel limits and stops of this corner's axle (E2-S8 design §3.5). */
   travel: TravelSpec;
+  /** Corner of a rigid axle (E2-S8 design §3.2): baked from `suspension.rigid`. */
+  rigid: boolean;
 }
 
 export interface CornerState {
@@ -330,6 +333,8 @@ export function buildCornerDefs(
   const kinR = spec.suspension.kinematics.rear;
   const travF = spec.suspension.travel.front;
   const travR = spec.suspension.travel.rear;
+  const rigidF = spec.suspension.rigid.front !== null;
+  const rigidR = spec.suspension.rigid.rear !== null;
   return [
     {
       index: 0,
@@ -343,6 +348,7 @@ export function buildCornerDefs(
       staticLoad: loadF,
       kin: kinF,
       travel: travF,
+      rigid: rigidF,
     },
     {
       index: 1,
@@ -356,6 +362,7 @@ export function buildCornerDefs(
       staticLoad: loadF,
       kin: kinF,
       travel: travF,
+      rigid: rigidF,
     },
     {
       index: 2,
@@ -369,6 +376,7 @@ export function buildCornerDefs(
       staticLoad: loadR,
       kin: kinR,
       travel: travR,
+      rigid: rigidR,
     },
     {
       index: 3,
@@ -382,6 +390,7 @@ export function buildCornerDefs(
       staticLoad: loadR,
       kin: kinR,
       travel: travR,
+      rigid: rigidR,
     },
   ];
 }
@@ -464,6 +473,23 @@ export class Vehicle {
   /** Total and unsprung mass [kg] of the active car (translational split only). */
   private totalMass = CAR_MASS;
   private unsprungTotal = 2 * UNSPRUNG_FRONT + 2 * UNSPRUNG_REAR;
+  /** Rigid-axle data per axle [front, rear] (E2-S8 design §3); null = independent corners. */
+  private readonly rigidSpecs: Array<RigidAxleSpec | null> = [null, null];
+  /** Baked: any axle of the active car is rigid. */
+  private hasRigid = false;
+  /** Axle state [z, ż, φ, φ̇] × [front, rear] (heave along body up, roll vs the body). */
+  readonly axleState = new Float64Array(8);
+  /** Pre-pass results per corner for the rigid branch of the corner loop. */
+  private readonly rigidFTz = new Float64Array(4);
+  private readonly rigidFSus = new Float64Array(4);
+  private readonly rigidGroundY = new Float64Array(4);
+  /** Housing contact normal force along body up, per axle (telemetry/tests). */
+  readonly housingLoad = new Float64Array(2);
+  /** Body roll over the ground normal (rigid-axle cars only), per step [rad]. */
+  private groundRoll = 0;
+  private readonly nGround = new THREE.Vector3(0, 1, 0);
+  private readonly pHousing = new THREE.Vector3();
+  private readonly vHousing = new THREE.Vector3();
 
   // --- acumuladores ---
   private readonly forceAccum = new THREE.Vector3();
@@ -594,6 +620,9 @@ export class Vehicle {
     this.translationalTotal = spec.chassis.translationalMass === 'total';
     this.totalMass = spec.mass;
     this.unsprungTotal = 2 * spec.unsprungFront + 2 * spec.unsprungRear;
+    this.rigidSpecs[0] = spec.suspension.rigid.front;
+    this.rigidSpecs[1] = spec.suspension.rigid.rear;
+    this.hasRigid = this.rigidSpecs[0] !== null || this.rigidSpecs[1] !== null;
     this.drivetrain.configure(spec.engine, spec.gearbox, spec.wheelRadius, spec.mass);
     for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
@@ -660,6 +689,8 @@ export class Vehicle {
       st.contact = true;
       this.corners[i].vAttachPrev.set(0, 0, 0);
     }
+    this.axleState.fill(0);
+    this.housingLoad.fill(0);
     // Surface memo invalidation (E3-S2): the teleport above moved the car,
     // so stamped entries are stale — the settle read below re-evaluates
     // fresh, and movement is always observed fresh next substep.
@@ -926,6 +957,9 @@ export class Vehicle {
     const fArbRate = P.fArb * 1000;
     const rArbRate = P.rArb * 1000;
 
+    // Rigid axles (E2-S8 design §3.2): vertical pre-pass before the corner loop.
+    if (this.hasRigid) this.stepRigidAxles(dt, q);
+
     // ---------------- Esquinas ----------------
     for (let i = 0; i < 4; i++) {
       const c = this.corners[i];
@@ -954,75 +988,93 @@ export class Vehicle {
           cfg.mu = P.tireMu * surf.mu;
         }
       }
-      this.vAttach
-        .copy(this.velocity)
-        .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pAttach).sub(this.position)));
+      let fSus: number;
+      let fTz: number;
+      let groundY: number;
+      let rrMul: number;
+      if (!c.rigid) {
+        this.vAttach
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pAttach).sub(this.position)));
 
-      // aceleración del punto de anclaje sobre el eje de suspensión (excitación de la masa no suspendida)
-      const aBase = this.tmpA.copy(this.vAttach).sub(c.vAttachPrev).dot(this.upWorld) / dt;
-      c.vAttachPrev.copy(this.vAttach);
+        // aceleración del punto de anclaje sobre el eje de suspensión (excitación de la masa no suspendida)
+        const aBase = this.tmpA.copy(this.vAttach).sub(c.vAttachPrev).dot(this.upWorld) / dt;
+        c.vAttachPrev.copy(this.vAttach);
 
-      // --- fuerzas de la suspensión ---
-      const springRate = front ? fSpringRate : rSpringRate;
-      const preload = front ? fPreload : rPreload;
-      const kWheel = wheelRateAt(springRate, kin, st.s);
-      const fSpring = kWheel * (st.s + preload) + c.staticLoad;
-      const fDamper = damperForce(st.sdot, front ? fBump : rBump, front ? fRebound : rRebound, kin, st.s);
-      const fStop = stopForceFor(st.s, c.travel);
-      const arbRate = front ? fArbRate : rArbRate;
-      const fArb = arbRate * (st.s - this.cornerStates[i ^ 1].s); // FL<->FR, RL<->RR
-      const fSus = fSpring + fDamper + fStop + fArb;
+        // --- fuerzas de la suspensión ---
+        const springRate = front ? fSpringRate : rSpringRate;
+        const preload = front ? fPreload : rPreload;
+        const kWheel = wheelRateAt(springRate, kin, st.s);
+        const fSpring = kWheel * (st.s + preload) + c.staticLoad;
+        const fDamper = damperForce(st.sdot, front ? fBump : rBump, front ? fRebound : rRebound, kin, st.s);
+        const fStop = stopForceFor(st.s, c.travel);
+        const arbRate = front ? fArbRate : rArbRate;
+        const fArb = arbRate * (st.s - this.cornerStates[i ^ 1].s); // FL<->FR, RL<->RR
+        fSus = fSpring + fDamper + fStop + fArb;
 
-      st.springForce = fSpring;
-      st.damperForce = fDamper;
-      st.arbForce = fArb;
+        st.springForce = fSpring;
+        st.damperForce = fDamper;
+        st.arbForce = fArb;
 
-      // --- velocidad del centro de la rueda ---
-      // Starts from the chassis velocity: vAttach already contains
-      // ω × (pAttach − pos), so starting from it double-counted the body
-      // rotation and roughly doubled turning slip (D13).
-      this.vWheel
-        .copy(this.velocity)
-        .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
-        .addScaledVector(this.upWorld, st.sdot);
+        // --- velocidad del centro de la rueda ---
+        // Starts from the chassis velocity: vAttach already contains
+        // ω × (pAttach − pos), so starting from it double-counted the body
+        // rotation and roughly doubled turning slip (D13).
+        this.vWheel
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
+          .addScaledVector(this.upWorld, st.sdot);
 
-      // --- obstáculos bajo la rueda (rocas, troncos) ---
-      this.applyObstacleContacts(this.pWheel, this.vWheel);
+        // --- obstáculos bajo la rueda (rocas, troncos) ---
+        this.applyObstacleContacts(this.pWheel, this.vWheel);
 
-      // --- neumático vertical ---
-      const groundY = this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
-      const gap = this.pWheel.y - this.wheelRadius - groundY; // >0 = en el aire
-      // Suelo blando: más resistencia a la rodadura y menos rigidez vertical.
-      // Kind comes from the wheel slot above (memo hit, same substep).
-      const surfKind = surf.kind;
-      const rrMul = SOFT_ROLLING[surfKind] ?? 1;
-      const vertMul = SOFT_VERTICAL[surfKind] ?? 1;
-      let fTz = 0;
-      if (gap < 0) {
-        // La penetración se acota: sin ello, un aterrizaje fuerte dispara la
-        // fuerza del muelle del neumático y el integrador se vuelve inestable.
-        const pen = Math.min(-gap, MAX_TIRE_PEN);
-        fTz = Math.min(
-          MAX_TIRE_FZ,
-          Math.max(0, P.tireVertStiff * vertMul * 1000 * pen - P.tireVertDamp * this.vWheel.y),
-        );
-      }
-      st.tireLoad = fTz;
-      st.contact = gap < 0;
-      st.tireDeflection = gap < 0 ? -gap : 0;
+        // --- neumático vertical ---
+        groundY = this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
+        const gap = this.pWheel.y - this.wheelRadius - groundY; // >0 = en el aire
+        // Suelo blando: más resistencia a la rodadura y menos rigidez vertical.
+        // Kind comes from the wheel slot above (memo hit, same substep).
+        const surfKind = surf.kind;
+        rrMul = SOFT_ROLLING[surfKind] ?? 1;
+        const vertMul = SOFT_VERTICAL[surfKind] ?? 1;
+        fTz = 0;
+        if (gap < 0) {
+          // La penetración se acota: sin ello, un aterrizaje fuerte dispara la
+          // fuerza del muelle del neumático y el integrador se vuelve inestable.
+          const pen = Math.min(-gap, MAX_TIRE_PEN);
+          fTz = Math.min(
+            MAX_TIRE_FZ,
+            Math.max(0, P.tireVertStiff * vertMul * 1000 * pen - P.tireVertDamp * this.vWheel.y),
+          );
+        }
+        st.tireLoad = fTz;
+        st.contact = gap < 0;
+        st.tireDeflection = gap < 0 ? -gap : 0;
 
-      // --- dinámica de la masa no suspendida (1 DOF vertical) ---
-      st.sddot = (fTz - fSus) / c.unsprungMass - GRAVITY + aBase;
-      st.sdot += st.sddot * dt;
-      st.s += st.sdot * dt;
+        // --- dinámica de la masa no suspendida (1 DOF vertical) ---
+        st.sddot = (fTz - fSus) / c.unsprungMass - GRAVITY + aBase;
+        st.sdot += st.sddot * dt;
+        st.s += st.sdot * dt;
 
-      const travel = c.travel;
-      if (st.s > travel.bump) {
-        st.s = travel.bump;
-        if (st.sdot > 0) st.sdot = 0;
-      } else if (st.s < travel.droop) {
-        st.s = travel.droop;
-        if (st.sdot < 0) st.sdot = 0;
+        const travel = c.travel;
+        if (st.s > travel.bump) {
+          st.s = travel.bump;
+          if (st.sdot > 0) st.sdot = 0;
+        } else if (st.s < travel.droop) {
+          st.s = travel.droop;
+          if (st.sdot < 0) st.sdot = 0;
+        }
+      } else {
+        // Rigid corner (E2-S8 design §3.2): the pre-pass already integrated the
+        // axle; reuse its tyre load, suspension force and ground height.
+        this.vWheel
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
+          .addScaledVector(this.upWorld, st.sdot);
+        this.applyObstacleContacts(this.pWheel, this.vWheel);
+        fSus = this.rigidFSus[i];
+        fTz = this.rigidFTz[i];
+        groundY = this.rigidGroundY[i];
+        rrMul = SOFT_ROLLING[surf.kind] ?? 1;
       }
 
       // --- dirección (Ackermann en el eje delantero) ---
@@ -1039,7 +1091,17 @@ export class Vehicle {
         steer = -Math.sign(steerInput) * (isInner ? inner : outer);
       }
       st.steer = steer;
-      st.camber = camberAt(kin, st.s);
+      // Rigid corners (E2-S8 design §3.3): body-relative camber from the axle
+      // roll (the pair stays parallel); the tyre gets it road-relative.
+      let camberTire: number;
+      if (!c.rigid) {
+        st.camber = camberAt(kin, st.s);
+        camberTire = st.camber;
+      } else {
+        const sOther = this.cornerStates[i ^ 1].s;
+        st.camber = kin.camberStatic - Math.atan((st.s - sOther) / this.trackWidth);
+        camberTire = st.camber + (c.x < 0 ? -1 : 1) * this.groundRoll;
+      }
 
       // --- marco de la rueda y deslizamiento ---
       this.fwdWheel.copy(this.fwdWorld).applyAxisAngle(this.upWorld, steer);
@@ -1065,7 +1127,7 @@ export class Vehicle {
         st.alpha,
         this.cornerTireCfg[i],
         this.tf,
-        st.camber,
+        camberTire,
         c.x < 0 ? -1 : 1,
       );
       let fx = f.fx;
@@ -1334,6 +1396,216 @@ export class Vehicle {
   }
 
   /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */
+  /**
+   * Rigid-axle vertical pre-pass (E2-S8 design §3.1–3.6). Each rigid axle is
+   * a 2-DOF unsprung body: heave `z` along body up and roll `φ` vs the body,
+   * with wheel travel `s_i = z + x_i·φ` and coil/damper deflection at the
+   * seat `z + x_s·φ` (x_s = ±springBase/2). Tyre loads use the pre-step
+   * travel, like the legacy corner. Results go to per-corner scratch arrays
+   * for the corner loop; `s`, `ṡ`, `s̈` are written back to `cornerStates`.
+   * Allocation-free (class temporaries and typed arrays only).
+   */
+  private stepRigidAxles(dt: number, q: THREE.Quaternion): void {
+    const P = this.params.values;
+    const ax = this.axleState;
+    // Body roll over the ground normal at the CoM (road-relative camber, §3.3).
+    if (this.terrain.normalAt) this.terrain.normalAt(this.position.x, this.position.z, this.nGround);
+    else this.nGround.copy(UP);
+    this.tmpA.set(-1, 0, 0).applyQuaternion(q);
+    const rn = this.tmpA.dot(this.nGround);
+    this.groundRoll = Math.asin(rn > 1 ? 1 : rn < -1 ? -1 : rn);
+    for (let a = 0; a < 2; a++) {
+      const rigid = this.rigidSpecs[a];
+      if (rigid === null) continue;
+      const front = a === 0;
+      const springRate = (front ? P.fSpring : P.rSpring) * 1000;
+      const preload = (front ? P.fPreload : P.rPreload) / 1000;
+      const bumpC = front ? P.fBump : P.rBump;
+      const reboundC = front ? P.fRebound : P.rRebound;
+      const arbRate = (front ? P.fArb : P.rArb) * 1000;
+      const o = a * 4;
+      const z = ax[o];
+      const zd = ax[o + 1];
+      const phi = ax[o + 2];
+      const phid = ax[o + 3];
+      const halfBase = rigid.springBase / 2;
+      let sumF = 0;
+      let sumM = 0;
+      let sumA = 0;
+      let sumXA = 0;
+      let sumXX = 0;
+      for (let k = 0; k < 2; k++) {
+        const i = 2 * a + k;
+        const c = this.corners[i];
+        const st = this.cornerStates[i];
+        const kin = c.kin;
+        const xi = c.x;
+        const xs = xi < 0 ? -halfBase : halfBase;
+
+        this.pWheel.set(c.x, c.yStatic + st.s, c.z).applyQuaternion(q).add(this.position);
+        this.pAttach.copy(c.hardpoint).applyQuaternion(q).add(this.position);
+        const surf = this.surfaceSlot(i, this.pWheel.x, this.pWheel.z);
+        this.vAttach
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pAttach).sub(this.position)));
+        const aBase = this.tmpA.copy(this.vAttach).sub(c.vAttachPrev).dot(this.upWorld) / dt;
+        c.vAttachPrev.copy(this.vAttach);
+
+        // Coil and damper at the seat; stop and ARB at the wheel.
+        const sSeat = z + xs * phi;
+        const sdSeat = zd + xs * phid;
+        const fSpring = wheelRateAt(springRate, kin, sSeat) * (sSeat + preload) + c.staticLoad;
+        const fDamper = damperForce(sdSeat, bumpC, reboundC, kin, sSeat);
+        const fStop = stopForceFor(st.s, c.travel);
+        const fArb = arbRate * (st.s - this.cornerStates[i ^ 1].s);
+        const fSus = fSpring + fDamper + fStop + fArb;
+        st.springForce = fSpring;
+        st.damperForce = fDamper;
+        st.arbForce = fArb;
+
+        // Vertical tyre: the legacy expression.
+        this.vWheel
+          .copy(this.velocity)
+          .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
+          .addScaledVector(this.upWorld, st.sdot);
+        const groundY = this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
+        const gap = this.pWheel.y - this.wheelRadius - groundY;
+        const vertMul = SOFT_VERTICAL[surf.kind] ?? 1;
+        let fTz = 0;
+        if (gap < 0) {
+          const pen = Math.min(-gap, MAX_TIRE_PEN);
+          fTz = Math.min(MAX_TIRE_FZ, Math.max(0, P.tireVertStiff * vertMul * 1000 * pen - P.tireVertDamp * this.vWheel.y));
+        }
+        st.tireLoad = fTz;
+        st.contact = gap < 0;
+        st.tireDeflection = gap < 0 ? -gap : 0;
+        this.rigidFTz[i] = fTz;
+        this.rigidFSus[i] = fSus;
+        this.rigidGroundY[i] = groundY;
+
+        sumF += fTz - fSus;
+        sumM += xi * (fTz - fStop - fArb) - xs * (fSpring + fDamper);
+        sumA += aBase;
+        sumXA += xi * aBase;
+        sumXX += xi * xi;
+      }
+
+      // Axle-carried housing contact (§3.6).
+      const c0 = this.corners[2 * a];
+      const fHousing = this.housingContact(rigid, c0.yStatic, c0.z, z, zd, phi, phid, q);
+      this.housingLoad[a] = fHousing;
+      sumF += fHousing;
+      sumM += rigid.housingX * fHousing;
+
+      // Semi-implicit Euler (the legacy corner convention).
+      const zdd = sumF / rigid.axleMass - GRAVITY + sumA * 0.5;
+      const phidd = sumM / rigid.rollInertia + sumXA / sumXX;
+      let zdN = zd + zdd * dt;
+      let zN = z + zdN * dt;
+      let phidN = phid + phidd * dt;
+      let phiN = phi + phidN * dt;
+
+      // Travel limits (§3.5): pivot about the other wheel; both out → shift z.
+      const iA = 2 * a;
+      const iB = iA + 1;
+      const xA = this.corners[iA].x;
+      const xB = this.corners[iB].x;
+      const travel = this.corners[iA].travel;
+      let sA = zN + xA * phiN;
+      let sB = zN + xB * phiN;
+      let sdA = zdN + xA * phidN;
+      let sdB = zdN + xB * phidN;
+      const outA = sA > travel.bump ? 1 : sA < travel.droop ? -1 : 0;
+      const outB = sB > travel.bump ? 1 : sB < travel.droop ? -1 : 0;
+      if (outA !== 0 || outB !== 0) {
+        if (outA !== 0 && outA === outB) {
+          const lim = outA > 0 ? travel.bump : travel.droop;
+          const shift = outA > 0 ? Math.max(sA, sB) - lim : Math.min(sA, sB) - lim;
+          zN -= shift;
+          if (zdN * outA > 0) zdN = 0;
+          sA = zN + xA * phiN;
+          sB = zN + xB * phiN;
+          sdA = zdN + xA * phidN;
+          sdB = zdN + xB * phidN;
+        } else {
+          if (outA !== 0) {
+            sA = outA > 0 ? travel.bump : travel.droop;
+            if (sdA * outA > 0) sdA = 0;
+          }
+          if (outB !== 0) {
+            sB = outB > 0 ? travel.bump : travel.droop;
+            if (sdB * outB > 0) sdB = 0;
+          }
+          phiN = (sB - sA) / (xB - xA);
+          zN = sA - xA * phiN;
+          phidN = (sdB - sdA) / (xB - xA);
+          zdN = sdA - xA * phidN;
+        }
+      }
+      ax[o] = zN;
+      ax[o + 1] = zdN;
+      ax[o + 2] = phiN;
+      ax[o + 3] = phidN;
+      const stA = this.cornerStates[iA];
+      const stB = this.cornerStates[iB];
+      stA.s = sA;
+      stA.sdot = sdA;
+      stA.sddot = zdd + xA * phidd;
+      stB.s = sB;
+      stB.sdot = sdB;
+      stB.sddot = zdd + xB * phidd;
+    }
+  }
+
+  /**
+   * Diff-housing penalty contact of one rigid axle (E2-S8 design §3.6): the
+   * point rides with the axle (`housingX` lateral, `housingDrop` below the
+   * axle centre). The normal force along body up loads the axle and is
+   * returned; its remainder and the scraping friction go to the chassis (the
+   * links carry them). Obstacles (rocks) hit the housing too.
+   */
+  private housingContact(
+    rigid: RigidAxleSpec, yStatic: number, axleZ: number, z: number, zd: number, phi: number, phid: number,
+    q: THREE.Quaternion,
+  ): number {
+    const hx = rigid.housingX;
+    this.pHousing.set(hx, yStatic + z + hx * phi - rigid.housingDrop, axleZ).applyQuaternion(q).add(this.position);
+    this.vHousing
+      .copy(this.velocity)
+      .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pHousing).sub(this.position)))
+      .addScaledVector(this.upWorld, zd + hx * phid);
+    this.applyObstacleContacts(this.pHousing, this.vHousing);
+
+    const pen = this.terrain.heightAt(this.pHousing.x, this.pHousing.z) - this.pHousing.y;
+    if (pen <= 0) return 0;
+    if (this.terrain.normalAt) this.terrain.normalAt(this.pHousing.x, this.pHousing.z, this.nBody);
+    else this.nBody.copy(UP);
+    const vn = this.vHousing.dot(this.nBody);
+    let fn = BODY_K * pen + BODY_C * Math.max(0, -vn);
+    if (fn > BODY_FMAX) fn = BODY_FMAX;
+    if (fn <= 0) return 0;
+
+    const nUp = this.nBody.dot(this.upWorld);
+    const fUp = fn * nUp;
+    // Normal remainder (perpendicular to body up) to the chassis.
+    this.armVec.copy(this.pHousing).sub(this.position);
+    this.fVec.copy(this.nBody).multiplyScalar(fn).addScaledVector(this.upWorld, -fUp);
+    this.forceAccum.add(this.fVec);
+    this.forceApp.add(this.fVec);
+    this.torqueAccum.add(this.tmpA.copy(this.armVec).cross(this.fVec));
+    // Scraping friction to the chassis, as body contacts do.
+    this.tmpA.copy(this.vHousing).addScaledVector(this.nBody, -vn);
+    const vTan = this.tmpA.length();
+    if (vTan > 1e-4) {
+      const ft = Math.min(BODY_MU * fn, BODY_CT * vTan);
+      this.fVec.copy(this.tmpA).multiplyScalar(-ft / vTan);
+      this.forceAccum.add(this.fVec);
+      this.forceApp.add(this.fVec);
+      this.torqueAccum.add(this.tmpB.copy(this.armVec).cross(this.fVec));
+    }
+    return fUp;
+  }
+
   private applyObstacleContacts(p: THREE.Vector3, v: THREE.Vector3): void {
     const field = this.obstacles;
     if (!field) return;

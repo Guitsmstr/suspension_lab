@@ -608,11 +608,35 @@ const JIMNY_CONTACTS: Array<[number, number, number]> = [
 /**
  * Jimny rigid-axle link kinematics (design §2.2): coil directly on the axle
  * (motion ratio 1, no camber curve), roll centre at the Panhard / lateral-link
- * height, trailing-link anti-dive / anti-squat.
+ * height (0.43 / 0.46, 2 cm under the §2.2 start for the J14 roll gradient),
+ * trailing-link anti-dive / anti-squat.
  */
 const JIMNY_KINEMATICS: { front: AxleKinematics; rear: AxleKinematics } = {
-  front: { motionRatio: 1, motionRatioSlope: 0, camberStatic: 0, camberGain: 0, rollCenter: 0.45, antiGeometry: 0.25 },
-  rear: { motionRatio: 1, motionRatioSlope: 0, camberStatic: 0, camberGain: 0, rollCenter: 0.48, antiGeometry: 0.35 },
+  front: { motionRatio: 1, motionRatioSlope: 0, camberStatic: 0, camberGain: 0, rollCenter: 0.43, antiGeometry: 0.25 },
+  rear: { motionRatio: 1, motionRatioSlope: 0, camberStatic: 0, camberGain: 0, rollCenter: 0.46, antiGeometry: 0.35 },
+};
+
+/**
+ * Jimny travel (design §3.5, R30). T8 first pass against J12 (front lift
+ * 300–420 mm, rear 380–500 mm): front +0.10/−0.11 and rear droop −0.13 gave
+ * 451 mm at the front, so front +0.09/−0.085 and rear droop −0.115. Stops
+ * engage 30 mm before each hard limit. Final tuning in T15.
+ */
+const JIMNY_TRAVEL: { front: TravelSpec; rear: TravelSpec } = {
+  front: { bump: 0.09, droop: -0.085, bumpStopStart: 0.06, droopStopStart: -0.055, stopStiffness: 3.2e6 },
+  rear: { bump: 0.11, droop: -0.115, bumpStopStart: 0.08, droopStopStart: -0.085, stopStiffness: 3.2e6 },
+};
+
+/**
+ * Jimny rigid axles (design §2.2, R27–R29): whole unsprung assembly (wheels
+ * 2 × 22 kg, hubs/brakes, housing, shafts); diff housing 0.125 m below the
+ * axle centre (0.335 − 0.21, R29), offset 0.12 m on the front axle.
+ * springBase 0.90 (design §3.8 lever; 0.95 gave a J14 roll gradient of only
+ * 1.13 × the Kwid's).
+ */
+const JIMNY_RIGID: { front: RigidAxleSpec | null; rear: RigidAxleSpec | null } = {
+  front: { axleMass: 97, rollInertia: 38, springBase: 0.9, housingDrop: 0.125, housingX: 0.12 },
+  rear: { axleMass: 88, rollInertia: 34, springBase: 0.9, housingDrop: 0.125, housingX: 0 },
 };
 
 /**
@@ -952,13 +976,13 @@ export const CARS: Record<CarId, CarSpec> = {
       aidEsp: 1,
     },
     suspension: {
-      // Interim independent corners on the axle data until the rigid axles land (T8).
+      // Coil seats at ±springBase/2 on the axles (design §3.2).
       front: { lateral: 0.475, height: 0.2, axleOffset: 0 },
       rear: { lateral: 0.475, height: 0.2, axleOffset: 0 },
       tireWidthFactor: 1.1, // 195/80 R15 A/T: chunky sidewall (visual only)
       kinematics: JIMNY_KINEMATICS,
-      travel: LEGACY_TRAVEL,
-      rigid: { front: null, rear: null },
+      travel: JIMNY_TRAVEL,
+      rigid: JIMNY_RIGID,
     },
     visual: {
       // Interim: the 4x4's procedural body until the Jimny shell lands (T10).
@@ -987,7 +1011,7 @@ export const CARS: Record<CarId, CarSpec> = {
     },
     differential: { front: 0, rear: 0 }, // open axle differentials (R23)
     transfer: null, // part-time transfer case lands in T9
-    chassis: { translationalMass: 'sprung' }, // 'total' with the rigid axles (T8)
+    chassis: { translationalMass: 'total' }, // links carry the axles with the body (design §3.7, D24)
     // Kwid synth for now; the Jimny inline-4 block lands in T12.
     engineAudio: {
       rpmIdle: 800,

@@ -81,6 +81,8 @@ const REGIONS: Region[] = [
   { file: 'src/world/surface.ts', method: 'surfaceInfoAt', pattern: /^export function surfaceInfoAt\(/m },
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.surfaceSlot', pattern: /^  private surfaceSlot\(/m },
   { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.publishAids', pattern: /^  private publishAids\(/m },
+  { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.stepRigidAxles', pattern: /^  private stepRigidAxles\(/m },
+  { file: 'src/vehicle/vehicle.ts', method: 'Vehicle.housingContact', pattern: /^  private housingContact\(/m },
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.reset', pattern: /^  reset\(/m },
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.preDrive', pattern: /^  preDrive\(/m },
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.wheelBrake', pattern: /^  wheelBrake\(/m },
