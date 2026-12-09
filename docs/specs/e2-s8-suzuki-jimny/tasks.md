@@ -101,7 +101,7 @@ Rebase conflicts in those files are mechanical.
   - Evidence: parity line; `pnpm typecheck`.
   - Commit: `refactor(vehicle): per-car travel, rigid-axle, differential and transfer data with legacy values`
 
-- [ ] **T3 [P] — Blender: procedural Jimny body** `[opus]`
+- [x] **T3 [P] — Blender: procedural Jimny body** `[opus]`
   - Self-contained brief for a fresh agent with the Blender MCP. Start with `get_addon_status` and `get_scene_info`.
   - **Files:**
     - `scripts/jimny_build.py` (new, committed): deterministic. Run via `execute_blender_code` or `blender -b --python`, it wipes and rebuilds the scene from scratch.
@@ -151,6 +151,40 @@ Rebase conflicts in those files are mechanical.
     - the trial-export bounds and size;
     - the `look` set.
   - Commit: `feat(assets): procedural Jimny body build script with material zones`
+  - Evidence (2026-12-08):
+    - Tooling: the Blender MCP was unreachable (Blender not running, and the addon on disk is outdated: "expected protocol 19"). The build therefore ran headless, which the brief allows: `Blender 5.0.1 -b --factory-startup --python scripts/jimny_build.py -- --blend modeling/cars/jimny.blend --export <scratchpad>/jimny_body_trial.glb`. The `look` set was replaced by headless EEVEE renders of the saved file (front, front ¾, side, rear ¾, rear and a grille close-up; scratchpad only).
+    - Blend frame: X width (+X = the car's left), −Y forward, Z up, origin at the CoM, ground z −0.65; axle lines y −1.0125 / +1.2375. The `LEEME` text and an embedded copy of `jimny_build.py` are in the blend.
+    - Background read-back of the saved file (`-b modeling/cars/jimny.blend --python scripts/jimny_build.py -- --readback`):
+      `READBACK length (no spare) 3.4935  with spare 3.7040` ·
+      `READBACK width over flares (no mirrors) 1.6450  with mirrors 1.8500` ·
+      `READBACK height 1.7200` ·
+      `READBACK wheelbase 2.2500  overhang front 0.6060 rear 0.6375 (sum 1.2435)` ·
+      `READBACK approach 38.22 deg  breakover 28.89 deg (low point y -0.100 h 0.2805)  departure 49.07 deg (bumper)  47.75 deg (incl. spare)` ·
+      `READBACK triangles 9434  objects 15` ·
+      `READBACK materials ['Black', 'Glass', 'Lamp', 'LampRed', 'Paint', 'Plate', 'Roof', 'Tyre']` ·
+      `READBACK Paint sRGB #475E37`.
+      All dimensions are within R48 ± 3 % (length +0.4 %, with the spare +1.6 %). The angles are measured from the contact patches, over body vertices beyond the tyre footprints. The bumper corners sit on the 37° / 49° lines (the indicators and plate stand 6 mm proud). The transfer skid is the 28° mid-frame low point (h 0.2805 = 1.125 · tan 14°).
+    - Arches: a superellipse (n = 3), half-length 0.50, top 0.50 above the hub (≥ 0.4815). Black wheel wells from boolean cutters (front from |x| 0.40 for steering sweep, rear from 0.50). Flares reach |x| 0.8225.
+    - Trial export (scratchpad; `export_yup`, no texcoords, normals on, apply): `jimny_body_trial.glb 333916 bytes`, `bounds x -0.9250..0.9250  y -0.3695..1.0700  z -2.0855..1.6185`, all nodes identity, NORMAL + POSITION only, no images, `KHR_materials_clearcoat` on Paint and Roof. Front is +Z and the ground is y −0.65, so this is the game frame with no transform. Nodes: `Body, Cabin, Bonnet, Grille, Lamps, BumperFront, BumperRear, Underbody, Flares, Glass, Trim, DripRails, Plates, Spare, SpareCover`.
+    - Material zones:
+      - `Paint`: Jungle Green, sRGB #475E37, for `visual.paint`.
+      - `Roof`: the roof panel plus the drip rails, in the Paint colour.
+      - `Black`: flares, bumpers, grille, skid plates, frame, mirrors, handles, hinges, seals, B-pillars and the spare cover.
+      - `Glass`, `Lamp` and `LampRed`.
+      - Two additions beyond the brief's list: `Plate` (blank plates, no text) and `Tyre` (the spare's A/T tyre, from the same `tyre_geometry` that T6 uses).
+    - Cues 1–9 are visible in the renders:
+      - boxy two-box body with an upright 19.5° windscreen;
+      - two round headlamps;
+      - a black grille with five vertical slots;
+      - a clamshell bonnet slab whose skirts overlap the fenders;
+      - black flares on all four arches, plus black bumpers;
+      - drip rails;
+      - one door per side;
+      - a side-hinged tailgate (hinges on the right) carrying the full-size spare under a half cover;
+      - vertical rear lamps in the rear bumper.
+      
+      There is no text, badge or emblem.
+    - Note for T8/T10: the spare is the true rear low point at 47.8° (the bumper alone gives 49.1°). The body-fixed `chassisContacts` from §3.6 should include a spare-bottom point if J13 must hold at 49° on visuals.
 
 ### W2
 
