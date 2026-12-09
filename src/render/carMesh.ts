@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { RenderCornerState, Vehicle } from '../vehicle/vehicle';
-import { CARS, type CarId, type CarSpec, type WheelStyle } from '../vehicle/cars';
+import { CARS, type BoxyFallbackDimensions, type CarId, type CarSpec, type WheelStyle } from '../vehicle/cars';
 import { loadJimnyShell, loadKwidProceduralBody, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
 import type { FittedAxlePart, KwidWheelNode, KwidWheelPart } from './sportBody';
 
@@ -234,7 +234,7 @@ export class CarVisual {
 
     this.group.add(this.bodyGroup);
     if (spec.visual.bodyBuilder === 'offroad') this.buildOffroadBody();
-    else if (spec.visual.bodyBuilder === 'jimny') this.buildJimnyBody(spec.visual.blackRoof);
+    else if (spec.visual.bodyBuilder === 'jimny') this.buildJimnyBody(spec, spec.visual.fallback);
     else this.buildBody();
     for (let i = 0; i < 4; i++) this.wheels.push(this.buildCorner(i));
     this.axleVisuals[0] = spec.suspension.rigid.front ? this.buildAxleVisual(spec.suspension.rigid.front, true) : null;
@@ -937,30 +937,30 @@ export class CarVisual {
 
   /**
    * Procedural Jimny JB74 (E2-S8 R55 fallback, design §9.4): shown until the
-   * fitted shell attaches and kept if it fails to load. R48 proportions from
-   * the same numbers as `scripts/jimny_build.py` (ground at y −0.65, axles at
-   * z +1.0125 / −1.2375) and R49 cues 1–5 and 8: a boxy two-box body with an
+   * fitted shell attaches and kept if it fails to load. Uses the R48
+   * dimensions in CarSpec and R49 cues 1–5 and 8: a boxy two-box body with an
    * upright windscreen and a flat roof, two round headlamps in body-colour
    * pods, a black grille with five vertical slots, a clamshell bonnet, black
    * flares and bumpers, and the side-hinged rear door carrying the spare with
    * a half cover. Cold path only.
    */
-  private buildJimnyBody(blackRoof: boolean): void {
+  private buildJimnyBody(spec: CarSpec, dims: BoxyFallbackDimensions): void {
     const paint = this.paintMat;
     const black = new THREE.MeshStandardMaterial({ color: 0x1c1d1e, metalness: 0.05, roughness: 0.62 });
     const slotMat = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.9 });
-    const roofMat = blackRoof ? black : paint;
+    const roofMat = spec.visual.blackRoof ? black : paint;
     const FZ = this.axleF;
     const RZ = this.axleR;
-    const G = -0.65; // ground, body frame (settled)
-    const y = (h: number): number => G + h; // height above the ground → body y
-    const BODY_W = 1.475;
-    const Z_FRONT = 1.55; // body front face (the bumper stands proud to 1.6125)
-    const Z_REAR = -1.8; // tailgate skin
-    const BELT = y(1.13);
-    const ROOF = y(1.695);
-    const WS_BASE = 0.36; // windscreen base / top (≈ 19.5° rake)
-    const WS_TOP = 0.16;
+    const y = (h: number): number => h - spec.comHeight;
+    const frontBumper = FZ + dims.frontOverhang;
+    const rearBumper = RZ - dims.rearOverhang;
+    const BODY_W = dims.bodyWidth;
+    const Z_FRONT = frontBumper - 0.0625; // nose skin behind the bumper face
+    const Z_REAR = rearBumper + 0.0675; // tailgate skin
+    const BELT = y(dims.beltHeight);
+    const ROOF = y(dims.roofSkinHeight);
+    const WS_BASE = dims.windscreenBaseZ;
+    const WS_TOP = dims.windscreenTopZ;
 
     // ---- Lower body: flat sides with both wheel arches cut out ----
     this.extrudeProfile(
@@ -1038,10 +1038,10 @@ export class CarVisual {
     }
 
     // ---- Black bumpers, skid plate and side sills ----
-    this.addPart(new RoundedBoxGeometry(1.6, 0.17, 0.16, 2, 0.03), black, 0, y(0.585), 1.54);
+    this.addPart(new RoundedBoxGeometry(1.6, 0.17, 0.16, 2, 0.03), black, 0, y(0.585), frontBumper - 0.08);
     const skid = this.addPart(new THREE.BoxGeometry(0.9, 0.03, 0.42), black, 0, y(0.46), 1.38);
     skid.rotation.x = -0.35;
-    this.addPart(new RoundedBoxGeometry(1.6, 0.18, 0.14), black, 0, y(0.83), Z_REAR - 0.03);
+    this.addPart(new RoundedBoxGeometry(1.6, 0.18, 0.14), black, 0, y(0.83), rearBumper + 0.07);
     const tailMat = new THREE.MeshStandardMaterial({
       color: 0x4a0d0d,
       emissive: 0xff2b1f,
@@ -1061,7 +1061,7 @@ export class CarVisual {
     for (const sx of [-1, 1]) {
       for (const z of [FZ, RZ]) {
         const flare = new THREE.Mesh(flareGeo, black);
-        flare.position.set(sx * 0.7675, this.hubY0 + 0.14, z);
+        flare.position.set(sx * (dims.flareWidth / 2 - 0.055), this.hubY0 + 0.14, z);
         flare.rotation.y = Math.PI / 2;
         this.bodyGroup.add(flare);
       }
@@ -1071,14 +1071,15 @@ export class CarVisual {
     for (const h0 of [1.02, 1.5]) {
       this.addPart(new THREE.BoxGeometry(0.07, 0.08, 0.045), black, -0.67, y(h0 + 0.04), Z_REAR - 0.02);
     }
-    const spareZ = -1.9175;
+    const spareZ = Z_REAR - 0.02 - dims.spareWidth / 2;
     const spareY = y(1.245);
-    const spareGeo = new THREE.CylinderGeometry(0.3465, 0.3465, 0.195, 32);
+    const spareGeo = new THREE.CylinderGeometry(spec.wheelRadius, spec.wheelRadius, dims.spareWidth, 32);
     spareGeo.rotateX(Math.PI / 2);
     this.addPart(spareGeo, this.rubberMat, 0, spareY, spareZ);
-    const coverGeo = new THREE.CylinderGeometry(0.278, 0.278, 0.03, 32);
+    const coverRadius = spec.wheelRadius * 0.8;
+    const coverGeo = new THREE.CylinderGeometry(coverRadius, coverRadius, 0.03, 32);
     coverGeo.rotateX(Math.PI / 2);
-    this.addPart(coverGeo, black, 0, spareY, spareZ - 0.105);
+    this.addPart(coverGeo, black, 0, spareY, spareZ - dims.spareWidth / 2 - 0.0075);
   }
 
   /** Amber indicator lens (procedural Jimny). */

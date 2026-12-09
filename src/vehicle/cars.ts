@@ -126,8 +126,19 @@ export interface ShellStep {
   loader: string;
   attach: ShellAttach;
 }
-export interface CarVisualData {
-  bodyBuilder: BodyBuilder;
+export interface BoxyFallbackDimensions {
+  bodyWidth: number;
+  flareWidth: number;
+  frontOverhang: number;
+  rearOverhang: number;
+  beltHeight: number;
+  roofSkinHeight: number;
+  windscreenBaseZ: number;
+  windscreenTopZ: number;
+  spareWidth: number;
+}
+
+interface CarVisualBase {
   wheelStyle: WheelStyle;
   paint: number; // hex
   rimColor: number; // hex
@@ -138,6 +149,10 @@ export interface CarVisualData {
   /** Recolour the fitted shell's `Roof` material black (two-tone, E2-S8 §16). */
   blackRoof: boolean;
 }
+export type CarVisualData = CarVisualBase & (
+  | { bodyBuilder: Exclude<BodyBuilder, 'jimny'> }
+  | { bodyBuilder: 'jimny'; fallback: BoxyFallbackDimensions }
+);
 export type EngineLoop = 'engine_offroad_loop' | 'engine_kwid_loop';
 
 export interface EngineSpec {
@@ -1003,6 +1018,13 @@ export const CARS: Record<CarId, CarSpec> = {
     visual: {
       // Procedural Jimny (R55 fallback) until the fitted shell attaches (T10).
       bodyBuilder: 'jimny',
+      fallback: {
+        bodyWidth: 1.475, flareWidth: 1.645,
+        frontOverhang: 0.60, rearOverhang: 0.63, // from axles to bumper faces
+        beltHeight: 1.13, roofSkinHeight: 1.695, // above ground
+        windscreenBaseZ: 0.36, windscreenTopZ: 0.16, // body frame
+        spareWidth: 0.195,
+      },
       wheelStyle: 'steel-lugs',
       paint: 0x475e37, // Jungle Green, the model's `Paint` sRGB (scripts/jimny_build.py, R51)
       rimColor: 0x3a3f45,

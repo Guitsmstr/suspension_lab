@@ -167,3 +167,7 @@ The rendered axle and its wheels share the same roll from the interpolated hubs,
 ## D37 — Brake LSD uses same-axle slip in the drive direction · 2026-12-09 · accepted
 
 The R41 brake LSD reuses the TCS brake path, but applies it only to excess drive slip over the axle peer. The Jimny opts in through aid data. In reverse, signed drive torque determines the slip direction and the reverse accelerator does not count as service braking for TCS. Low range still has no engine torque cut; legacy TCS keeps its original behavior.
+
+## D38 — Procedural Jimny fallback dimensions are car data · 2026-12-09 · accepted
+
+The fallback uses CarSpec for ground height, axle stations, tyre radius, body proportions and overhangs. The render builder retains only the primitive styling and offsets from those dimensions; it does not set the physical geometry.
