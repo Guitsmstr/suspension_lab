@@ -388,7 +388,7 @@ Rebase conflicts in those files are mechanical.
   - Parity: Tesla, 4x4 and Kwid hashes bit-exact (24 sequences, Kwid 12 + K20 gauntlet, golden Δpos = 0), heap Δ = 0 B, K-snapshot 71/71 identical. `./scripts/validate.sh` green.
   - **Covers:** R41, J10.
 
-- [ ] **T14 — Params, panel, HUD, `L` key and touch chip** `[sonnet]`
+- [x] **T14 — Params, panel, HUD, `L` key and touch chip** `[sonnet]` · `8e445d0`
   - **Files:**
     - `src/vehicle/params.ts`: `kind: 'select'`, `options`, `capability`; the `transferMode` select ("Tracción", group "Tren motriz"); `driveBias` capability `noTransfer`; aid toggles capability `aids`;
     - `src/ui/panel.ts`: capability gating replaces `aidPanelEls`; the select control routes through `requestTransfer`; the `#transfer` badge; `#aid-hdc`; `#aid-espoff`; `#hud-notice` (2.5 s) with the R15/R16 Spanish copy;
@@ -400,6 +400,11 @@ Rebase conflicts in those files are mechanical.
   - **Covers:** R15–R18, R45, R46, R59, R62, R63, R69.
   - **Evidence:** `pnpm check:launch` and `pnpm check:touch` quoted, including the refusal notice text from a scripted 110 km/h `L` press; the parity line.
   - Commit: `feat(ui): transfer selector, HDC toggle, HUD transfer and aid indicators, L key and touch chip`
+  - **Evidence (2026-12-09):**
+    - Parity line: `[PASS] all 24 sequences hash bit-exactly — 132 checkpoints, mismatches: none` · `[PASS] all 12 Kwid sequences and the K20 gauntlet hash bit-exactly — 13 keys, 96 checkpoints, mismatches: none` · `[PASS] e3-s1 rep 1: paridad dorada — peorΔpos=0.00e+0 m` (reps 2 and 3 the same) · `[PASS] K22 kwid rep 1: heap delta cero — Δ=0 B, 9000 subpasos` (× 3) · `[PASS] every K line identical to the snapshot — 71/71 lines` · `✅ TODAS LAS PRUEBAS PASAN`.
+    - `pnpm check:launch`: `[PASS] jimny: 2H→4H a 110 km/h rechazado con el aviso de R15 — modo=2H aviso=«Reduce a menos de 100 km/h para cambiar la tracción»` · `[PASS] jimny: 4H→4L en marcha rechazado con el aviso de R16 — modo=4H aviso=«Detén el vehículo para engranar o soltar la reductora (4L)»` · `[PASS] jimny: indicador «2H» junto a la marcha y selector «Tracción» en 2H (R18/R19)` · `[PASS] jimny: ABS, TC y ESP activados por defecto; HDC desactivado (R45) — 1,1,1,0` · `[PASS] jimny: 4L parado; selector, indicador y «ESP OFF» lo reflejan (R16/R18/R46)` · `[PASS] jimny: reiniciar (R) conserva la tracción (R19) — modo=4L` · `[PASS] jimny: al volver a elegirlo arranca en 2H (R19) — antes=1 ahora=2H` · `[PASS] kwid: sin indicador de tracción, selector «Tracción» ni HDC; reparto visible (R63/R69)` · `[PASS] kwid: la tecla L no tiene efecto (R17) — modo=0 aviso=null` · `[PASS] sin errores de consola ni de página — limpio` · `✅ LANZAMIENTO VALIDADO`.
+    - `pnpm check:touch`: `[PASS] escritorio: sin controles táctiles — tc=false body.touch=false` · `[PASS] móvil: Jimny muestra el botón de tracción «2H» (R17) — coche=jimny etiqueta=2H` · `[PASS] móvil: el botón de tracción no cubre dirección, pedales ni freno de mano (RNF-05) — chip=[194,661,230,691] solapes=0` · `[PASS] móvil: tocar el botón cambia a 4H — modo=1 etiqueta=4H` · `[PASS] móvil: aviso de R16 arriba y sin tapar los controles (RNF-05)` · `[PASS] móvil: Kwid sin botón de tracción ni indicador (R17/R69) — coche=kwid visible=false` · `✅ TÁCTIL VALIDADO`.
+    - Notes: the help line lives in `index.html` (`#help` markup), not `src/main.ts`. The panel selector writes the store; a `main.ts` listener routes it through `requestTransfer` and writes back the engaged mode under an echo guard, so a refused selection reverts. Group headers hide when all their controls are gated.
 
 ### W9
 
