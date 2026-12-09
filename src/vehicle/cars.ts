@@ -663,10 +663,11 @@ const JIMNY_ENGINE: EngineSpec = {
   idleRpm: 800, // R4 estimate (not published)
   limiterRpm: 6400, // R4 estimate (not published)
   overrevRpm: 150,
-  engineBrakePerKrpm: 11, // ≈ 25 N·m at 2300 rpm: 4L descent hold (design §4.5, J9)
+  engineBrakePerKrpm: 15, // ≈ 30 N·m at 2000 rpm: 30 % 4L descent < 8 km/h (design §4.5, calibrated by J9)
   inertia: 0.19, // 1.5 L flywheel + clutch, crank/pistons, gearbox input (R9)
   declutchOnBrake: true,
-  idleGovernor: null, // 4L idle governor lands with the transfer case (T11)
+  // 4L idle governor (R21, design §4.5): ≈ 2.8 km/h crawl in 1L with no pedals.
+  idleGovernor: { maxThrottle: 0.5, gain: 2.0 },
 };
 
 /**

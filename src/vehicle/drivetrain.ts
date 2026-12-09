@@ -16,6 +16,11 @@ export interface DrivetrainConfig {
    * read by the load-aware upshift gate (`GearboxSpec.loadAwareUpshift`).
    */
   sinGrade?: number;
+  /**
+   * The 4L idle governor may run (E2-S8 design §4.5): the car's transfer
+   * enables it in low range. Only read when `EngineSpec.idleGovernor` is set.
+   */
+  idleGovernor?: boolean;
 }
 
 /** Time constant [s] of the driven-wheel acceleration filter (cruise upshift). */
@@ -87,6 +92,13 @@ export class Drivetrain {
   private reverseRatio = 0;
   private finalDrive = 0;
   private efficiency = 0;
+  /** Idle-governor data (E2-S8 design §4.5); null = no governor (legacy, bit-exact). */
+  private governor: EngineSpec['idleGovernor'] = null;
+  /**
+   * Drive-intent latch of the idle governor: set by the throttle, cleared by
+   * the brake, by reverse and when the governor is disabled (leaving 4L).
+   */
+  driveIntent = false;
   private idleRpm = 0;
   private limiterRpm = 0;
   private overrevRpm = 0;
@@ -154,6 +166,8 @@ export class Drivetrain {
     this.engineBrakePerKrpm = engine.engineBrakePerKrpm;
     this.engineInertia = engine.inertia;
     this.declutchOnBrake = engine.declutchOnBrake;
+    this.governor = engine.idleGovernor;
+    this.driveIntent = false;
     this.shiftUpRpm = gearbox.shiftUpRpm[0];
     this.shiftUpSpan = gearbox.shiftUpRpm[1] - gearbox.shiftUpRpm[0];
     this.shiftDownRpm = gearbox.shiftDownRpm[0];
@@ -224,6 +238,7 @@ export class Drivetrain {
     this.loadFilt = 0;
     this.prevWheelForce = 0;
     this.prevMassEff = 0;
+    this.driveIntent = false;
   }
 
   /**
@@ -261,6 +276,12 @@ export class Drivetrain {
     // Declutch on the brake: closed throttle + brake opens the clutch, so
     // neither the engine brake nor the engine inertia reach the wheels.
     const declutched = this.declutchOnBrake && brake > 0.3 && throttleClamped < 0.05;
+    // Idle-governor drive-intent latch (E2-S8 design §4.5, R21).
+    const gov = this.governor;
+    if (gov !== null) {
+      if (cfg.idleGovernor !== true || reverse || brake > 0.05) this.driveIntent = false;
+      else if (throttleClamped > 0.05) this.driveIntent = true;
+    }
 
     // Marcha atrás: sin cambios (fija) y par negativo. gearIndex = -1.
     if (reverse) {
@@ -365,11 +386,16 @@ export class Drivetrain {
     // Crank torque: throttle × curve, or engine brake with the throttle
     // closed (or at the rev limiter). The closed-throttle engine drag is
     // per-car data (`engineBrakePerKrpm`).
+    // Idle governor (R21): while latched in a forward gear, the throttle is
+    // raised to hold the engine at idle (a manual car with the clutch out).
+    const throttleEff =
+      gov !== null && this.driveIntent ? this.governedThrottle(gov.maxThrottle, gov.gain, rawRpm, throttleClamped) : throttleClamped;
+    const governed = throttleEff > throttleClamped;
     let crankTorque: number;
     let load = 0;
-    if (throttleClamped > 0.02 && this.rpm < this.limiterRpm) {
-      crankTorque = this.curveTorque(this.rpm) * throttleClamped * cfg.powerScale;
-      load = throttleClamped;
+    if ((throttleEff > 0.02 || governed) && this.rpm < this.limiterRpm) {
+      crankTorque = this.curveTorque(this.rpm) * throttleEff * cfg.powerScale;
+      load = throttleEff;
       // Shift in progress: torque drops to the residual, then ramps back.
       if (this.shiftCut > 0) {
         crankTorque *= k;
@@ -429,6 +455,15 @@ export class Drivetrain {
     if (nextRpm >= this.limiterRpm) return 0;
     const crank = this.curveTorque(nextRpm) * throttle * powerScale;
     return (crank * ratio * this.finalDrive * this.efficiency) / this.wheelRadius;
+  }
+
+  /**
+   * Idle-governor law (E2-S8 design §4.5): `max(throttle, min(maxThrottle,
+   * gain·max(0, idle − rpmRaw)/idle))`.
+   */
+  private governedThrottle(maxThrottle: number, gain: number, rawRpm: number, throttle: number): number {
+    const thrGov = Math.min(maxThrottle, (gain * Math.max(0, this.idleRpm - rawRpm)) / this.idleRpm);
+    return thrGov > throttle ? thrGov : throttle;
   }
 
   /** Steps the forward gear by `dir` and starts the cooldown and the torque cut. */

@@ -3787,6 +3787,109 @@ console.log('\n▶ E2-S8 T9: transfer case (J1 transfer, J6, J7, J8, J9 climb)')
   }
 }
 
+// ---------------- E2-S8 T11: 4L idle governor (J9 crawl / brake stop / descent, J4 4L) ----------------
+/** Downhill analytic slope along +z: `y = −grade·z` (test-only, design §14). */
+function DescentSampler(grade: number, kind: 'asphalt' | 'dirt' | 'grass'): TerrainSampler {
+  return SlopeSampler(-grade, kind);
+}
+console.log('\n▶ E2-S8 T11: 4L idle governor (J9 crawl / brake stop / descent, J4 4L)');
+{
+  const JM = CARS.jimny;
+  const jimnyOn = (terrain: TerrainSampler, mode: 0 | 1 | 2): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(JM.preset);
+    const v = new Vehicle(params, terrain, undefined, 'jimny');
+    v.setSpawn(0, 0, 0);
+    // Engage at rest before settling (on a grade the car starts rolling).
+    if (v.requestTransfer(mode) !== 'ok') throw new Error(`T11: transfer ${mode} refused at spawn`);
+    run(v, 1.5, NO_INPUT);
+    return v;
+  };
+  const drive = (v: Vehicle, secs: number, throttle: number, brake: number): void => {
+    for (let i = 0; i < Math.round(secs / DT); i++) v.step(DT, { throttle, brake, steer: 0, handbrake: false });
+  };
+  const meanKph = (v: Vehicle, secs: number): number => {
+    let sum = 0;
+    const n = Math.round(secs / DT);
+    for (let i = 0; i < n; i++) {
+      v.step(DT, NO_INPUT);
+      sum += v.telemetry.speedKph;
+    }
+    return sum / n;
+  };
+
+  // J9 crawl (R21): 4L 1st on flat ground, throttle blip, then no pedals.
+  {
+    const v = jimnyOn(FLAT_TERRAIN, 2);
+    drive(v, 0.5, 0.3, 0);
+    drive(v, 15, 0, 0);
+    const crawl = meanKph(v, 5);
+    check('J9 4L 1st idle crawl after a throttle blip, no pedals: 2.4–3.2 km/h (R21)',
+      crawl >= 2.4 && crawl <= 3.2 && v.telemetry.gear === 1,
+      `${crawl.toFixed(2)} km/h, gear ${v.telemetry.gear}, ${v.telemetry.rpm.toFixed(0)} rpm`);
+    // Brake stop (below the reverse-selector threshold), then release.
+    drive(v, 3, 0, 0.4);
+    const z0 = v.position.z;
+    const x0 = v.position.x;
+    drive(v, 5, 0, 0);
+    const moved = Math.hypot(v.position.z - z0, v.position.x - x0);
+    check('J9 4L after a brake stop: stays still (< 0.05 m in 5 s, R21)', moved < 0.05 && !v.reversing,
+      `${(moved * 1000).toFixed(1)} mm`);
+    // Holding the brake at standstill still selects reverse (design §4.5).
+    drive(v, 1, 0, 1);
+    check('J9 4L: holding the brake at standstill still selects reverse', v.reversing);
+  }
+  // No creep in 2H / 4H after the same blip (governor only in 4L).
+  for (const mode of [0, 1] as const) {
+    const v = jimnyOn(FLAT_TERRAIN, mode);
+    drive(v, 0.5, 0.3, 0);
+    drive(v, 25, 0, 0);
+    const kph = meanKph(v, 5);
+    check(`J9 ${mode === 0 ? '2H' : '4H'}: no idle creep after a throttle blip (< 0.1 km/h)`, kph < 0.1,
+      `${kph.toFixed(3)} km/h`);
+  }
+  // Reverse in 4L: select R with the brake at standstill, release, no creep.
+  {
+    const v = jimnyOn(FLAT_TERRAIN, 2);
+    for (let i = 0; i < Math.round(2 / DT) && !v.reversing; i++) v.step(DT, { throttle: 0, brake: 1, steer: 0, handbrake: false });
+    const z0 = v.position.z;
+    drive(v, 5, 0, 0);
+    const moved = Math.abs(v.position.z - z0);
+    check('J9 4L reverse selected, pedals released: no idle creep (< 0.05 m in 5 s)', v.reversing && moved < 0.05,
+      `${(moved * 1000).toFixed(1)} mm`);
+  }
+
+  // J9 descent (R21): 30 % dirt, 4L 1st, no pedals, HDC off (HDC lands in T13).
+  {
+    const v = jimnyOn(DescentSampler(0.3, 'dirt'), 2);
+    let peak = 0;
+    let gearMax = 0;
+    for (let i = 0; i < Math.round(30 / DT); i++) {
+      v.step(DT, NO_INPUT);
+      if (i * DT > 2) peak = Math.max(peak, v.telemetry.speedKph);
+      gearMax = Math.max(gearMax, v.telemetry.gear);
+    }
+    check('J9 30 % dirt descent in 4L 1st, no pedals: < 8 km/h (R21)', peak < 8 && gearMax === 1,
+      `peak ${peak.toFixed(2)} km/h, ${v.telemetry.rpm.toFixed(0)} rpm, highest gear ${gearMax}`);
+  }
+
+  // J4 (R6) in 4L: P speed controller at 15 km/h on flat ground, ≤ 1 gear change after 10 s.
+  {
+    const v = jimnyOn(FLAT_TERRAIN, 2);
+    const target = 15 / 3.6;
+    let changes = 0;
+    let prev = v.telemetry.gear;
+    for (let i = 0; i < Math.round(70 / DT); i++) {
+      const thr = Math.max(0, Math.min(1, 0.25 + 0.4 * (target - v.telemetry.speed)));
+      v.step(DT, { throttle: thr, brake: 0, steer: 0, handbrake: false });
+      if ((i + 1) * DT > 10 && v.telemetry.gear !== prev) changes++;
+      prev = v.telemetry.gear;
+    }
+    check('J4 4L no hunting at 15 km/h: ≤ 1 gear change after 10 s', changes <= 1,
+      `gear ${v.telemetry.gear}, ${changes} change(s), ${v.telemetry.speedKph.toFixed(1)} km/h`);
+  }
+}
+
 /**
  * Shared pure roster-counting helper (E3-S3 T7): counts a roster array with
  * no literals, so adding a roster entry flows through without code edits —

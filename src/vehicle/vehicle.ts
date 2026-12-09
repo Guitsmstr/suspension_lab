@@ -550,7 +550,14 @@ export class Vehicle {
     engineLoad: 0,
   };
   /** Configuración del tren motriz reutilizada (evita un literal por substep). */
-  private readonly drivetrainCfg: DrivetrainConfig = { frontTorqueShare: 0, powerScale: 1, reverse: false, brake: 0, sinGrade: 0 };
+  private readonly drivetrainCfg: DrivetrainConfig = {
+    frontTorqueShare: 0,
+    powerScale: 1,
+    reverse: false,
+    brake: 0,
+    sinGrade: 0,
+    idleGovernor: false,
+  };
   /** Per-substep surface memo (E3-S2): 4 wheel slots + center slot, allocated once here (D6 idiom). */
   private readonly surfaceMemo: SurfaceMemoEntry[] = [
     { step: -1, kind: 'asphalt', mu: 1 },
@@ -934,6 +941,8 @@ export class Vehicle {
     this.drivetrainCfg.brake = this.reversing ? 0 : input.brake;
     // Path grade from the velocity (the body pitch carries squat/dive too).
     this.drivetrainCfg.sinGrade = vMag > 1 ? this.velocity.y / vMag : this.fwdWorld.y;
+    // 4L idle governor (E2-S8 design §4.5): enabled by the transfer in low range.
+    this.drivetrainCfg.idleGovernor = transfer !== null && transfer.idleGovernorInLow && this.transferMode === 2;
     this.drivetrain.updateInto(dt, this.reversing ? reverseThrottle : input.throttle, drivenOmega, this.drivetrainCfg, this.drivetrainState);
     const dtv = this.drivetrainState;
     const aids = this.aids;
