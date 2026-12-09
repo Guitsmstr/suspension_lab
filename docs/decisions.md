@@ -181,3 +181,7 @@ HDC uses ABS where available. With ABS switched off at any speed, or below its s
 ## D40 — Guard the post-LSD 4H climb measurement · 2026-12-09 · accepted
 
 D37 (`1b1a83b`) changed the 4H reading from 20.0 m at 24.7 s to 9.3 m at 40 s. The old brake path braked both wheels on each axle even at equal slip (about 225 N·m per wheel at 0.05 s). The peer-aware LSD correctly does not: it cannot transfer torque between equally slipping wheels. The remaining high-range engine torque cut acts on the initial common slip, extending rollback before the car recovers; once settled the LSD is idle and the torque factor is 1. Restoring common-slip braking reaches 20.0 m but fails the J10 equal-slip check, and forcing forward-only slip still gives 9.3 m and breaks reverse J10. Keep D37 and guard the current measurement at 9.0 m; D30 still requires the 20 m climb only in 4L.
+
+## D41 — Exercise Baja whoops on the real dirt course · 2026-12-09 · accepted
+
+J18 keeps its straight 60 km/h rock stress run and adds a continuous 60-second Baja run using the shipped centerline and analytic heights. The test targets 60 km/h over the whoops and slows for the bends to stay on the course. It forces dirt grip because the shared road surface lookup can report asphalt where tracks overlap. Production surface lookup is unchanged.

@@ -42,7 +42,7 @@ import { SPRUNG_MASS_FRONT, SPRUNG_MASS_REAR } from '../src/vehicle/vehicle';
 import { CarVisual, VISUAL_TIRE_DEFLECTION, REGISTRY, ATTACH } from '../src/render/carMesh';
 import { CameraRig } from '../src/render/cameraRig';
 import { SmallSurfaceIndex, sharedSurfaceIndex } from '../src/world/surfaceIndex';
-import { SURFACE_MU, surfaceAtLegacy, surfaceInfoAt, type SurfaceInfo } from '../src/world/surface';
+import { SURFACE_MU, WHOOPS_CENTER_Z, WHOOPS_HALF_WIDTH, surfaceAtLegacy, surfaceInfoAt, type SurfaceInfo } from '../src/world/surface';
 import { runZeroAllocScan, ZERO_ALLOC_REGION_COUNT } from './zero-alloc-scan';
 import { ENGINE_LOOPS } from '../src/audio/gameAudio';
 import { runZeroAllocWorkload, runKwidAidsWorkload, runKwidGauntlet, makeKwidVehicle, newKwidCov } from './zero-alloc-workload';
@@ -3625,6 +3625,65 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
       finite && v.resetCount === 0 && over <= 0.001 && v.position.z > 900,
       `overshoot ${(Math.max(0, over) * 1000).toFixed(3)} mm, max |s| ${(maxS * 1000).toFixed(0)} mm, ` +
         `${v.position.z.toFixed(0)} m driven, min housing clearance ${(minClr * 1000).toFixed(0)} mm`);
+  }
+
+  // J18 also runs the actual Baja centerline and height geometry continuously.
+  {
+    const def = TRACKS.baja;
+    const line = trackCenterline(def);
+    const terrain = new Terrain(new ParamStore());
+    const v = jimnyOn({
+      heightAt: (x, z) => terrain.heightAt(x, z),
+      // The shared surface lookup scans all four playground roads; crossing
+      // another track must not give this Baja run asphalt grip.
+      surfaceKindAt: () => 'dirt',
+      surfaceMuAt: () => SURFACE_MU.dirt,
+    });
+    const spawn = trackSpawn(def);
+    v.setSpawn(spawn.x, spawn.z, spawn.yaw);
+    run(v, 1, NO_INPUT);
+    const target = 60 / 3.6;
+    v.velocity.set(Math.sin(spawn.yaw) * target, 0, Math.cos(spawn.yaw) * target);
+    for (const st of v.cornerStates) st.wheelOmega = target / JM.wheelRadius;
+    const fwd = new THREE.Vector3();
+    let station = 0, over = 0, whoopsAtSpeed = 0, maxError = 0;
+    const steps = Math.round(60 / DT);
+    let i = 0;
+    for (; i < steps; i++) {
+      const { x, z } = v.position;
+      const dist = (k: number) => {
+        const p = line[k % line.length];
+        return Math.hypot(p.x - x, p.z - z);
+      };
+      while (dist(station + 1) < dist(station)) station++;
+      maxError = Math.max(maxError, dist(station));
+      const goal = line[(station + 11) % line.length];
+      fwd.set(0, 0, 1).applyQuaternion(v.quaternion);
+      const dx = goal.x - x, dz = goal.z - z;
+      const steer = THREE.MathUtils.clamp(1.8 * Math.atan2(fwd.x * dz - fwd.z * dx, fwd.x * dx + fwd.z * dz), -1, 1);
+      const a = line[(station + 2) % line.length];
+      const b = line[(station + 10) % line.length];
+      const c = line[(station + 18) % line.length];
+      const turn = Math.abs(Math.atan2((b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x),
+        (b.x - a.x) * (c.x - b.x) + (b.z - a.z) * (c.z - b.z)));
+      // Hold 60 km/h on the whoops straight, but slow for the dirt bends.
+      const bendTarget = Math.min(target, Math.sqrt(4 * b.distanceTo(a) / Math.max(turn, 0.01)));
+      const pedal = 0.14 + 0.6 * (bendTarget - v.telemetry.speed);
+      v.step(DT, { ...NO_INPUT, steer, throttle: Math.max(0, Math.min(1, pedal)), brake: Math.max(0, Math.min(1, -pedal)) });
+      if (!isFiniteVehicle(v)) break;
+      if (Math.abs(x) < 40 && Math.abs(z - WHOOPS_CENTER_Z) < WHOOPS_HALF_WIDTH
+        && Math.abs(v.telemetry.speedKph - 60) <= 3) whoopsAtSpeed++;
+      for (let k = 0; k < 4; k++) {
+        const { s } = v.cornerStates[k];
+        const { bump, droop } = v.corners[k].travel;
+        over = Math.max(over, s - bump, droop - s);
+      }
+    }
+    check('J18 Baja 60 s, whoops at 60 km/h: finite, no reset, travel overshoot ≤ 1 mm (R37)',
+      i === steps && v.resetCount === 0 && over <= 0.001
+        && station >= line.length && maxError <= def.width / 2 && whoopsAtSpeed * DT >= 7,
+      `${(station / line.length).toFixed(2)} laps, max error ${maxError.toFixed(1)} m, ` +
+        `${(whoopsAtSpeed * DT).toFixed(1)} s in whoops at 57–63 km/h, ${(over * 1000).toFixed(3)} mm overshoot`);
   }
 
   // Visual sync (the scenario above, on the Jimny): wheels follow the axle travel.
