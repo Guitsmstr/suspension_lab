@@ -189,3 +189,7 @@ J18 keeps its straight 60 km/h rock stress run and adds a continuous 60-second B
 ## D42 — Refine the Jimny silhouette within the existing body asset · 2026-12-09 · accepted
 
 Keep the stakeholder-approved green roof and the D33 spare. Use a 7° windscreen rake, a rounded rear quarter window, black sill and rolled bonnet lip to define the side profile. Model the five grille slot surrounds in the existing Black and Lamp zones so their edges catch light without textures or a new material. The wheel asset and physics remain unchanged.
+
+## D43 — E2-S10 Jimny body detail: spec-only SDD for a visual-only asset pass · 2026-12-09 · accepted
+
+The stakeholder asked for clearly readable JB74 side doors and tailgate plus a dimension and shape correction of the Jimny model. Because the change is visual only (build scripts and GLBs, no physics, gameplay or `src/vehicle/` changes), the stakeholder approved the spec `docs/specs/e2-s10-jimny-body-detail/spec.md` and waived the design and tasks gates. The gate (`./scripts/validate.sh`, launch check) still applies, and so do the asset constraints of D26/D33 (zone names, ≤ 1.6 MB, departure angle ≥ 49°, original work). Implemented by a `pi` subagent (`openai/gpt-6.2-astra`, thinking medium).
