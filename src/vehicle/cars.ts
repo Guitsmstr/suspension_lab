@@ -220,6 +220,8 @@ export interface TireSpec {
   muLongScale: number;
   /** Per-surface grip multiplier on the surface μ (A/T tyres); null = none (legacy). */
   surfaceGrip: { dirt: number; grass: number } | null;
+  /** Relative mud grip in Cocora only; defaults to 1. */
+  trailMudGrip?: number;
 }
 /** Hill descent control data (E2-S8 design §6.3). */
 export interface HdcSpec {
@@ -1044,7 +1046,7 @@ export const CARS: Record<CarId, CarSpec> = {
     // A/T (R34). Dirt 1.18 → 1.22 in T15: at vehicle level the RWD, tall Jimny
     // keeps less of its tyre μ on dirt than the Kwid (factor 1.0 would give
     // ×0.93 of the Kwid's dirt ratio), so 1.18 measured ×1.097 < the J16 ×1.10.
-    tire: { muLongScale: 1.1, surfaceGrip: { dirt: 1.22, grass: 1.22 } },
+    tire: { muLongScale: 1.1, surfaceGrip: { dirt: 1.22, grass: 1.22 }, trailMudGrip: 1.60 },
     // Kwid aids for now (own objects); the Jimny block lands in T13.
     aids: {
       abs: { ...KWID_AIDS.abs }, // Kwid R23 behaviour in every mode (R40)

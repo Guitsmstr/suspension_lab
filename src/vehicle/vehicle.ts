@@ -39,7 +39,9 @@ import {
   wheelRateAt,
   type AxleKinematics,
 } from './suspension';
-import type { SurfaceInfo, SurfaceKind } from '../world/surface';
+import type { SurfaceInfo, SurfaceKind, TrailKind, TrailSurfaceInfo, TrailSurfaceQuery } from '../world/surface';
+import { MAX_IMMERSION } from '../world/cocora/materials';
+import { TrailResistance } from './trailResistance';
 
 export interface TerrainSampler {
   heightAt(x: number, z: number): number;
@@ -58,6 +60,8 @@ export interface TerrainSampler {
    * (no slot forwarding through the sampler).
    */
   surfaceInfoAt?(x: number, z: number, out: SurfaceInfo): SurfaceInfo;
+  /** Present only while the opt-in trail delegate is active. */
+  trailSurfaceInfoAt?: TrailSurfaceQuery;
 }
 
 /** Obstáculo vertical (roca, tronco): colisionador cilíndrico. */
@@ -193,6 +197,27 @@ interface SurfaceMemoEntry {
   step: number;
   kind: SurfaceKind;
   mu: number;
+  trail: TrailSurfaceInfo | null;
+}
+
+function makeTrailInfo(): TrailSurfaceInfo {
+  return { kind: 'gravel', mu: 1, rolling: 0, waterDrag: 0, depth: 0, groundY: 0 };
+}
+
+export interface TrailWheelSample {
+  kind: TrailKind | null;
+  x: number;
+  y: number;
+  z: number;
+  slipSpeed: number;
+  speed: number;
+  normalLoad: number;
+  depth: number;
+  immersion: number;
+}
+
+function makeTrailWheelSample(): TrailWheelSample {
+  return { kind: null, x: 0, y: 0, z: 0, slipSpeed: 0, speed: 0, normalLoad: 0, depth: 0, immersion: 0 };
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -494,6 +519,7 @@ export class Vehicle {
   /** A/T per-surface grip (`CarSpec.tire.surfaceGrip`): baked flag and factors. */
   private hasSurfaceGrip = false;
   private gripDirt = 1;
+  private trailMudGrip = 1;
   private gripGrass = 1;
   /** `CarSpec.chassis.translationalMass === 'total'` (E2-S8 design §3.7). */
   private translationalTotal = false;
@@ -578,12 +604,18 @@ export class Vehicle {
   };
   /** Per-substep surface memo (E3-S2): 4 wheel slots + center slot, allocated once here (D6 idiom). */
   private readonly surfaceMemo: SurfaceMemoEntry[] = [
-    { step: -1, kind: 'asphalt', mu: 1 },
-    { step: -1, kind: 'asphalt', mu: 1 },
-    { step: -1, kind: 'asphalt', mu: 1 },
-    { step: -1, kind: 'asphalt', mu: 1 },
-    { step: -1, kind: 'asphalt', mu: 1 },
+    { step: -1, kind: 'asphalt', mu: 1, trail: null },
+    { step: -1, kind: 'asphalt', mu: 1, trail: null },
+    { step: -1, kind: 'asphalt', mu: 1, trail: null },
+    { step: -1, kind: 'asphalt', mu: 1, trail: null },
+    { step: -1, kind: 'asphalt', mu: 1, trail: null },
   ];
+  private readonly trailMemo = Array.from({ length: SURFACE_SLOT_COUNT }, makeTrailInfo);
+  private readonly trailSamples = Array.from({ length: 4 }, makeTrailWheelSample);
+  /** Stable read-only view. A null kind invalidates the sample (reset or inactive trail). */
+  readonly trailWheels: readonly Readonly<TrailWheelSample>[] = this.trailSamples;
+  private readonly trailWheelBottom = new Float64Array(4);
+  private readonly trailResistance = new TrailResistance();
   /** Monotonic substep counter: memo entries stamped with it go stale next substep. */
   private surfaceStepId = 0;
   /** Búfer sin asignaciones para las consultas al campo de obstáculos. */
@@ -691,6 +723,7 @@ export class Vehicle {
     this.hasSurfaceGrip = grip !== null;
     this.gripDirt = grip !== null ? grip.dirt : 1;
     this.gripGrass = grip !== null ? grip.grass : 1;
+    this.trailMudGrip = spec.tire.trailMudGrip ?? 1;
     this.translationalTotal = spec.chassis.translationalMass === 'total';
     this.totalMass = spec.mass;
     this.unsprungTotal = 2 * spec.unsprungFront + 2 * spec.unsprungRear;
@@ -780,6 +813,7 @@ export class Vehicle {
     for (let i = 0; i < SURFACE_SLOT_COUNT; i++) {
       this.surfaceMemo[i].step = -1;
     }
+    for (let i = 0; i < 4; i++) this.trailSamples[i].kind = null;
     this.updateTelemetry();
     this.snapshotRender(); // teletransporte: el render no interpola el salto
   }
@@ -804,11 +838,18 @@ export class Vehicle {
   private surfaceSlot(slot: number, x: number, z: number): SurfaceMemoEntry {
     const entry = this.surfaceMemo[slot];
     if (entry.step === this.surfaceStepId) return entry;
-    if (this.terrain.surfaceInfoAt) this.terrain.surfaceInfoAt(x, z, entry);
-    else {
-      const kind = this.terrain.surfaceKindAt ? this.terrain.surfaceKindAt(x, z) : 'asphalt';
-      entry.kind = kind as SurfaceKind;
-      entry.mu = this.terrain.surfaceMuAt ? this.terrain.surfaceMuAt(x, z) : 1;
+    if (this.terrain.trailSurfaceInfoAt) {
+      const trail = this.trailMemo[slot];
+      this.terrain.trailSurfaceInfoAt(x, z, trail);
+      entry.trail = trail;
+    } else {
+      if (entry.trail !== null) entry.trail = null;
+      if (this.terrain.surfaceInfoAt) this.terrain.surfaceInfoAt(x, z, entry);
+      else {
+        const kind = this.terrain.surfaceKindAt ? this.terrain.surfaceKindAt(x, z) : 'asphalt';
+        entry.kind = kind as SurfaceKind;
+        entry.mu = this.terrain.surfaceMuAt ? this.terrain.surfaceMuAt(x, z) : 1;
+      }
     }
     entry.step = this.surfaceStepId;
     return entry;
@@ -879,6 +920,15 @@ export class Vehicle {
     this.forceAccum.set(0, 0, 0);
     this.torqueAccum.set(0, 0, 0);
     this.forceApp.set(0, 0, 0);
+    const onTrail = this.terrain.trailSurfaceInfoAt !== undefined;
+    let inverseMass = 0;
+    let upCompliance = 0;
+    if (onTrail) {
+      this.trailResistance.clear();
+      this.qInv.copy(q).invert();
+      inverseMass = 1 / (this.translationalTotal ? this.totalMass : this.sprungMass);
+      upCompliance = 1 / this.sprungMass - inverseMass;
+    }
 
     // ---------------- Dirección ----------------
     // Tope de giro dependiente de la velocidad Y del agarre (asistencia al
@@ -1084,13 +1134,16 @@ export class Vehicle {
       // The mu-site below reads the entry mu, the soft-ground site reads
       // the entry kind from this same slot (a hit, zero extra evaluations).
       const surf = this.surfaceSlot(i, this.pWheel.x, this.pWheel.z);
+      const trail = surf.trail;
       // μ del neumático: compuesto (slider) × superficie bajo la rueda
       // (asfalto 1.0, tierra 0.6, hierba 0.4 — ver surface.ts). Cada rueda
       // lleva la suya: frenar pisando dos superficies genera guiñada real.
       {
         const cfg = this.cornerTireCfg[i];
         cfg.loadSens = P.tireLoadSens;
-        if (this.hasSurfaceGrip) {
+        if (trail !== null) {
+          cfg.mu = P.tireMu * trail.mu * (trail.kind === 'mud' ? this.trailMudGrip : 1);
+        } else if (this.hasSurfaceGrip) {
           // A/T tyres (E2-S8 design §5): per-surface grip on top of the shared table.
           const k = surf.kind;
           cfg.mu = P.tireMu * surf.mu * (k === 'dirt' ? this.gripDirt : k === 'grass' ? this.gripGrass : 1);
@@ -1139,7 +1192,7 @@ export class Vehicle {
         this.applyObstacleContacts(this.pWheel, this.vWheel);
 
         // --- neumático vertical ---
-        groundY = this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
+        groundY = trail !== null ? trail.groundY : this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
         const gap = this.pWheel.y - this.wheelRadius - groundY; // >0 = en el aire
         // Suelo blando: más resistencia a la rodadura y menos rigidez vertical.
         // Kind comes from the wheel slot above (memo hit, same substep).
@@ -1245,10 +1298,30 @@ export class Vehicle {
       // suave. Acotada para no invertir la velocidad en un paso (antes
       // solo actuaba por encima de 0.3 m/s y el coche reptaba a 0.3 m/s
       // eternamente en cuanto se honestó el giro de rueda).
-      const rrFull = ROLLING_RESISTANCE * rrMul * fTz;
-      if (rrFull > 0) {
-        const rrCap = (Math.abs(vLong) * (this.sprungMass / 4)) / dt;
-        fx -= Math.min(rrFull, rrCap) * Math.sign(vLong);
+      if (trail === null) {
+        const rrFull = ROLLING_RESISTANCE * rrMul * fTz;
+        if (rrFull > 0) {
+          const rrCap = (Math.abs(vLong) * (this.sprungMass / 4)) / dt;
+          fx -= Math.min(rrFull, rrCap) * Math.sign(vLong);
+        }
+      } else {
+        const sample = this.trailSamples[i];
+        let bottom = this.trailWheelBottom[i];
+        if (!c.rigid) {
+          sample.x = this.pWheel.x;
+          sample.z = this.pWheel.z;
+          bottom = this.pWheel.y - this.wheelRadius;
+        }
+        sample.y = groundY;
+        sample.kind = trail.kind;
+        sample.slipSpeed = Math.abs(st.wheelOmega * this.wheelRadius - vLong);
+        sample.normalLoad = fTz;
+        sample.depth = trail.depth;
+        sample.immersion = Math.min(MAX_IMMERSION, Math.max(0, trail.depth - Math.max(0, bottom - groundY)));
+        sample.speed = this.trailResistance.addWheel(sample.x, groundY, sample.z, bottom, this.fwdWheel,
+          fTz, trail.rolling, trail.waterDrag, sample.immersion,
+          this.position, this.velocity, this.omegaWorld, this.upWorld, this.qInv,
+          inverseMass, upCompliance, this.inertia, dt);
       }
       const fy = f.fy;
 
@@ -1341,6 +1414,11 @@ export class Vehicle {
         this.armVec.copy(this.appPoint).sub(this.position);
         this.torqueAccum.add(this.tmpA.copy(this.armVec).cross(this.fLong));
       }
+    }
+
+    if (onTrail) {
+      this.trailResistance.apply(this.forceAccum, this.torqueAccum, this.forceApp, this.velocity,
+        this.upWorld, inverseMass, upCompliance, dt);
     }
 
     // Kinematic open differentials first (they settle each carrier), then the
@@ -1668,7 +1746,13 @@ export class Vehicle {
           .copy(this.velocity)
           .add(this.tmpA.copy(this.omegaWorld).cross(this.tmpB.copy(this.pWheel).sub(this.position)))
           .addScaledVector(this.upWorld, st.sdot);
-        const groundY = this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
+        const trail = surf.trail;
+        const groundY = trail !== null ? trail.groundY : this.terrain.heightAt(this.pWheel.x, this.pWheel.z);
+        if (trail !== null) {
+          this.trailSamples[i].x = this.pWheel.x;
+          this.trailSamples[i].z = this.pWheel.z;
+          this.trailWheelBottom[i] = this.pWheel.y - this.wheelRadius;
+        }
         const gap = this.pWheel.y - this.wheelRadius - groundY;
         const vertMul = SOFT_VERTICAL[surf.kind] ?? 1;
         let fTz = 0;
@@ -1886,7 +1970,8 @@ export class Vehicle {
 
     // Superficie bajo el centro del coche (para el HUD y la depuración):
     // center slot 4, evaluated once per substep (hits within this substep).
-    t.surface = this.surfaceSlot(4, this.position.x, this.position.z).kind;
+    const center = this.surfaceSlot(4, this.position.x, this.position.z);
+    t.surface = center.trail !== null ? center.trail.kind : center.kind;
 
     for (let i = 0; i < this.cornerStates.length; i++) {
       const st = this.cornerStates[i];

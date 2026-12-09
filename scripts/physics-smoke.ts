@@ -50,6 +50,8 @@ import { makeJimnyVehicle, newJimnyCoverage, runJimnyGauntlet, runJimnyWorkload 
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
 import { RETAINED_WORLD } from './fixtures/e2s12-retained-world';
 import { runRetainedWorldParity, type D9Workload } from './retained-world-parity';
+import { runCocoraPhysics } from './cocora-physics';
+import { routePoint } from '../src/world/cocora/route';
 
 // El script se ejecuta con node, fuera del navegador
 declare const process: { exit(code: number): never; cwd(): string; argv: string[] };
@@ -4757,8 +4759,22 @@ if (E2S8_CAPTURE !== null && E2S8_CAPTURED_HASHES !== null) {
 }
 
 // Run after the legacy heap and timing checks; scenery loading is cold and asynchronous.
+console.log('\n▶ E2-S12: isolated Cocora materials and terrain');
+const cocora = runCocoraPhysics(check);
+const trailObstacles = new ObstacleField();
+const ford = routePoint(165, 0, { x: 0, z: 0, yaw: 0, halfWidth: 0 });
 console.log('\n▶ E2-S12: retained-world compatibility');
-await runRetainedWorldParity(check);
+await runRetainedWorldParity(check, (v, terrain, obstacles) => {
+  terrain.selectCocora(cocora);
+  obstacles.cocora = trailObstacles;
+  v.setSpawn(ford.x, ford.z, ford.yaw);
+  const queries = cocora.queries;
+  for (let i = 0; i < 240; i++) v.step(DT, NO_INPUT);
+  const visited = cocora.queries - queries === 240 * 5 && v.trailWheels.some((w) => w.immersion > 0);
+  terrain.selectCocora(null);
+  obstacles.cocora = undefined;
+  return visited;
+});
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
 process.exit(failures === 0 ? 0 : 1);

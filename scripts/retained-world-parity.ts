@@ -75,7 +75,7 @@ interface Baseline {
 
 export async function runRetainedWorldParity(
   check: (name: string, pass: boolean, details: string) => void,
-  beforeReplay?: (v: Vehicle, terrain: SwitchableTerrain, obstacles: SwitchableObstacles) => void,
+  beforeReplay?: (v: Vehicle, terrain: SwitchableTerrain, obstacles: SwitchableObstacles) => boolean,
 ): Promise<void> {
   const params = new ParamStore();
   const small = new Terrain(params);
@@ -117,17 +117,19 @@ export async function runRetainedWorldParity(
   }
   const world = { ordered: ordered.end(), winners: winners.end(), carve: carve.end(), placement: placement.end() };
 
-  const replay = (delta = 0): Record<string, string[]> => {
+  const replay = (delta = 0, visitTrail = false): Record<string, string[]> => {
     const result: Record<string, string[]> = {};
     let minProgress = Infinity;
     let minDistinct = Infinity;
     let resets = 0;
+    let trailLeaks = 0;
+    let trailVisits = 0;
     for (const id of CAR_ORDER) {
       params.applyPreset(CARS[id].preset);
       terrain.useRing = obstacles.useRing = false;
       const v = new Vehicle(params, terrain, obstacles, id);
       for (const track of RETAINED_IDS) {
-        beforeReplay?.(v, terrain, obstacles);
+        if (visitTrail && beforeReplay?.(v, terrain, obstacles)) trailVisits++;
         const ring = track === 'nurburgring';
         terrain.useRing = obstacles.useRing = ring;
         const { x, z, yaw } = ring ? ringSpawn() : trackSpawn(TRACKS[track]);
@@ -141,6 +143,7 @@ export async function runRetainedWorldParity(
             v.step(DT, input);
             enforceTrackBounds(v, ring ? RING_BOUND : undefined);
           }
+          if (terrain.trailSurfaceInfoAt || obstacles.cocora || v.trailWheels.some((w) => w.kind !== null)) trailLeaks++;
           const h = digest();
           h.add(...v.position.toArray(), ...v.quaternion.toArray(), ...v.velocity.toArray(), ...v.omega.toArray(), v.resetCount - initialResets);
           for (const st of v.cornerStates) h.add(...Object.values(st));
@@ -155,10 +158,12 @@ export async function runRetainedWorldParity(
         result[`${track}/${id}`] = hashes;
       }
     }
-    if (delta === 0) {
+    if (delta === 0 && !visitTrail) {
       check('E2-S12 retained replays have movement and no resets', minProgress > 2 && minDistinct === INPUT_TRACE.length && resets === 0,
         `minimum displacement ${minProgress.toFixed(3)} m, ${minDistinct}/${INPUT_TRACE.length} distinct checkpoints minimum, ${resets} resets`);
     }
+    if (visitTrail) check('E2-S12 retained delegates and wheel samples are clear after Cocora', trailVisits === 16 && trailLeaks === 0,
+      `${trailVisits}/16 active ford visits, ${trailLeaks} leaked checkpoints`);
     return result;
   };
   const replays = replay();
@@ -170,6 +175,11 @@ export async function runRetainedWorldParity(
   const replayDiff = mismatches(RETAINED_WORLD.replays, replays);
   const repeatDiff = mismatches(replays, replay());
   const negativeDiff = mismatches(RETAINED_WORLD.replays, replay(0.01));
+  if (beforeReplay) {
+    const afterDiff = mismatches(RETAINED_WORLD.replays, replay(0, true));
+    check('E2-S12 exits from Cocora match every retained-world baseline', afterDiff.length === 0,
+      `16 exits × ${INPUT_TRACE.length} checkpoints; mismatches: ${afterDiff.join(', ') || 'none'}`);
+  }
   const worldDiff = (Object.keys(world) as Array<keyof typeof world>).filter((key) => world[key] !== RETAINED_WORLD.world[key]);
   check('E2-S12 retained-world checkpoints match the pre-Cocora baseline', Object.keys(replays).length === 16 && replayDiff.length === 0,
     `${Object.keys(replays).length} replays × ${INPUT_TRACE.length} checkpoints; mismatches: ${replayDiff.join(', ') || 'none'}`);
