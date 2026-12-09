@@ -454,14 +454,14 @@ Rebase conflicts in those files are mechanical.
 
 ### W11
 
-- [ ] **T17 — Full gate** `[sonnet]`
+- [x] **T17 — Full gate** `[sonnet]`
   - Files: `docs/spec.md` (R70 amendment: a 4-car roster, the Jimny capabilities, and the Jimny rows in the requirement tables), plus fixes only if a suite fails.
   - Work:
     - run `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm check:launch`, `pnpm check:touch` and `./scripts/validate.sh` (full, not `--staged`) on a clean tree;
     - confirm `dist/` has no `.blend` or `.map` and the Jimny GLBs are lazy (no boot fetch while the Kwid is active).
   - Covers: R68–R71.
   - Evidence: each command's summary output quoted.
-  - Commit: `docs(e2-s8): amend product spec for the Jimny and record full-gate evidence`
+  - Commit: `93f19f6` — `docs(e2-s8): amend product spec for the Jimny and record full-gate evidence`
   - Evidence (full run from clean tracked tree at `c84b168`):
     - `pnpm typecheck`: `$ tsc --noEmit` (exit 0).
     - `pnpm test`: `✅ TODAS LAS PRUEBAS PASAN`.
