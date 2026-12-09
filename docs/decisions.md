@@ -163,3 +163,7 @@ The stock engine and its torque cut cannot hold 2 m/s at full lock in 4H. The J7
 ## D36 — Rigid wheel roll follows the rendered hub line · 2026-12-09 · accepted
 
 The rendered axle and its wheels share the same roll from the interpolated hubs, including the visual tyre-deflection offset. Front wheels steer about the rolled up axis. The independent wheel render path and side-relative tyre camber in the physics are unchanged.
+
+## D37 — Brake LSD uses same-axle slip in the drive direction · 2026-12-09 · accepted
+
+The R41 brake LSD reuses the TCS brake path, but applies it only to excess drive slip over the axle peer. The Jimny opts in through aid data. In reverse, signed drive torque determines the slip direction and the reverse accelerator does not count as service braking for TCS. Low range still has no engine torque cut; legacy TCS keeps its original behavior.

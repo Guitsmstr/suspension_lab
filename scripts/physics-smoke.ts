@@ -3760,53 +3760,6 @@ console.log('\n▶ E2-S8 T9: transfer case (J1 transfer, J6, J7, J8, J9 climb)')
     check('J7 split-μ 2H: stuck (rear on the patch)', h2.dist < 0.3, `${h2.dist.toFixed(2)} m in ${h2.t.toFixed(2)} s`);
   }
 
-  // J7 (R14): measure the torque demand with a virtual shaft dynamometer.
-  // With the stock engine saturated in 4H, a throttle controller cannot
-  // hold 2 m/s. Drive the shaft directly, downstream of the engine torque
-  // cut. Keep the default brake aids, axle differentials, centre lock and
-  // tyres; vehicle speed is measured, never imposed.
-  {
-    const hold = (mode: 0 | 1) => {
-      const v = jimnyOn(FLAT_TERRAIN);
-      run(v, 1, NO_INPUT);
-      if (v.requestTransfer(mode) !== 'ok') throw new Error('J7: transfer mode refused at rest');
-      v.setGearHold(0);
-      let command = 0, integral = 0;
-      const aids = v['aids']!;
-      const preDrive = aids.preDrive.bind(aids);
-      aids.preDrive = (...args) => {
-        preDrive(...args);
-        aids.torqueFactor = 1;
-      };
-      const dyno = v['drivetrain'];
-      const update = dyno.updateInto.bind(dyno);
-      dyno.updateInto = (dt, throttle, omega, cfg, out) => {
-        update(dt, throttle, omega, cfg, out);
-        out.driveTorque = command;
-        out.engineBrakeTorque = 0;
-      };
-      let torque = 0, maxSpeedError = 0, n = 0;
-      for (let i = 0; i < Math.round(45 / DT); i++) {
-        const error = 2 - v.telemetry.speed;
-        integral = Math.max(0, integral + 250 * error * DT);
-        command = Math.max(0, 500 * error + integral);
-        v.step(DT, { ...NO_INPUT, throttle: 1, steer: Math.min(1, Math.max(0, (i * DT - 5) / 5)) });
-        if (i * DT > 35) {
-          torque += command;
-          maxSpeedError = Math.max(maxSpeedError, Math.abs(v.telemetry.speed - 2));
-          n++;
-        }
-      }
-      return { torque: torque / n, maxSpeedError };
-    };
-    const w4 = hold(1);
-    const w2 = hold(0);
-    check('J7 wind-up: drive torque at 2 m/s full lock, 4H ≥ 1.10 × 2H (R14)',
-      Math.max(w4.maxSpeedError, w2.maxSpeedError) <= 0.02 && w2.torque > 0 && w4.torque >= 1.1 * w2.torque,
-      `4H ${w4.torque.toFixed(1)} vs 2H ${w2.torque.toFixed(1)} N·m (×${(w4.torque / w2.torque).toFixed(2)}), ` +
-      `max speed error ${w4.maxSpeedError.toFixed(3)} / ${w2.maxSpeedError.toFixed(3)} m/s`);
-  }
-
   // J8 (R15–R19): transfer state machine.
   {
     const v = jimnyOn(FLAT_TERRAIN);
@@ -4018,13 +3971,15 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
 
   // J10 (R41): cross-axle, 4L, partial throttle; TC on ≥ 3 m in 10 s, TC off < 0.3 m.
   {
-    const cross = (tc: number): { dist: number; tcs: boolean } => {
+    const cross = (tc: number, reverse = false): { dist: number; tcs: boolean } => {
       // Diagonal wheels at μ 0: truly lifted wheels (ADR D31).
       const v = jimnyAt(TwistMuSampler(JM.wheelbase, 0), 2, { aidTcs: tc });
       const z0 = v.position.z;
       let tcs = false;
+      const pedals = { ...NO_INPUT, throttle: reverse ? 0 : 0.4, brake: reverse ? 0.4 : 0 };
+      if (reverse) v.step(DT, { ...NO_INPUT, brake: 0.51 }); // Engage R from rest.
       for (let i = 0; i < Math.round(10 / DT); i++) {
-        v.step(DT, { throttle: 0.4, brake: 0, steer: 0, handbrake: false });
+        v.step(DT, pedals);
         if (v.telemetry.aidTcs === 0) tcs = true;
       }
       return { dist: v.position.z - z0, tcs };
@@ -4037,6 +3992,22 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
     // wheels only what the lifted wheels react, so with TC off the car sits.
     check('J10 teeth: TC off with open differentials < 0.3 m in 10 s (R41)', Math.abs(off.dist) < 0.3,
       `${off.dist.toFixed(3)} m`);
+    const revOn = cross(1, true);
+    const revOff = cross(0, true);
+    check('J10 reverse 4L: same-axle brake LSD restores cross-axle traction (R41)',
+      revOn.dist <= -3 && revOn.tcs && Math.abs(revOff.dist) < 0.3 && !revOff.tcs,
+      `TC on ${revOn.dist.toFixed(2)} m, off ${revOff.dist.toFixed(3)} m`);
+    const probe = jimnyAt(FLAT_TERRAIN, 2);
+    const aids = probe['aids']!;
+    const sample = (peerSlip: number) => {
+      for (let i = 0; i < 4; i++) aids.wheelBrake(i, DT, 0, i === 1 ? peerSlip : 0.4, 2, 0, 1000);
+      aids.preDrive(DT, probe['params'].values, 0, 2, 300, 0, 2, 0, 0, 0, 1, 0.5, 0.4, 0);
+      return aids['tcsBrake'][0];
+    };
+    const equal = sample(0.4);
+    const unequal = sample(0);
+    check('J10 brake LSD ignores equal slip and brakes the faster wheel (R41)', equal === 0 && unequal > 0,
+      `equal ${equal.toFixed(0)} N·m, unequal ${unequal.toFixed(0)} N·m`);
   }
 
   // J17 (R36): rollover guard with ESP on (skidpad, turning circle, sine with dwell).
@@ -4485,6 +4456,64 @@ runJimnyWorkload(check);
   const ratio = jMedian / kMedian;
   check('J27 Jimny median substep cost ≤ 1.25× Kwid (9000 substeps per sample)', ratio <= 1.25,
     `Jimny ${jMedian.toFixed(3)} µs, Kwid ${kMedian.toFixed(3)} µs, ${ratio.toFixed(3)}× vs 1.25× budget`);
+}
+
+// Run the test-only method overrides after the heap and timing measurements.
+console.log('\n▶ E2-S8 J7: shaft dynamometer');
+{
+  const jimnyOn = (): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(CARS.jimny.preset);
+    const v = new Vehicle(params, FLAT_TERRAIN, undefined, 'jimny');
+    v.setSpawn(0, 0, 0);
+    return v;
+  };
+  // J7 (R14): measure the torque demand with a virtual shaft dynamometer.
+  // With the stock engine saturated in 4H, a throttle controller cannot
+  // hold 2 m/s. Drive the shaft directly, downstream of the engine torque
+  // cut. Keep the default brake aids, axle differentials, centre lock and
+  // tyres; vehicle speed is measured, never imposed.
+  {
+    const hold = (mode: 0 | 1) => {
+      const v = jimnyOn();
+      run(v, 1, NO_INPUT);
+      if (v.requestTransfer(mode) !== 'ok') throw new Error('J7: transfer mode refused at rest');
+      v.setGearHold(0);
+      let command = 0, integral = 0;
+      const aids = v['aids']!;
+      const preDrive = aids.preDrive.bind(aids);
+      aids.preDrive = (...args) => {
+        preDrive(...args);
+        aids.torqueFactor = 1;
+      };
+      const dyno = v['drivetrain'];
+      const update = dyno.updateInto.bind(dyno);
+      dyno.updateInto = (dt, throttle, omega, cfg, out) => {
+        update(dt, throttle, omega, cfg, out);
+        out.driveTorque = command;
+        out.engineBrakeTorque = 0;
+      };
+      let torque = 0, maxSpeedError = 0, n = 0;
+      for (let i = 0; i < Math.round(45 / DT); i++) {
+        const error = 2 - v.telemetry.speed;
+        integral = Math.max(0, integral + 250 * error * DT);
+        command = Math.max(0, 500 * error + integral);
+        v.step(DT, { ...NO_INPUT, throttle: 1, steer: Math.min(1, Math.max(0, (i * DT - 5) / 5)) });
+        if (i * DT > 35) {
+          torque += command;
+          maxSpeedError = Math.max(maxSpeedError, Math.abs(v.telemetry.speed - 2));
+          n++;
+        }
+      }
+      return { torque: torque / n, maxSpeedError };
+    };
+    const w4 = hold(1);
+    const w2 = hold(0);
+    check('J7 wind-up: drive torque at 2 m/s full lock, 4H ≥ 1.10 × 2H (R14)',
+      Math.max(w4.maxSpeedError, w2.maxSpeedError) <= 0.02 && w2.torque > 0 && w4.torque >= 1.1 * w2.torque,
+      `4H ${w4.torque.toFixed(1)} vs 2H ${w2.torque.toFixed(1)} N·m (×${(w4.torque / w2.torque).toFixed(2)}), ` +
+      `max speed error ${w4.maxSpeedError.toFixed(3)} / ${w2.maxSpeedError.toFixed(3)} m/s`);
+  }
 }
 
 /**

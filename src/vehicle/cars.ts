@@ -225,6 +225,8 @@ export interface HdcSpec {
 export interface AidsSpec {
   abs: { lockSlip: number; reapplySlip: number; releaseRate: number; applyRate: number; minSpeed: number };
   tcs: {
+    /** Compare drive slip with the opposite wheel on the same axle. */
+    brakeLsd?: boolean;
     slip: number;
     torqueGain: number;
     torqueDownRate: number;
@@ -1025,7 +1027,7 @@ export const CARS: Record<CarId, CarSpec> = {
       // brakeGain 2400 (ADR D32): with the kinematic open diff the spinning
       // wheel's difference mode carries only its own inertia, so the explicit
       // per-step loop gain brakeGain·dt·R/(I_w·vRef) must stay < 2 (6000 gave ≈ 4.8).
-      tcs: { ...KWID_AIDS.tcs, slip: 0.12, brakeGain: 2400, brakeMax: 1500 },
+      tcs: { ...KWID_AIDS.tcs, brakeLsd: true, slip: 0.12, brakeGain: 2400, brakeMax: 1500 },
       esp: { ...KWID_AIDS.esp, muRef: 0.72 }, // measured asphalt limit 0.70–0.72 g (J16, T15)
       // Hold scaled to mass: 1095·g·0.45·0.3465 ≈ 1680 N·m (R43, design §6.4).
       hsa: { ...KWID_AIDS.hsa, holdTorque: 1700 },

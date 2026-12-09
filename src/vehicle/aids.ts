@@ -111,6 +111,7 @@ export class DriverAids {
   readonly hdcPressure = new Float64Array(4);
   /** Hill-descent-control data of the car; null = none (every HDC branch skipped). */
   readonly hdcSpec: HdcSpec | null;
+  private readonly brakeLsd: boolean;
 
   /** Per-substep latches set by `preDrive` and read by `wheelBrake`. */
   private absOn = false;
@@ -129,6 +130,7 @@ export class DriverAids {
   ) {
     for (let i = 0; i < 4; i++) this.side[i] = cornerX[i] > 0 ? 1 : -1;
     this.hdcSpec = spec.hdc;
+    this.brakeLsd = spec.tcs.brakeLsd === true;
     this.reset();
   }
 
@@ -239,7 +241,9 @@ export class DriverAids {
     this.hsaWheelTorque = hold;
     this.hsaIdle = hold > 0 ? 0 : this.hsaIdle + dt;
 
-    this.tractionControl(dt, P, brake, driveTorque, fwdSpeed, frontShare);
+    // In reverse the raw brake pedal is the accelerator, not a TCS override.
+    const serviceBrake = this.brakeLsd && driveTorque < 0 ? 0 : brake;
+    this.tractionControl(dt, P, serviceBrake, driveTorque, fwdSpeed, frontShare);
     this.stability(dt, P, speed, fwdSpeed, sigma, yawRate, steerAngle, muSurf);
     if (this.hdcSpec !== null) this.descentControl(dt, P, this.hdcSpec, speed, throttle, brake, sinPath);
     this.torqueFactor = this.tcsTorque < this.espTorque ? this.tcsTorque : this.espTorque;
@@ -254,21 +258,26 @@ export class DriverAids {
    * excess pays for the torque cut, ≈ 0.16 on grass, past R24's 0.15. Brake path (limited-slip effect on
    * split μ): each driven wheel past `slip + 0.03` gets
    * `brakeGain·(κ − slip − 0.03)` N·m, capped at `brakeMax`. Off in
-   * reverse, while the driver brakes, and when `P.aidTcs` is 0.
+   * reverse for legacy TCS, while the driver brakes, and when `P.aidTcs` is 0.
+   * Brake LSD uses directional drive slip in either gear direction and
+   * requires excess slip over the peer on the same axle.
    */
   private tractionControl(dt: number, P: ParamValues, brake: number, driveTorque: number, fwdSpeed: number, frontShare: number): void {
     const tcs = this.spec.tcs;
     let active = false;
-    if (P.aidTcs < 0.5 || driveTorque < 0 || fwdSpeed < -0.5 || brake > TCS_BRAKE_PEDAL) {
+    const lsd = this.brakeLsd;
+    if (P.aidTcs < 0.5 || (!lsd && (driveTorque < 0 || fwdSpeed < -0.5)) || brake > TCS_BRAKE_PEDAL) {
       this.tcsTorque = 1;
       for (let i = 0; i < 4; i++) this.tcsBrake[i] = 0;
     } else {
       let kMax = 0;
+      const direction = driveTorque < 0 || (driveTorque === 0 && fwdSpeed < 0) ? -1 : 1;
       for (let i = 0; i < 4; i++) {
         const driven = i < 2 ? frontShare > 0.02 : frontShare < 0.98;
-        const k = driven ? this.slipPrev[i] : 0;
+        const k = driven ? (lsd ? direction * this.slipPrev[i] : this.slipPrev[i]) : 0;
         if (k > kMax) kMax = k;
-        let b = driven ? tcs.brakeGain * (k - tcs.slip - TCS_BRAKE_MARGIN) : 0;
+        const brakeSlip = lsd && driven ? k - Math.max(0, direction * this.slipPrev[i ^ 1]) : k;
+        let b = driven ? tcs.brakeGain * (brakeSlip - tcs.slip - TCS_BRAKE_MARGIN) : 0;
         if (b < 0) b = 0;
         else if (b > tcs.brakeMax) b = tcs.brakeMax;
         this.tcsBrake[i] = b;
