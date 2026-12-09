@@ -652,15 +652,16 @@ const JIMNY_RIGID: { front: RigidAxleSpec | null; rear: RigidAxleSpec | null } =
 
 /**
  * Jimny K15B 1.5 L NA inline-4 full-load curve [rpm, N·m] (design §4.1, R2–R4):
- * peak 130 N·m @ 4000 rpm, 75.0 kW @ 6000 rpm, T(2000)/T_peak 0.815. Below
- * 3000 rpm the points may move ±5 % in calibration (J3, T15).
+ * peak 130 N·m @ 4000 rpm, 75.0 kW @ 6000 rpm. T15 (J3): the points below
+ * 3000 rpm sit +5 % over the §4.1 start (2500 rpm +3 % to keep the curve
+ * monotonic into 3000), the long-stroke VVT mid-range; T(2000)/T_peak 0.856.
  */
 const JIMNY_ENGINE: EngineSpec = {
   torqueCurve: [
-    [800, 88],
-    [1500, 98],
-    [2000, 106],
-    [2500, 113],
+    [800, 92.4],
+    [1500, 102.9],
+    [2000, 111.3],
+    [2500, 116.4],
     [3000, 120],
     [3500, 126],
     [4000, 130],
@@ -691,7 +692,7 @@ const JIMNY_GEARBOX: GearboxSpec = {
   ratios: [4.425, 2.304, 1.674, 1.19, 1.0],
   reverseRatio: 5.151,
   finalDrive: 4.09,
-  efficiency: 0.86, // ladder-frame RWD/4WD driveline with a transfer case
+  efficiency: 0.88, // ladder-frame driveline with a transfer case (T15: research top-speed check ≈ 0.88)
   shiftUpRpm: [2200, 6100],
   shiftDownRpm: [1200, 2600],
   hysteresisRpm: 500,
@@ -959,7 +960,7 @@ export const CARS: Record<CarId, CarSpec> = {
     wheelInertiaFront: 1.2, // R9: 195/80 R15 on steel (≈ 22 kg) plus disc, heavier than the Kwid's 0.55
     wheelInertiaRear: 1.15, // drum
     inertia: [880, 950, 330], // sprung box estimate × 0.75, engine and frame long and low (design §3.8)
-    dragArea: 1.26, // Cd·A start point (R11; D20 stand-in up to ≈ 1.40 allowed with an ADR)
+    dragArea: 1.3, // Cd·A (R11): top of the research 1.15–1.30 envelope; J5 ≈ 146.8 km/h (T15)
     liftArea: -0.15, // tall, boxy body: slight lift
     chassisContacts: JIMNY_CONTACTS,
     hoodY: 1.4,
@@ -975,14 +976,14 @@ export const CARS: Record<CarId, CarSpec> = {
       rRebound: 2550,
       rArb: 0,
       rPreload: 0,
-      tireMu: 0.78, // 195/80 R15 A/T
+      tireMu: 0.82, // 195/80 R15 A/T: ≈ 0.70 g on the asphalt skidpad (R34 0.65–0.80, J16, T15)
       tireVertStiff: 190,
       tireVertDamp: 750,
       tireLoadSens: 0.15,
       enginePower: 1.0, // JIMNY_ENGINE is in absolute N·m
       driveBias: 0, // unused: the transfer case sets the split (hidden in the panel, R63)
       brakeStrength: 1.0,
-      steerLock: 33, // 10 m kerb-to-kerb start point (design §3.8, J15)
+      steerLock: 32, // ≈ 9.9 m kerb-to-kerb (R33 10.0 ± 0.5, J15; geometry 31.6°, T15)
       aidAbs: 1,
       aidTcs: 1,
       aidEsp: 1,
@@ -1013,7 +1014,10 @@ export const CARS: Record<CarId, CarSpec> = {
     engine: JIMNY_ENGINE,
     gearbox: JIMNY_GEARBOX,
     brakes: { maxTorque: 5000, shareFront: 0.34, shareRear: 0.16, handbrakeTorque: 1800 }, // 68 % front (R38)
-    tire: { muLongScale: 1.1, surfaceGrip: { dirt: 1.18, grass: 1.22 } }, // A/T (R34)
+    // A/T (R34). Dirt 1.18 → 1.22 in T15: at vehicle level the RWD, tall Jimny
+    // keeps less of its tyre μ on dirt than the Kwid (factor 1.0 would give
+    // ×0.93 of the Kwid's dirt ratio), so 1.18 measured ×1.097 < the J16 ×1.10.
+    tire: { muLongScale: 1.1, surfaceGrip: { dirt: 1.22, grass: 1.22 } },
     // Kwid aids for now (own objects); the Jimny block lands in T13.
     aids: {
       abs: { ...KWID_AIDS.abs }, // Kwid R23 behaviour in every mode (R40)
@@ -1022,7 +1026,7 @@ export const CARS: Record<CarId, CarSpec> = {
       // wheel's difference mode carries only its own inertia, so the explicit
       // per-step loop gain brakeGain·dt·R/(I_w·vRef) must stay < 2 (6000 gave ≈ 4.8).
       tcs: { ...KWID_AIDS.tcs, slip: 0.12, brakeGain: 2400, brakeMax: 1500 },
-      esp: { ...KWID_AIDS.esp, muRef: 0.72 }, // measured limit (calibrated in T15)
+      esp: { ...KWID_AIDS.esp, muRef: 0.72 }, // measured asphalt limit 0.70–0.72 g (J16, T15)
       // Hold scaled to mass: 1095·g·0.45·0.3465 ≈ 1680 N·m (R43, design §6.4).
       hsa: { ...KWID_AIDS.hsa, holdTorque: 1700 },
       // Hill descent control (R44, design §6.3): 10 km/h in 4H, 5 km/h in 4L.
