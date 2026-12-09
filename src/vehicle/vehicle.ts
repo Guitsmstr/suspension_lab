@@ -293,6 +293,12 @@ export interface VehicleTelemetry {
   aidTcs: number;
   aidEsp: number;
   aidHsa: number;
+  /** Seconds since hill descent control last braked (0 while active; Infinity = never / no HDC). */
+  hdcActive: number;
+  /** ESP suspended by low range (static "ESP OFF" flag, E2-S8 R46). */
+  espSuspended: boolean;
+  /** Transfer mode (0 = 2H, 1 = 4H, 2 = 4L); 0 for cars without a transfer case. */
+  transferMode: number;
   wheels: WheelTelemetry[];
 }
 
@@ -593,6 +599,9 @@ export class Vehicle {
       aidTcs: Infinity,
       aidEsp: Infinity,
       aidHsa: Infinity,
+      hdcActive: Infinity,
+      espSuspended: false,
+      transferMode: 0,
       wheels: [],
     };
 
@@ -624,6 +633,7 @@ export class Vehicle {
       return 'refused-speed-4wd';
     }
     this.transferMode = mode;
+    if (this.aids !== null) this.aids.transferMode = mode;
     const range = mode === 2 ? tr.low : tr.high;
     this.drivetrain.setTransfer(range.ratio, range.efficiency);
     return 'ok';
@@ -684,6 +694,11 @@ export class Vehicle {
     this.aids = spec.aids !== null
       ? new DriverAids(spec.aids, spec.mass, spec.wheelRadius, spec.wheelbase, defs.map((d) => d.x))
       : null;
+    if (this.aids !== null && spec.transfer !== null) {
+      // Transfer-aware aids (E2-S8 §6.1–6.2): cold flags; the mode follows requestTransfer.
+      this.aids.espOffInLow = spec.transfer.espOffInLow;
+      this.aids.tcsTorqueCutInLow = spec.transfer.tcsTorqueCutInLow;
+    }
 
     this.corners.length = 0;
     this.cornerStates.length = 0;
@@ -953,6 +968,7 @@ export class Vehicle {
       aids.preDrive(
         dt, P, input.brake, vMag, dtv.driveTorque, this.fwdWorld.y,
         fwdSpeed, sigma, this.omega.y, steerInput, P.tireMu > 0 ? muEst / P.tireMu : 1, frontShare,
+        input.throttle, vMag > 0.1 ? this.velocity.y / vMag : 0,
       );
       driveTorque *= aids.torqueFactor;
     }
@@ -995,7 +1011,11 @@ export class Vehicle {
       this.diffRear,
     );
 
-    const brakeBase = (this.reversing ? 0 : input.brake) * this.brakeMaxTorque * P.brakeStrength;
+    let pedal = this.reversing ? 0 : input.brake;
+    // Hill descent control (E2-S8 §6.3): its demand rides the service brake
+    // (ABS-modulated); cars without HDC keep the plain pedal.
+    if (aids !== null && aids.hdcSpec !== null && aids.hdcPedal > pedal) pedal = aids.hdcPedal;
+    const brakeBase = pedal * this.brakeMaxTorque * P.brakeStrength;
     const brakeFL = brakeBase * this.brakeShareFront;
     const brakeFR = brakeBase * this.brakeShareFront;
     const brakeRL = brakeBase * this.brakeShareRear + (input.handbrake ? this.handbrakeTorque : 0);
@@ -1452,12 +1472,17 @@ export class Vehicle {
       t.aidTcs = Infinity;
       t.aidEsp = Infinity;
       t.aidHsa = Infinity;
+      t.hdcActive = Infinity;
+      t.espSuspended = false;
     } else {
       t.aidAbs = aids.absIdle;
       t.aidTcs = aids.tcsIdle;
       t.aidEsp = aids.espIdle;
       t.aidHsa = aids.hsaIdle;
+      t.hdcActive = aids.hdcIdle;
+      t.espSuspended = aids.espSuspended;
     }
+    t.transferMode = this.transferMode;
   }
 
   /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */

@@ -3890,6 +3890,298 @@ console.log('\n▶ E2-S8 T11: 4L idle governor (J9 crawl / brake stop / descent,
   }
 }
 
+// ---------------- E2-S8 T13: aids (J10, J17, J19–J23) ----------------
+/**
+ * Cross-axle "twist" (test-only, design §14): flat asphalt where the left and
+ * right wheel tracks alternate μ `mu` / 1 in cells of `cell` metres along z,
+ * out of phase. With `cell` = the wheelbase a diagonal pair always sits on μ
+ * ≈ 0 (front and rear of one track straddle opposite cells).
+ */
+function TwistMuSampler(cell: number, mu = 0.02): TerrainSampler {
+  return {
+    heightAt: (): number => 0,
+    surfaceKindAt: (): string => 'asphalt',
+    surfaceMuAt: (x: number, z: number): number => {
+      const odd = (Math.floor(z / cell) & 1) === 1;
+      return (x > 0) !== odd ? mu : 1;
+    },
+  };
+}
+console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
+{
+  const JM = CARS.jimny;
+  const deg = (r: number): string => `${((r * 180) / Math.PI).toFixed(1)}°`;
+  const jimnyAt = (terrain: TerrainSampler, mode: 0 | 1 | 2, set: Record<string, number> = {}): Vehicle => {
+    const params = new ParamStore();
+    params.applyPreset(JM.preset);
+    params.applyPreset(set);
+    const v = new Vehicle(params, terrain, undefined, 'jimny');
+    v.setSpawn(0, 0, 0);
+    if (v.requestTransfer(mode) !== 'ok') throw new Error(`T13: transfer ${mode} refused at spawn`);
+    run(v, 1.5, NO_INPUT);
+    return v;
+  };
+  const tilt = (v: Vehicle): number => {
+    const q = v.quaternion;
+    return Math.acos(Math.max(-1, Math.min(1, 1 - 2 * (q.x * q.x + q.z * q.z))));
+  };
+  const finite = (v: Vehicle): boolean =>
+    Number.isFinite(v.position.x + v.position.y + v.position.z + v.velocity.x + v.velocity.y + v.velocity.z);
+  const allLoaded = (v: Vehicle): boolean => v.cornerStates.every((c) => c.tireLoad > 0);
+  /** Full throttle straight until `kph`, then the caller's manoeuvre. */
+  const accelTo = (v: Vehicle, kph: number): void => {
+    for (let i = 0; i < Math.round(40 / DT) && v.telemetry.speedKph < kph; i++) {
+      v.step(DT, { throttle: 1, brake: 0, steer: 0, handbrake: false });
+    }
+  };
+
+  // J10 (R41): cross-axle, 4L, partial throttle; TC on ≥ 3 m in 10 s, TC off < 0.3 m.
+  {
+    const cross = (tc: number): { dist: number; tcs: boolean } => {
+      const v = jimnyAt(TwistMuSampler(JM.wheelbase), 2, { aidTcs: tc });
+      const z0 = v.position.z;
+      let tcs = false;
+      for (let i = 0; i < Math.round(10 / DT); i++) {
+        v.step(DT, { throttle: 0.4, brake: 0, steer: 0, handbrake: false });
+        if (v.telemetry.aidTcs === 0) tcs = true;
+      }
+      return { dist: v.position.z - z0, tcs };
+    };
+    const on = cross(1);
+    const off = cross(0);
+    check('J10 cross-axle 4L, TC on (brake LSD): ≥ 3 m in 10 s (R41)', on.dist >= 3 && on.tcs,
+      `${on.dist.toFixed(2)} m, TC ${on.tcs ? 'active' : 'idle'}`);
+    // BLOCKED (reported to the coordinator): `splitAxleTorqueInto` with
+    // lockFactor 0 is an equal-torque *source* — the grip wheel gets half the
+    // axle torque whatever the μ≈0 wheel can react — so the design §6.1
+    // "car sits" teeth cannot hold without a design change to the open
+    // differential. Printed, not asserted, until that decision is taken.
+    print(`  [MEAS OUT] J10 teeth: TC off with open differentials < 0.3 m in 10 s: ${off.dist.toFixed(3)} m ` +
+      '(BLOCKED: equal-torque open-diff model, needs a design decision)');
+  }
+
+  // J17 (R36): rollover guard with ESP on (skidpad, turning circle, sine with dwell).
+  const swd = (mode: 0 | 1 | 2, esp: number, kph: number) => {
+    const v = jimnyAt(FLAT_TERRAIN, mode, { aidEsp: esp });
+    accelTo(v, kph);
+    const A = 0.8, f = 0.7, w = 2 * Math.PI * f, t0 = 0.5, t34 = 0.75 / f, dwell = 0.5;
+    const tEnd = t0 + 1 / f + dwell;
+    let peakBeta = 0, maxTilt = 0, espActive = false, suspended = true;
+    for (let i = 0; i < Math.round((tEnd + 2) / DT); i++) {
+      const tt = i * DT - t0;
+      let steer = 0;
+      if (tt > 0 && tt < t34) steer = A * Math.sin(w * tt);
+      else if (tt >= t34 && tt < t34 + dwell) steer = -A;
+      else if (tt >= t34 + dwell && tt < 1 / f + dwell) steer = A * Math.sin(w * (tt - dwell));
+      v.step(DT, { throttle: 0, brake: 0, steer, handbrake: false });
+      const q = v.quaternion;
+      const fx = 2 * (q.x * q.z + q.w * q.y);
+      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+      const sp = Math.hypot(v.velocity.x, v.velocity.z);
+      if (sp > 0.5) peakBeta = Math.max(peakBeta, Math.acos(Math.max(-1, Math.min(1, (v.velocity.x * fx + v.velocity.z * fz) / sp))));
+      maxTilt = Math.max(maxTilt, tilt(v));
+      if (v.telemetry.aidEsp === 0) espActive = true;
+      if (!v.telemetry.espSuspended) suspended = false;
+    }
+    run(v, 3, { throttle: 0, brake: 0.4, steer: 0, handbrake: false });
+    return { peakBeta, maxTilt, espActive, suspended, loaded: allLoaded(v), finite: finite(v) };
+  };
+  {
+    // Skidpad: 30 m radius, speed ramped 0.05 m/s² until it runs 6 m wide.
+    const skid = (esp: number): { maxTilt: number; loaded: boolean; finite: boolean; best: number } => {
+      const v = jimnyAt(FLAT_TERRAIN, 0, { aidEsp: esp });
+      const R = 30;
+      const lock = (JM.preset.steerLock * Math.PI) / 180;
+      const ff = Math.atan(JM.wheelbase / R) / lock;
+      v.position.x = 0;
+      let integ = 0, maxTilt = 0, best = 0;
+      const cx = v.position.x - R;
+      for (let i = 0; i < Math.round(200 / DT); i++) {
+        const dx = v.position.x - cx;
+        const dz = v.position.z;
+        const r = Math.hypot(dx, dz);
+        const err = r - R;
+        const vr = (v.velocity.x * dx + v.velocity.z * dz) / r;
+        integ = Math.max(-2, Math.min(2, integ + err * DT * 0.05));
+        const steer = Math.max(-1, Math.min(1, ff + 0.04 * err + 0.08 * vr + integ));
+        const thr = Math.max(0, Math.min(1, 0.3 + 0.6 * (5 + 0.05 * i * DT - v.telemetry.speed)));
+        v.step(DT, { throttle: thr, brake: 0, steer, handbrake: false });
+        maxTilt = Math.max(maxTilt, tilt(v));
+        best = Math.max(best, (v.telemetry.speed * Math.abs(v.omega.y)) / 9.81);
+        if (err > 6 || !finite(v)) break;
+      }
+      run(v, 3, { throttle: 0, brake: 0.4, steer: 0, handbrake: false });
+      return { maxTilt, loaded: allLoaded(v), finite: finite(v), best };
+    };
+    const turn = (): { maxTilt: number; loaded: boolean } => {
+      const v = jimnyAt(FLAT_TERRAIN, 0);
+      let maxTilt = 0;
+      for (let i = 0; i < Math.round(20 / DT); i++) {
+        const thr = Math.max(0, Math.min(1, 0.3 + 0.6 * (2 - v.telemetry.speed)));
+        v.step(DT, { throttle: thr, brake: 0, steer: 1, handbrake: false });
+        maxTilt = Math.max(maxTilt, tilt(v));
+      }
+      run(v, 3, { throttle: 0, brake: 0.4, steer: 0, handbrake: false });
+      return { maxTilt, loaded: allLoaded(v) };
+    };
+    const sk = skid(1);
+    const tc = turn();
+    const sw = swd(0, 1, 80);
+    const ok45 = (x: number): boolean => x < Math.PI / 4;
+    check('J17 ESP on: skidpad, turning circle and 80 km/h sine with dwell stay upright, four tyres loaded after (R36)',
+      ok45(sk.maxTilt) && sk.loaded && ok45(tc.maxTilt) && tc.loaded && ok45(sw.maxTilt) && sw.loaded,
+      `skidpad max tilt ${deg(sk.maxTilt)} @ ≤ ${sk.best.toFixed(2)} g, turning circle ${deg(tc.maxTilt)}, ` +
+        `sine with dwell ${deg(sw.maxTilt)}`);
+    const skOff = skid(0);
+    const swOff = swd(0, 0, 80);
+    check('J17 ESP off: skidpad and sine with dwell stay finite', skOff.finite && swOff.finite,
+      `skidpad max tilt ${deg(skOff.maxTilt)}, sine with dwell ${deg(swOff.maxTilt)}`);
+  }
+
+  // J19 (R38–R40): 100 → 0 km/h with ABS in 2H and 4H; ABS off locks the fronts.
+  {
+    const stop = (mode: 0 | 1, abs: number) => {
+      const v = jimnyAt(FLAT_TERRAIN, mode, { aidAbs: abs });
+      const v0 = 100 / 3.6;
+      v.velocity.set(0, 0, v0);
+      for (const st of v.cornerStates) st.wheelOmega = v0 / JM.wheelRadius;
+      const z0 = v.position.z;
+      let t = 0, run50 = 0, longest = 0, minFront = 0;
+      while (t < 15) {
+        v.step(DT, { throttle: 0, brake: 1, steer: 0, handbrake: false });
+        t += DT;
+        if (v.velocity.length() > 5 / 3.6) {
+          let k = 0;
+          for (const st of v.cornerStates) k = Math.max(k, Math.abs(st.kappa));
+          run50 = k > 0.3 ? run50 + DT : 0;
+          longest = Math.max(longest, run50);
+          minFront = Math.min(minFront, v.cornerStates[0].kappa, v.cornerStates[1].kappa);
+        }
+        if (v.velocity.length() < 0.05 || v.reversing) break;
+      }
+      return { dist: v.position.z - z0, longest, minFront };
+    };
+    for (const mode of [0, 1] as const) {
+      const on = stop(mode, 1);
+      const name = mode === 0 ? '2H' : '4H';
+      const ok = on.dist >= 38 && on.dist <= 48;
+      print(`  [MEAS ${ok ? 'IN ' : 'OUT'}] J19 ${name} ABS 100–0 km/h: ${on.dist.toFixed(2)} m (band 38–48, calibrated in T15)`);
+      check(`J19 ${name} ABS on: no 50 ms window with |κ| > 0.30 above 5 km/h (R40)`, on.longest < 0.05,
+        `longest ${(on.longest * 1000).toFixed(0)} ms`);
+      const off = stop(mode, 0);
+      check(`J19 ${name} teeth: ABS off locks the fronts (κ < −0.9 for > 50 ms)`, off.minFront < -0.9 && off.longest > 0.05,
+        `${off.dist.toFixed(2)} m, min front κ ${off.minFront.toFixed(3)}, longest ${(off.longest * 1000).toFixed(0)} ms`);
+    }
+  }
+
+  // J20 (R42): sine with dwell at 60 km/h — ESP in 2H; suspended in 4L.
+  {
+    const on = swd(0, 1, 60);
+    const off = swd(0, 0, 60);
+    check('J20 2H 60 km/h sine with dwell: ESP on cuts peak |β| by ≥ 3° vs off (R42)',
+      on.peakBeta <= off.peakBeta - (3 * Math.PI) / 180 && on.espActive,
+      `on ${deg(on.peakBeta)}, off ${deg(off.peakBeta)}, ESP ${on.espActive ? 'active' : 'idle'}`);
+    const low = swd(2, 1, 60);
+    check('J20 4L: ESP never active and the "ESP OFF" flag set throughout (R42)', !low.espActive && low.suspended,
+      `peak |β| ${deg(low.peakBeta)}, ESP ${low.espActive ? 'active' : 'idle'}`);
+  }
+
+  // J21 (R43): hill hold on 8 % (held 1.9 s, rolling at 2.3 s), none on 3 %, in 2H / 4H / 4L.
+  for (const mode of [0, 1, 2] as const) {
+    const hill = (grade: number) => {
+      const params = new ParamStore();
+      params.applyPreset(JM.preset);
+      const v = new Vehicle(params, SlopeSampler(grade, 'asphalt'), undefined, 'jimny');
+      v.setSpawn(0, 0, 0);
+      v.requestTransfer(mode);
+      run(v, 3, { throttle: 0, brake: 0.4, steer: 0, handbrake: false });
+      const z0 = v.position.z;
+      const disp: number[] = [];
+      const held: boolean[] = [];
+      let ever = false;
+      const n = Math.round(4 / DT);
+      for (let i = 1; i <= n; i++) {
+        v.step(DT, NO_INPUT);
+        disp.push(v.position.z - z0);
+        held.push(v.telemetry.aidHsa === 0);
+        if (v.telemetry.aidHsa === 0) ever = true;
+      }
+      const idx = (sec: number): number => Math.min(n, Math.max(1, Math.round(sec / DT))) - 1;
+      return { at: (sec: number) => disp[idx(sec)], held: (sec: number) => held[idx(sec)], ever };
+    };
+    const name = ['2H', '4H', '4L'][mode];
+    const on = hill(0.08);
+    const flat3 = hill(0.03);
+    const holdRate = (on.at(1.9) - on.at(1.2)) / 0.7;
+    const rollRate = (on.at(3.0) - on.at(2.3)) / 0.7;
+    check(`J21 ${name} 8 %: held 1.9 s, released and rolling back by 2.3 s; no hold on 3 % (R43)`,
+      Math.abs(on.at(1.9)) < 0.015 && on.held(1.9) && !on.held(2.3) && rollRate < 0 &&
+        Math.abs(rollRate) > 3 * Math.abs(holdRate) && !flat3.ever,
+      `${(on.at(1.9) * 1000).toFixed(1)} mm at 1.9 s, roll-back ${(rollRate * 1000).toFixed(1)} mm/s ` +
+        `(held creep ${(holdRate * 1000).toFixed(1)} mm/s), 3 % ${flat3.ever ? 'held' : 'no hold'}`);
+  }
+
+  // J22 (R44): 30 % dirt descent with HDC armed.
+  {
+    const descent = (mode: 0 | 1 | 2, hdc: number, opts: { v0?: number; pedalAt?: 'brake' | 'throttle' } = {}) => {
+      const v = jimnyAt(DescentSampler(0.3, 'dirt'), mode, { aidHdc: hdc });
+      if (opts.v0 !== undefined) {
+        v.velocity.set(0, 0, opts.v0);
+        for (const st of v.cornerStates) st.wheelOmega = opts.v0 / JM.wheelRadius;
+      }
+      let sum = 0, n = 0, maxLockRun = 0, lockRun = 0, hdcSeen = false, overridden = true, early = Infinity;
+      for (let i = 0; i < Math.round(30 / DT); i++) {
+        const t = i * DT;
+        const pedal = opts.pedalAt !== undefined && t > 20 && t < 22;
+        v.step(DT, {
+          throttle: pedal && opts.pedalAt === 'throttle' ? 0.3 : 0,
+          brake: pedal && opts.pedalAt === 'brake' ? 0.3 : 0,
+          steer: 0,
+          handbrake: false,
+        });
+        if (v.telemetry.hdcActive === 0) hdcSeen = true;
+        if (t < 1) early = Math.min(early, v.telemetry.hdcActive);
+        if (pedal && t > 20.01 && v.telemetry.hdcActive === 0) overridden = false;
+        let locked = false;
+        for (const st of v.cornerStates) if (st.kappa < -0.9 && v.velocity.length() > 0.3) locked = true;
+        lockRun = locked ? lockRun + DT : 0;
+        maxLockRun = Math.max(maxLockRun, lockRun);
+        if (t > 15 && t < 20) { sum += v.telemetry.speedKph; n++; }
+      }
+      return { kph: sum / n, maxLockRun, hdcSeen, overridden, early };
+    };
+    const h4 = descent(1, 1);
+    const l4 = descent(2, 1);
+    const in4H = h4.kph >= 7 && h4.kph <= 13;
+    const in4L = l4.kph >= 3 && l4.kph <= 7;
+    print(`  [MEAS ${in4H ? 'IN ' : 'OUT'}] J22 HDC 4H 30 % descent: ${h4.kph.toFixed(2)} km/h (band 7–13, calibrated in T15)`);
+    print(`  [MEAS ${in4L ? 'IN ' : 'OUT'}] J22 HDC 4L 30 % descent: ${l4.kph.toFixed(2)} km/h (band 3–7, calibrated in T15)`);
+    check('J22 HDC engages in 4H and 4L with no wheel lock (> 50 ms at κ < −0.9)',
+      h4.hdcSeen && l4.hdcSeen && h4.maxLockRun < 0.05 && l4.maxLockRun < 0.05,
+      `longest lock 4H ${(h4.maxLockRun * 1000).toFixed(0)} ms, 4L ${(l4.maxLockRun * 1000).toFixed(0)} ms`);
+    const br = descent(2, 1, { pedalAt: 'brake' });
+    const th = descent(2, 1, { pedalAt: 'throttle' });
+    check('J22 brake or throttle overrides HDC immediately (R44)', br.overridden && th.overridden);
+    const h2 = descent(0, 1);
+    check('J22 2H: HDC inactive even when armed (R44)', !h2.hdcSeen, `${h2.kph.toFixed(1)} km/h`);
+    const fast = descent(1, 1, { v0: 30 / 3.6 });
+    check('J22 above 25 km/h: HDC inactive at the 30 km/h start (R44)', fast.early > 0,
+      `first second idle ${fast.early === Infinity ? 'never active' : `${fast.early.toFixed(2)} s`}`);
+  }
+
+  // J23 (R45–R47): defaults and isolation.
+  {
+    const params = new ParamStore();
+    params.applyPreset(JM.preset);
+    const d = ['aidAbs', 'aidTcs', 'aidEsp', 'aidHdc'].map((k) => params.get(k));
+    check('J23 Jimny defaults ABS / TC / ESP on, HDC off (R45)', d.join(',') === '1,1,1,0', d.join(','));
+    check('J23 Tesla and 4x4 have no aids; the Kwid has no HDC and no transfer case (R47)',
+      CARS.sport.aids === null && CARS.offroad.aids === null && CARS.kwid.aids !== null &&
+        CARS.kwid.aids.hdc === null && CARS.kwid.transfer === null && CARS.sport.transfer === null &&
+        CARS.offroad.transfer === null && JM.aids !== null && JM.aids.hdc !== null);
+  }
+}
+
 /**
  * Shared pure roster-counting helper (E3-S3 T7): counts a roster array with
  * no literals, so adding a roster entry flows through without code edits —

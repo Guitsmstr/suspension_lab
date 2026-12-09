@@ -646,7 +646,8 @@ const hudAids = () => page.evaluate(() => {
     toggleCount: toggles.length,
     togglesShown: toggles.filter((el) => el.parentElement?.offsetParent !== null).length,
     labels: [...document.querySelectorAll('#params .param')]
-      .filter((el) => el.querySelector('input[type=checkbox]'))
+      // Visible toggles only (E2-S8: the HDC toggle is gated to cars with HDC).
+      .filter((el) => el.querySelector('input[type=checkbox]') && el.offsetParent !== null)
       .map((el) => el.querySelector('.label')?.textContent),
   };
 });

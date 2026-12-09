@@ -46,6 +46,8 @@ export class Panel {
   private hud: HudSpec = LEGACY_HUD;
   /** Panel group header + toggles of the driver aids; hidden for cars without aids (R29). */
   private readonly aidPanelEls: HTMLElement[] = [];
+  /** Controls shown only for cars with hill descent control (`capability: 'hdc'`). */
+  private readonly hdcPanelEls: HTMLElement[] = [];
   private readonly aidHudEls: Array<{ el: HTMLElement; key: 'aidAbs' | 'aidTcs' | 'aidEsp'; on: boolean }> = [];
   private hudRedline: HTMLElement | null = null;
   private readonly wheelBars: Array<{ fill: HTMLElement; num: HTMLElement }> = [];
@@ -76,7 +78,8 @@ export class Panel {
         if (spec.kind === 'toggle') this.aidPanelEls.push(g);
       }
       const paramEl = this.buildParam(spec);
-      if (spec.kind === 'toggle') this.aidPanelEls.push(paramEl);
+      if (spec.capability === 'hdc') this.hdcPanelEls.push(paramEl);
+      else if (spec.kind === 'toggle') this.aidPanelEls.push(paramEl);
       container.appendChild(paramEl);
     }
 
@@ -191,6 +194,7 @@ export class Panel {
    */
   setCar(spec: CarSpec): void {
     for (const el of this.aidPanelEls) el.classList.toggle('hidden', spec.aids === null);
+    for (const el of this.hdcPanelEls) el.classList.toggle('hidden', spec.aids === null || spec.aids.hdc === null);
     this.hud = spec.hud;
     const red = redlinePercent(spec.hud);
     if (this.hudRedline) {

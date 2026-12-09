@@ -13,6 +13,11 @@ export interface ParamSpec {
   group: string;
   /** UI control: 'range' slider (default) or 0/1 'toggle' checkbox. */
   kind?: 'range' | 'toggle';
+  /**
+   * Car capability that shows the control (E2-S8 design §8.3); omitted =
+   * always shown. `hdc`: cars with hill descent control.
+   */
+  capability?: 'aids' | 'transfer' | 'hdc' | 'noTransfer';
 }
 
 export type ParamValues = Record<string, number>;
@@ -252,6 +257,19 @@ export const PARAM_SPECS: ParamSpec[] = [
     def: 0,
     group: 'Ayudas a la conducción',
     kind: 'toggle',
+  },
+  {
+    // E2-S8 R44/R45: the real HDC is a push-button that starts off.
+    key: 'aidHdc',
+    label: 'Control de descenso (HDC)',
+    unit: '',
+    min: 0,
+    max: 1,
+    step: 1,
+    def: 0,
+    group: 'Ayudas a la conducción',
+    kind: 'toggle',
+    capability: 'hdc',
   },
 ];
 

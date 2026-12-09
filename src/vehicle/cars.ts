@@ -975,6 +975,7 @@ export const CARS: Record<CarId, CarSpec> = {
       aidAbs: 1,
       aidTcs: 1,
       aidEsp: 1,
+      aidHdc: 0, // the real HDC is a push-button that starts off (R45)
     },
     suspension: {
       // Coil seats at ±springBase/2 on the axles (design §3.2).
@@ -1004,11 +1005,24 @@ export const CARS: Record<CarId, CarSpec> = {
     tire: { muLongScale: 1.1, surfaceGrip: { dirt: 1.18, grass: 1.22 } }, // A/T (R34)
     // Kwid aids for now (own objects); the Jimny block lands in T13.
     aids: {
-      abs: { ...KWID_AIDS.abs },
-      tcs: { ...KWID_AIDS.tcs },
-      esp: { ...KWID_AIDS.esp },
-      hsa: { ...KWID_AIDS.hsa },
-      hdc: null,
+      abs: { ...KWID_AIDS.abs }, // Kwid R23 behaviour in every mode (R40)
+      // Brake LSD (R41, design §6.1): 1L wheel torque reaches ≈ 1 kN·m per wheel.
+      tcs: { ...KWID_AIDS.tcs, slip: 0.12, brakeGain: 6000, brakeMax: 1500 },
+      esp: { ...KWID_AIDS.esp, muRef: 0.72 }, // measured limit (calibrated in T15)
+      // Hold scaled to mass: 1095·g·0.45·0.3465 ≈ 1680 N·m (R43, design §6.4).
+      hsa: { ...KWID_AIDS.hsa, holdTorque: 1700 },
+      // Hill descent control (R44, design §6.3): 10 km/h in 4H, 5 km/h in 4L.
+      hdc: {
+        targetHigh: 10 / 3.6,
+        targetLow: 5 / 3.6,
+        maxSpeed: 25 / 3.6,
+        minSinGrade: 0.03,
+        kp: 0.35,
+        ki: 0.25,
+        iMax: 0.4,
+        brakeMax: 0.6,
+        slipCap: 0.1,
+      },
     },
     differential: { front: 0, rear: 0 }, // open axle differentials (R23)
     // Part-time transfer case (R12–R21): 2H / 4H 1.000 / 4L 2.002; 2H↔4H on the
