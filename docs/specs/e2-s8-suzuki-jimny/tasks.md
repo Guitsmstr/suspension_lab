@@ -394,6 +394,7 @@ Rebase conflicts in those files are mechanical.
 
 - [ ] **T15 — Calibration against the J bands** `[opus]`
   - Stakeholder resolution 2026-12-08 (ADR D30): the 40 % climb is required only in 4L; the 4H 40 % climb is printed as informational (`[MEAS]`), not asserted. No launch-rpm floor or clutch-slip model in this story (that stays in E2-S7). Also assert J19/J22 stopping distances (currently only printed, all in band), and record the 4H full-lock wind-up crawl (0.94 m/s) and the J20 4L 61° sideslip as calibration notes.
+  - T13b band moves (kinematic open diff + TCS gain 2400, ADRs D29/D31/D32), before → after: J3 2H 0–100 14.05 → 14.04 s; J7 wind-up 4H 1.02 → 1.05 m/s, 2H ratio 0.0613 → 0.0606 (×16.31 → ×16.49); J9 4L 40 % climb 7.0 → 6.7 s, 4H −57.7 → −56.1 m; J9 4L descent peak 7.33 → 7.40 km/h; J4 4L 17.0 → 17.1 km/h; J10 TC on 47.87 → 7.56 m (μ 0 diagonal); J20 2H β on/off 4.9°/22.9° → 4.8°/22.6°, 4L 61.4° → 62.2°. Unchanged: J5, J17 tilts, J19, J21, J22 (4H 10.00 / 4L 5.00 km/h), J23.
   - **Files:**
     - `src/vehicle/cars.ts`: Jimny data only;
     - `scripts/physics-smoke.ts`: tighten J3, J5, J9, J11–J16, J19 and J22 from "measured" to "asserted".

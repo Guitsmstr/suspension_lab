@@ -139,3 +139,11 @@ T13 found that the shared torque split (`splitAxleTorqueInto`, lock 0) hands eac
 
 At 800 rpm the K15B gives about 88 N·m and there is no clutch-slip launch, so a 40 % climb from rest in 4H is out of reach (measured −57.5 m), while the design's 6.0 kN estimate assumed the 130 N·m peak. Stakeholder decision: the 40 % climb is asserted only in 4L (as a real driver would use it); 4H is printed as informational. Rejected for this story: a Jimny-only launch-rpm floor (it pre-empts E2-S7, launch rpm / clutch slip). Applied in T15.
 
+
+## D31 — J10 cross-axle test uses μ 0 on the lifted diagonal · 2026-12-09 · accepted
+
+With the kinematic open differential (D29, T13b) a diagonal pair on μ 0.02 still pushes the Jimny forward: each spinning wheel's sliding friction plus the equal torque it sends to its grip partner add up to ≈ 0.02·m·g ≈ 215 N, above the rolling resistance (0.014·m·g ≈ 150 N), so the TC-off "teeth" crept 2.3 m in 10 s, which is correct physics for that μ. Stakeholder decision: the J10 diagonal wheels represent truly lifted wheels, so the test sampler uses μ 0 there (TC off 0.003 m). Rejected: relaxing the < 0.3 m teeth threshold.
+
+## D32 — Jimny TCS brake gain 2400 N·m per unit slip · 2026-12-09 · accepted
+
+With the kinematic open differential the spinning wheel's left/right difference mode carries only the wheel inertia (I_w ≈ 1.2 kg·m²) instead of the per-wheel share of the 4L reflected engine inertia. The TCS brake is explicit and proportional on slip, so its per-step loop gain is brakeGain·dt·R/(I_w·vRef) ≈ brakeGain·0.0008; the design value 6000 gave ≈ 4.8 (> 2, unstable), a front-axle limit cycle that held the 4L HDC descent at 2.10 km/h, so HDC never engaged (J22 failed). Stakeholder decision: the Jimny `aids.tcs.brakeGain` is 2400 (loop gain ≈ 1.9 < 2); per-car data in `cars.ts`, so other cars are unchanged (bit-exact parity). Sweep, J10 TC on / TC off (μ 0) and J22 4L: 6000 → 4.63 m / 0.003 m / 2.10 km/h (fail); 2400 → 7.56 m / 0.003 m / 5.00 km/h; 1200 → 35.6 m / 0.003 m / 5.00 km/h. Supersedes the design §6.1 gain of 6000. Rejected for this story: brake-pressure dynamics in the TCS path (an aids redesign).

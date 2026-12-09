@@ -479,6 +479,18 @@ export class Vehicle {
   /** Axle differential lock factors (`CarSpec.differential`), baked on the cold path. */
   private diffFront = LEGACY_DIFF.front;
   private diffRear = LEGACY_DIFF.rear;
+  /** `CarSpec.differential.kinematicOpen` (E2-S8 T13b, ADR D29), baked on the cold path. */
+  private kinematicOpenDiff = LEGACY_DIFF.kinematicOpen;
+  /** Kinematic open diff scratch: front / rear carrier speed [rad/s] at the start of the step. */
+  private readonly carrierPre = new Float64Array(2);
+  /**
+   * Per-corner effective spin inertia of this step's semi-implicit update
+   * [kg·m²]: `iw + dt·∂(Fx·R)/∂ω` (wheel inertia plus the tyre's implicit
+   * stiffness). Written for every car, read only by the kinematic open diff.
+   */
+  private readonly spinInertiaEff = new Float64Array(4);
+  /** Bit i set when corner i took the static-friction lock this step (read by the kinematic open diff only). */
+  private staticLockMask = 0;
   /** A/T per-surface grip (`CarSpec.tire.surfaceGrip`): baked flag and factors. */
   private hasSurfaceGrip = false;
   private gripDirt = 1;
@@ -674,6 +686,7 @@ export class Vehicle {
     this.tireMuLongScale = spec.tire.muLongScale;
     this.diffFront = spec.differential.front;
     this.diffRear = spec.differential.rear;
+    this.kinematicOpenDiff = spec.differential.kinematicOpen;
     const grip = spec.tire.surfaceGrip;
     this.hasSurfaceGrip = grip !== null;
     this.gripDirt = grip !== null ? grip.dirt : 1;
@@ -1040,6 +1053,21 @@ export class Vehicle {
     // Rigid axles (E2-S8 design §3.2): vertical pre-pass before the corner loop.
     if (this.hasRigid) this.stepRigidAxles(dt, q);
 
+    // Kinematic open differential (E2-S8 T13b, ADR D29): the reflected engine
+    // inertia rides the axle carriers (coupling after the corner loop), so
+    // each wheel integrates with its own inertia only, and the engine brake
+    // acts on the carriers while the clutch is closed. Legacy cars keep the
+    // per-wheel share (bit-exact).
+    const kinOpen = this.kinematicOpenDiff;
+    const reflWheel = kinOpen ? 0 : dtv.reflectedInertia;
+    if (kinOpen) {
+      const cs = this.cornerStates;
+      this.carrierPre[0] = (cs[0].wheelOmega + cs[1].wheelOmega) * 0.5;
+      this.carrierPre[1] = (cs[2].wheelOmega + cs[3].wheelOmega) * 0.5;
+      this.staticLockMask = 0;
+      if (dtv.reflectedInertia > 0) this.engineBrakeTorques.fill(0);
+    }
+
     // ---------------- Esquinas ----------------
     for (let i = 0; i < 4; i++) {
       const c = this.corners[i];
@@ -1235,9 +1263,10 @@ export class Vehicle {
       // Reflected engine inertia (E2-S2 §3.4): the driven axle pair shares
       // `refl` by its torque share. The `refl > 0` guard keeps the legacy
       // path free of even the add, so legacy data stays bit-exact.
-      const refl = dtv.reflectedInertia;
+      const refl = reflWheel;
       const iw = refl > 0 ? c.wheelInertia + refl * (i < 2 ? frontShare : 1 - frontShare) * 0.5 : c.wheelInertia;
       const denom = 1 + (dt * slopeOmega * this.wheelRadius) / iw;
+      this.spinInertiaEff[i] = iw * denom;
       st.wheelOmega +=
         ((this.driveTorques[i] - fx * this.wheelRadius) / iw) * dt / denom;
       const engBrake = this.engineBrakeTorques[i];
@@ -1271,6 +1300,7 @@ export class Vehicle {
         brakeTorque < 1e-3
       ) {
         st.wheelOmega = vLong / this.wheelRadius;
+        this.staticLockMask |= 1 << i;
       }
 
       // --- aplicación de fuerzas al chasis ---
@@ -1303,6 +1333,10 @@ export class Vehicle {
         this.torqueAccum.add(this.tmpA.copy(this.armVec).cross(this.fLong));
       }
     }
+
+    // Kinematic open differentials first (they settle each carrier), then the
+    // centre lock couples the two carriers.
+    if (kinOpen) this.openDiffCarriers(dt, dtv.reflectedInertia, dtv.engineBrakeTorque, frontShare);
 
     // Centre lock (E2-S8 design §4.3): no centre differential in 4H/4L, so the
     // front and rear carrier speeds are projected onto their common,
@@ -1486,6 +1520,51 @@ export class Vehicle {
   }
 
   /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */
+  /**
+   * Kinematic open differential (E2-S8 T13b, ADR D29), after the spin
+   * integration and before the centre lock. An open diff with massless spider
+   * gears applies equal torque to both side shafts and ties the carrier speed
+   * to their mean. The corner loop integrated each wheel with its own inertia
+   * and the equal split (lock 0); here the axle's share of the reflected
+   * engine inertia `iC`, still turning at the start-of-step carrier speed
+   * `ωc⁰`, is coupled back through the spider gears. The coupling impulse `q`
+   * is the same on both side shafts (equal torque) and `−2q` on the carrier;
+   * each wheel responds with its effective spin inertia `J` (wheel inertia
+   * plus the tyre's implicit stiffness), so the constraint
+   * `ωc⁰ − 2q/iC = ω̄ + q·(1/J_L + 1/J_R)/2` gives `q`. A wheel that reacts
+   * nothing (small `J`) takes the carrier's motion and spins up (≈ 2× the
+   * carrier); the grip wheel gets ≈ the free wheel's reaction only, and a
+   * brake on the spinning wheel (brake LSD) raises what the grip wheel gets.
+   * The axle's engine-brake share `eb` (≤ 0) acts on the carrier before the
+   * coupling, opposing its rotation without reversing it.
+   * Axles without reflected inertia (undriven, declutched, shift cut) or with
+   * a static-friction-locked wheel are left as integrated.
+   */
+  private openDiffCarriers(dt: number, refl: number, engineBrake: number, frontShare: number): void {
+    if (refl <= 0) return;
+    const cs = this.cornerStates;
+    const jEff = this.spinInertiaEff;
+    const mask = this.staticLockMask;
+    for (let a = 0; a < 2; a++) {
+      const l = 2 * a;
+      const share = a === 0 ? frontShare : 1 - frontShare;
+      const iC = refl * share;
+      if (iC <= 0 || ((mask >> l) & 3) !== 0) continue;
+      let wc = this.carrierPre[a];
+      const eb = engineBrake * share;
+      if (eb < 0 && Math.abs(wc) > 1e-3) {
+        const dW = (-eb * dt) / iC;
+        wc -= Math.sign(wc) * Math.min(dW, Math.abs(wc));
+      }
+      const invL = 1 / jEff[l];
+      const invR = 1 / jEff[l + 1];
+      const wMean = (cs[l].wheelOmega + cs[l + 1].wheelOmega) * 0.5;
+      const q = (wc - wMean) / (2 / iC + (invL + invR) * 0.5);
+      cs[l].wheelOmega += q * invL;
+      cs[l + 1].wheelOmega += q * invR;
+    }
+  }
+
   /**
    * Centre-lock projection (E2-S8 design §4.3), after the spin integration.
    * Inertias as in the corner loop (reflected engine inertia by axle share).

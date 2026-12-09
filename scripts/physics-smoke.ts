@@ -3938,7 +3938,8 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
   // J10 (R41): cross-axle, 4L, partial throttle; TC on ≥ 3 m in 10 s, TC off < 0.3 m.
   {
     const cross = (tc: number): { dist: number; tcs: boolean } => {
-      const v = jimnyAt(TwistMuSampler(JM.wheelbase), 2, { aidTcs: tc });
+      // Diagonal wheels at μ 0: truly lifted wheels (ADR D31).
+      const v = jimnyAt(TwistMuSampler(JM.wheelbase, 0), 2, { aidTcs: tc });
       const z0 = v.position.z;
       let tcs = false;
       for (let i = 0; i < Math.round(10 / DT); i++) {
@@ -3951,13 +3952,10 @@ console.log('\n▶ E2-S8 T13: aids (J10, J17, J19–J23)');
     const off = cross(0);
     check('J10 cross-axle 4L, TC on (brake LSD): ≥ 3 m in 10 s (R41)', on.dist >= 3 && on.tcs,
       `${on.dist.toFixed(2)} m, TC ${on.tcs ? 'active' : 'idle'}`);
-    // BLOCKED (reported to the coordinator): `splitAxleTorqueInto` with
-    // lockFactor 0 is an equal-torque *source* — the grip wheel gets half the
-    // axle torque whatever the μ≈0 wheel can react — so the design §6.1
-    // "car sits" teeth cannot hold without a design change to the open
-    // differential. Printed, not asserted, until that decision is taken.
-    print(`  [MEAS OUT] J10 teeth: TC off with open differentials < 0.3 m in 10 s: ${off.dist.toFixed(3)} m ` +
-      '(BLOCKED: equal-torque open-diff model, needs a design decision)');
+    // Teeth (T13b, ADR D29): kinematic open differentials send the grip
+    // wheels only what the lifted wheels react, so with TC off the car sits.
+    check('J10 teeth: TC off with open differentials < 0.3 m in 10 s (R41)', Math.abs(off.dist) < 0.3,
+      `${off.dist.toFixed(3)} m`);
   }
 
   // J17 (R36): rollover guard with ESP on (skidpad, turning circle, sine with dwell).

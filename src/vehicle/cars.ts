@@ -77,6 +77,16 @@ export interface CarSuspensionData {
 export interface DifferentialSpec {
   front: number;
   rear: number;
+  /**
+   * Kinematic open differential (E2-S8 T13b, ADR D29): the engine and
+   * driveline inertia sits on each driven axle's carrier (the mean of its two
+   * wheel speeds) instead of on each wheel, so the left/right difference mode
+   * carries only the wheel inertia. Equal side-shaft torque then is limited by
+   * what the lower-reaction wheel resists: a free wheel spins up and the grip
+   * wheel gets ≈ 0 drive. Only meaningful with lock factors 0. Default false
+   * (legacy split, bit-exact).
+   */
+  kinematicOpen: boolean;
 }
 export interface TransferRange {
   ratio: number;
@@ -350,7 +360,7 @@ export const LEGACY_RIGID: { front: RigidAxleSpec | null; rear: RigidAxleSpec | 
 };
 
 /** The shared limited-slip lock factor (`splitAxleTorqueInto` default 0.35). */
-export const LEGACY_DIFF: DifferentialSpec = { front: 0.35, rear: 0.35 };
+export const LEGACY_DIFF: DifferentialSpec = { front: 0.35, rear: 0.35, kinematicOpen: false };
 
 /** Sprung-mass-only chassis translation. */
 export const LEGACY_CHASSIS: ChassisSpec = { translationalMass: 'sprung' };
@@ -1007,7 +1017,10 @@ export const CARS: Record<CarId, CarSpec> = {
     aids: {
       abs: { ...KWID_AIDS.abs }, // Kwid R23 behaviour in every mode (R40)
       // Brake LSD (R41, design §6.1): 1L wheel torque reaches ≈ 1 kN·m per wheel.
-      tcs: { ...KWID_AIDS.tcs, slip: 0.12, brakeGain: 6000, brakeMax: 1500 },
+      // brakeGain 2400 (ADR D32): with the kinematic open diff the spinning
+      // wheel's difference mode carries only its own inertia, so the explicit
+      // per-step loop gain brakeGain·dt·R/(I_w·vRef) must stay < 2 (6000 gave ≈ 4.8).
+      tcs: { ...KWID_AIDS.tcs, slip: 0.12, brakeGain: 2400, brakeMax: 1500 },
       esp: { ...KWID_AIDS.esp, muRef: 0.72 }, // measured limit (calibrated in T15)
       // Hold scaled to mass: 1095·g·0.45·0.3465 ≈ 1680 N·m (R43, design §6.4).
       hsa: { ...KWID_AIDS.hsa, holdTorque: 1700 },
@@ -1024,7 +1037,8 @@ export const CARS: Record<CarId, CarSpec> = {
         slipCap: 0.1,
       },
     },
-    differential: { front: 0, rear: 0 }, // open axle differentials (R23)
+    // Open axle differentials (R23), modelled kinematically (T13b, ADR D29).
+    differential: { front: 0, rear: 0, kinematicOpen: true },
     // Part-time transfer case (R12–R21): 2H / 4H 1.000 / 4L 2.002; 2H↔4H on the
     // fly below 100 km/h, 4L only stopped (< 1 km/h).
     transfer: {
