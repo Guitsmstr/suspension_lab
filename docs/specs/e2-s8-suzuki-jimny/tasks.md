@@ -72,7 +72,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W0
 
-- [ ] **T1 — Kwid golden on the unchanged tree** `[sonnet]`
+- [x] **T1 — Kwid golden on the unchanged tree** `[sonnet]` · `41f1f96`
   - Files:
     - `scripts/physics-smoke.ts`: extend `--capture-parity` to the Kwid, and add an assertion block that reads the new fixture;
     - `scripts/fixtures/e2s8-parity.ts` (new, generated): `E2S8_KWID_PARITY`.
@@ -90,7 +90,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W1
 
-- [ ] **T2 — Data model and legacy transcription** `[opus]`
+- [x] **T2 — Data model and legacy transcription** `[opus]` · `d96af7b`
   - Files:
     - `src/vehicle/cars.ts`: types `TravelSpec`, `RigidAxleSpec`, `DifferentialSpec`, `TransferSpec`, `EngineSpec.idleGovernor`, `TireSpec.surfaceGrip`, `AidsSpec.hdc`, `CarSpec.chassis`, `CarSpec.transfer`, `visual.blackRoof`, and the optional `EngineAudioSpec.synth` fields; exported `LEGACY_TRAVEL`, `LEGACY_RIGID`, `LEGACY_DIFF`;
     - `src/vehicle/suspension.ts`: export the travel constants so `LEGACY_TRAVEL` references the same numbers.
@@ -101,7 +101,7 @@ Rebase conflicts in those files are mechanical.
   - Evidence: parity line; `pnpm typecheck`.
   - Commit: `refactor(vehicle): per-car travel, rigid-axle, differential and transfer data with legacy values`
 
-- [x] **T3 [P] — Blender: procedural Jimny body** `[opus]`
+- [x] **T3 [P] — Blender: procedural Jimny body** `[opus]` · `65069c9`
   - Self-contained brief for a fresh agent with the Blender MCP. Start with `get_addon_status` and `get_scene_info`.
   - **Files:**
     - `scripts/jimny_build.py` (new, committed): deterministic. Run via `execute_blender_code` or `blender -b --python`, it wipes and rebuilds the scene from scratch.
@@ -188,7 +188,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W2
 
-- [ ] **T4 — Per-car travel, differential, surface grip and translational mass hooks** `[opus]`
+- [x] **T4 — Per-car travel, differential, surface grip and translational mass hooks** `[opus]` · `d0f9047`
   - Files:
     - `src/vehicle/vehicle.ts`: bake `diffFront`/`diffRear`, travel and capability booleans on `setCar`; pass `lockFactor` explicitly into the four `splitAxleTorqueInto` calls (`:830-860`); add the `surfaceGrip` μ branch (`:900-904`) and the `translationalMass` integration branch;
     - `src/vehicle/suspension.ts`: `stopForceFor(s, travel)`, same expression shape.
@@ -197,7 +197,7 @@ Rebase conflicts in those files are mechanical.
   - Parity: **parity line** (the critical one: legacy values must give bit-identical arithmetic). Also Layer A scan clean.
   - Commit: `refactor(vehicle): per-car differential lock, travel limits, surface grip and translational mass`
 
-- [ ] **T5 [P] — Audio: generalised synth spec and per-car wave cache** `[sonnet]`
+- [x] **T5 [P] — Audio: generalised synth spec and per-car wave cache** `[sonnet]` · `86d6f3e`
   - Files: `src/audio/gameAudio.ts` (read the optional synth fields with defaults equal to `FIRING_HARMONICS`, 1.15, 1/3, 600, 0.6, 3000 and 1; cold `Map` wave cache; `setPeriodicWave` on `setCar`; factor out `buildSynthChain(ctx: BaseAudioContext, spec, dest)`).
   - Work (design §7): the Kwid spec omits the new fields, so its per-frame values are the same doubles as today.
   - Covers: R57, R58 (mechanism).
@@ -207,7 +207,7 @@ Rebase conflicts in those files are mechanical.
     - the parity line holds (`gameAudio.update` stays in the Layer A regions).
   - Commit: `refactor(audio): data-driven synth harmonics, sub-order, filter and loop mix`
 
-- [x] **T6 [P] — Blender: A/T wheels and visible axles** `[opus]`
+- [x] **T6 [P] — Blender: A/T wheels and visible axles** `[opus]` · `96d93a4`
   - Self-contained brief for a fresh agent with the Blender MCP. It runs after T3, in the same Blender instance.
   - **Files:**
     - `scripts/jimny_wheels_build.py` (new, committed, deterministic);
@@ -266,7 +266,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W3
 
-- [ ] **T7 — Jimny roster entry and base data** `[opus]`
+- [x] **T7 — Jimny roster entry and base data** `[opus]` · `2ad63fd`
   - **Files:**
     - `src/vehicle/cars.ts`: `CarId` gets `'jimny'`; `CAR_ORDER` gets `'jimny'` last; the Jimny entry with the design §2.2 data for mass, geometry, wheels, engine curve (§4.1), gearbox, brakes, tyre, preset, `differential {0, 0}`, `hud`, `name`, `badge` and `blurb` (R61 Spanish copy), and `engineAudio` with the Kwid synth for now. For now it also has `rigid {null, null}`, `transfer null`, `aids` as the Kwid's with `hdc null`, and a `visual` placeholder `bodyBuilder: 'offroad'` with no `shellChain`.
     - `scripts/physics-smoke.ts`: the 3-car roster assertion (`:2013`) becomes 4.
@@ -280,7 +280,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W4
 
-- [ ] **T8 — Rigid-axle model** `[opus]`
+- [x] **T8 — Rigid-axle model** `[opus]` · `beea5c2`
   - **Files:**
     - `src/vehicle/vehicle.ts`: the `stepRigidAxles` pre-pass; per-corner scratch arrays; the `rigid` corner branch reusing `fTz`, `F_sus` and `groundY`; road-relative camber; the pivoting travel clamp; housing contacts and `applyObstacleContacts`;
     - `src/vehicle/cars.ts`: the Jimny `suspension` block with rigid, travel and kinematics data (§2.2), `chassisContacts` (§3.6) and `translationalMass 'total'`;
@@ -295,7 +295,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W5
 
-- [ ] **T9 — Transfer case, effective final drive and centre lock** `[opus]`
+- [x] **T9 — Transfer case, effective final drive and centre lock** `[opus]` · `2a5a65c`
   - **Files:**
     - `src/vehicle/vehicle.ts`: `transferMode`, `requestTransfer(mode): TransferResult`, the effective `frontShare`, the centre-lock projection after spin integration, mode reset on `setCar` and kept on `reset`;
     - `src/vehicle/drivetrain.ts`: `setTransfer(ratio, efficiency)`, cold;
@@ -328,7 +328,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W6
 
-- [ ] **T11 — 4L idle governor and engine braking** `[opus]`
+- [x] **T11 — 4L idle governor and engine braking** `[opus]` · `f458781`
   - **Files:**
     - `src/vehicle/drivetrain.ts`: the `driveIntent` latch and governor law, enabled only in 4L;
     - `src/vehicle/vehicle.ts`: pass mode, brake and reverse state;
@@ -340,7 +340,7 @@ Rebase conflicts in those files are mechanical.
   - **Parity:** the parity line (`idleGovernor === null` path untouched).
   - Commit: `feat(drivetrain): Jimny 4L idle governor with drive-intent latch`
 
-- [ ] **T12 [P] — Audio: Jimny inline-4 synth and spectral probe** `[sonnet]`
+- [x] **T12 [P] — Audio: Jimny inline-4 synth and spectral probe** `[sonnet]` · `04c38e5`
   - **Files:**
     - `src/vehicle/cars.ts`: the Jimny `engineAudio` block only (design §7 values: rate map rpm/1800, `loopMix` 0.55);
     - `src/main.ts`: `__sim.audioProbe(carId, rpm)`, test-only, using `buildSynthChain` on an `OfflineAudioContext`;
@@ -355,7 +355,7 @@ Rebase conflicts in those files are mechanical.
 
 ### W7
 
-- [ ] **T13 — Aids: brake LSD, ESP in 4L, HDC and hill hold** `[opus]`
+- [x] **T13 — Aids: brake LSD, ESP in 4L, HDC and hill hold** `[opus]` · `a28c694`
   - **Files:**
     - `src/vehicle/aids.ts`: `lowRange` flag, the TCS torque factor held at 1 in 4L when `tcsTorqueCutInLow` is false, the ESP skip and `espSuspended`, the HDC controller and its slip cap, `hdcActive` telemetry;
     - `src/vehicle/vehicle.ts`: `max(input.brake, hdcPedal)`, only when `hdcSpec !== null`;
@@ -369,6 +369,13 @@ Rebase conflicts in those files are mechanical.
   - Commit: `feat(aids): brake LSD, ESP suspension in low range and hill descent control`
 
 ### W8
+
+- [ ] **T13b — Kinematic open differential (Jimny-only, opt-in)** `[opus]`
+  - Added 2026-12-08 by stakeholder decision (ADR D29) after T13 found J10 (R41) blocked: with diff lock 0, `splitAxleTorqueInto` (`src/vehicle/drivetrain.ts`) gives each wheel half the axle torque whatever the opposite wheel can react, so with TCS off the Jimny drove 54.1 m with a diagonal pair at μ≈0 instead of sitting (< 0.3 m).
+  - Scope: a per-car opt-in data flag (e.g. `diff.kinematicOpen: true`, default false) for the Jimny's front and rear open axles. Model the open diff as a speed-sum constraint: both side shafts get the same torque, and that torque is limited by what the lower-reaction wheel resists (tire fx·R plus its spin inertia), so a free wheel spins up (≈2× carrier speed) and the grip wheel gets ≈0 drive. Keep it allocation-free and deterministic (fixed 1/300 s step, class scratch state), with no new per-step branching cost for cars without the flag. The centre lock (T9) and the brake LSD (T13) act on top: brake torque on the spinning wheel raises the reaction and so the torque sent to the grip wheel — that is how the brake LSD must rescue J10.
+  - Tests: the J10 teeth line becomes a real assertion (TCS off: displacement < 0.3 m; TCS on: passes as today, ≥ the spec's threshold). Re-run J7, J9, J17, J19–J23 and report any band moves for T15.
+  - Parity: Tesla, 4x4 and Kwid hashes bit-exact (24 sequences, Kwid 12 + K20 gauntlet, golden Δpos = 0), heap Δ = 0 B, K-snapshot 71/71 identical. `./scripts/validate.sh` green.
+  - **Covers:** R41, J10.
 
 - [ ] **T14 — Params, panel, HUD, `L` key and touch chip** `[sonnet]`
   - **Files:**
@@ -386,6 +393,7 @@ Rebase conflicts in those files are mechanical.
 ### W9
 
 - [ ] **T15 — Calibration against the J bands** `[opus]`
+  - Stakeholder resolution 2026-12-08 (ADR D30): the 40 % climb is required only in 4L; the 4H 40 % climb is printed as informational (`[MEAS]`), not asserted. No launch-rpm floor or clutch-slip model in this story (that stays in E2-S7). Also assert J19/J22 stopping distances (currently only printed, all in band), and record the 4H full-lock wind-up crawl (0.94 m/s) and the J20 4L 61° sideslip as calibration notes.
   - **Files:**
     - `src/vehicle/cars.ts`: Jimny data only;
     - `scripts/physics-smoke.ts`: tighten J3, J5, J9, J11–J16, J19 and J22 from "measured" to "asserted".

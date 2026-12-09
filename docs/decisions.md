@@ -130,3 +130,12 @@ The Jimny is an original model built procedurally in Blender through the MCP fro
 ## D28 — Visible rigid axles (render only) · 2026-12-08 · accepted
 
 Stakeholder resolution on the E2-S8 design: the Jimny draws its axle tubes and differential housings (`Axle_F`/`Axle_R` in `jimny_wheels.glb`, material `AxleBlack`). Each frame they are posed from the interpolated hub positions (midpoint plus roll angle), so heave and articulation are visible. The housing geometry matches the physics contact (`housingX`, `housingDrop`). The axle nodes are gated on `suspension.rigid`, so the other cars build nothing and pay no per-frame cost. The procedural fallback draws the same axles. The physics is unchanged. From E2-S8 design §9.5.
+
+## D29 — Kinematic open differential for the Jimny (opt-in) · 2026-12-08 · accepted
+
+T13 found that the shared torque split (`splitAxleTorqueInto`, lock 0) hands each wheel half the axle torque regardless of what the other wheel can react. A cross-axled Jimny with TCS off then drove 54.1 m instead of sitting, so J10/R41 could not pass and the brake LSD had nothing real to rescue. Stakeholder decision: model a real open differential (speed-sum constraint, equal side-shaft torque limited by the lower-reaction wheel) for the Jimny only, behind a per-car data flag that defaults off; Tesla, 4x4 and Kwid stay bit-exact. Rejected: relaxing J10 to informational (the Jimny would be more capable off-road than the real car). Implemented by new task T13b in `docs/specs/e2-s8-suzuki-jimny/tasks.md`.
+
+## D30 — 40 % climb required only in 4L · 2026-12-08 · accepted
+
+At 800 rpm the K15B gives about 88 N·m and there is no clutch-slip launch, so a 40 % climb from rest in 4H is out of reach (measured −57.5 m), while the design's 6.0 kN estimate assumed the 130 N·m peak. Stakeholder decision: the 40 % climb is asserted only in 4L (as a real driver would use it); 4H is printed as informational. Rejected for this story: a Jimny-only launch-rpm floor (it pre-empts E2-S7, launch rpm / clutch slip). Applied in T15.
+

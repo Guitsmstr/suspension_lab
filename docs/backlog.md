@@ -52,7 +52,9 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 
 - [ ] **E2-S8 · Suzuki Jimny (4th car)** · `in progress`
   - 2026-12-08: stakeholder asked for a 4x4 as close as possible to a Suzuki Jimny (JB74, 4th gen), built by an Opus 5.5 high-effort agent. Added as a 4th car; the existing `Todoterreno 4x4` and its parity stay untouched. Scope: visual + physics + sound (K15B 1.5 engine, 5-speed manual + low-range transfer, rigid axles, AT tires, 2.25 m wheelbase, HUD). Branch `feat/e2-s8-suzuki-jimny`. Artifacts: `docs/specs/e2-s8-suzuki-jimny/`.
-  - Next: E2-S6 Kwid rear visual polish (stakeholder chose repaint + new materials over retopology).
+  - Progress 2026-12-08: spec/design/tasks approved (`b96e72d`, `bc1f1f3`, `3fabc8f`; ADRs D21–D30). Done: T1–T9, T11–T13 (T3/T6 Blender scripts `scripts/jimny_build.py`, `scripts/jimny_wheels_build.py`; sources in `modeling/cars/jimny*.blend`, gitignored; trial GLBs 0.91 MB total). Parity at T13 HEAD: Tesla/4x4 24 sequences and Kwid 12 + K20 bit-exact, golden Δpos 0, heap Δ 0 B, K-snapshot 71/71, launch check clean.
+  - **Resume here (handoff for the next agent):** run the `sdd` flow from step 4 (implement) on branch `feat/e2-s8-suzuki-jimny`; read `docs/specs/e2-s8-suzuki-jimny/tasks.md` — unticked tasks in order: **T13b** (kinematic open diff, D29; unblocks J10), **T10** (export GLBs via `scripts/jimny_export.py`, fitted-shell loader, posed axles; Blender MCP may be unavailable — headless `blender -b --python` works; exporter must keep `Axle_*` on axle-centre origins; spare wheel gives 47.8° departure, consider a contact point), **T14** (panel/HUD/`L` key/touch chip; T13 already added `ParamSpec.capability` and HDC gating in `src/ui/panel.ts`), **T15** (calibration; D30), **T16**, **T17**, **T18** (validator, then stakeholder functional review incl. black-roof choice). Stakeholder wants Opus 5.5 high effort for the Jimny work.
+  - Next story after E2-S8: E2-S6 Kwid rear visual polish (stakeholder chose repaint + new materials over retopology).
 
 ## E3 — Technical debt (from the 2026-10-14 technical diagnosis · prioritized)
 
