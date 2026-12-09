@@ -51,10 +51,9 @@ HUB_H = 0.335  # hub height above the ground (loaded radius)
 TYRE_R = 0.3465  # 195/80 R15 unloaded radius
 TYRE_BEAD = 0.1905
 TYRE_W = 0.195
-OVH_F = 0.60
-OVH_R = 0.63
-Y_FRONT = FRONT_AXLE_Y - OVH_F  # -1.6125: front bumper face
-Y_REAR = REAR_AXLE_Y + OVH_R  # +1.8675: rear bumper face
+# The plate/lamp lenses stand proud of the bumper faces by 6 / 7 mm.
+Y_FRONT = FRONT_AXLE_Y - 0.600 + 0.006
+Y_REAR = REAR_AXLE_Y + 0.630 - 0.007
 FLARE_HW = 1.645 / 2  # width over the flares
 BODY_HW = 0.7375  # tub half-width (kei body, JB64 1.475 m)
 ROOF_H = 1.72
@@ -252,6 +251,9 @@ def offset_poly(pts, d):
     for i in range(n):
         (p, r), (q, s) = lines[i - 1], lines[i]
         den = r[0] * s[1] - r[1] * s[0]
+        if abs(den) < 1e-12:  # collinear station at the shoulder crease
+            out.append(q)
+            continue
         t = ((q[0] - p[0]) * s[1] - (q[1] - p[1]) * s[0]) / den
         out.append((p[0] + t * r[0], p[1] + t * r[1]))
     return out
@@ -448,20 +450,21 @@ def rear_pt(x, h, off):
     return (x, y_rear(h) + off, Z(h))
 
 
-def strip(fn, poly, half_w, off):
-    """Shut line: a thin ribbon along a (u, h) polyline."""
+def cut_seam(shells, fn, outline):
+    """Sweep a closed mitred cutter around the aperture. Boolean material
+    transfer gives both the 4 mm recessed floor and its returns black paint."""
+    outer = offset_poly(outline, 0.003)
+    inner = offset_poly(outline, -0.003)
     verts, faces = [], []
-    for (u0, h0), (u1, h1) in zip(poly[:-1], poly[1:]):
-        du, dh = u1 - u0, h1 - h0
-        ln = math.hypot(du, dh)
-        pu, ph = -dh / ln * half_w, du / ln * half_w
-        eu, eh = du / ln * half_w, dh / ln * half_w  # overlap the joints
-        q = [(u0 - eu + pu, h0 - eh + ph), (u1 + eu + pu, h1 + eh + ph),
-             (u1 + eu - pu, h1 + eh - ph), (u0 - eu - pu, h0 - eh - ph)]
-        base = len(verts)
-        verts += [fn(u, h, off) for u, h in q]
-        faces.append((base, base + 1, base + 2, base + 3))
-    return verts, faces
+    for i, (a, b) in enumerate(zip(outer, inner)):
+        for (u, h), depth in ((a, -0.004), (b, -0.004), (b, 0.012), (a, 0.012)):
+            verts.append(fn(u, h, depth))
+        j = (i + 1) % len(outline)
+        for k in range(4):
+            t = (k + 1) % 4
+            faces.append((4*i+k, 4*i+t, 4*j+t, 4*j+k))
+    for shell in shells:
+        boolean_cut(shell, [Part('ShutLineTool').add((verts, faces), 'Black').build()])
 
 
 def window(part_glass, part_trim, fn, pts, seal=0.014):
@@ -521,6 +524,16 @@ def build_body():
     assign_faces(bon, "Black", lambda p: p.normal.z < -0.25 and p.center.z < Z(1.035))
     set_smooth(bon, 35)
     objs.append(bon)
+    # Wing crowns flank the lid; the black channel sits below both top skins.
+    wings = Part('WingCrowns')
+    for sx in (-1, 1):
+        crown = [(-1.524, Z(0.982)), (-1.524, Z(1.078)), (-0.415, Z(1.112)), (-0.415, Z(1.01))]
+        wings.add(prism_x(crown, *sorted((sx*0.748, sx*0.775))), 'Paint')
+        channel = [(y, z-0.009) for y,z in crown]
+        wings.add(prism_x(channel, *sorted((sx*0.741, sx*0.749))), 'Black')
+    wing = wings.build()
+    bevel(wing, 0.005, 2, 30)
+    objs.append(wing)
 
     # --- Grille: black panel, five vertical slots, round headlamps -------
     gr = Part("Grille")
@@ -618,26 +631,38 @@ def build_body():
         quarter = [(0.705, 1.17), (1.55, 1.17), (1.588, 1.186), (1.604, 1.224),
                    (1.604, 1.581), (1.588, 1.619), (1.55, 1.635), (0.705, 1.635)]
         window(glass, trim, sp, quarter)
-        trim.add(quad_on(sp, [(0.58, 1.156), (0.71, 1.156), (0.71, 1.649), (0.58, 1.649)], 0.003), "Black")
-        # door shut line: sill, rear edge, front edge up the A-pillar
-        door = [(0.625, 1.66), (0.625, 0.47), (-0.37, 0.47), (-0.37, BELT_H)]
-        door += [(y_ws(h) + 0.012, h) for h in (BELT_H, 1.40, 1.66)]
-        trim.add(strip(sp, door, 0.003, 0.0015), "Black")
+        for y0, y1 in ((0.58, 0.622), (0.628, 0.71)):
+            trim.add(quad_on(sp, [(y0, 1.156), (y1, 1.156), (y1, 1.649), (y0, 1.649)], 0.003), 'Black')
+        # Trace the skin through the belt crease to the top of the window frame.
+        door = [(-0.34, 0.54), (0.595, 0.54), (0.625, 0.572),
+                (0.625, BELT_H), (0.625, 1.661), (y_ws(1.661)+0.048, 1.661),
+                (-0.325, BELT_H), (-0.365, 1.08), (-0.365, 0.57)]
+        cut_seam((tub, cab), sp, door)
+        for h in (0.70, 0.995):
+            trim.add(box(*sorted((sx*0.736, sx*0.746)), -0.389, -0.329, Z(h), Z(h+0.034)), 'Paint')
+            trim.add(box(*sorted((sx*0.745, sx*0.753)), -0.371, -0.358, Z(h-0.005), Z(h+0.039)), 'Black')
         # mirror, door handle
         trim.add(box(*sorted((sx * 0.73, sx * 0.80)), -0.29, -0.25, Z(1.16), Z(1.19)), "Black")
         trim.add(mirror_geometry(sx), "Black")
-        trim.add(box(*sorted((sx * 0.736, sx * 0.752)), 0.40, 0.53, Z(1.04), Z(1.07)), "Black")
+        # Bridge pull with a finger space, rather than a solid rectangular pad.
+        for y in (0.398, 0.51):
+            trim.add(box(*sorted((sx*0.735, sx*0.759)), y, y+0.02, Z(1.045), Z(1.069)), 'Black')
+        trim.add(box(*sorted((sx*0.755, sx*0.767)), 0.394, 0.535, Z(1.045), Z(1.07)), 'Black')
     # cowl and wipers
     trim.add(box(-0.70, 0.70, -0.41, -0.355, Z(1.105), Z(1.137)), "Black")
     for x0 in (-0.58, 0.02):
         trim.add(quad_on(ws_pt, [(x0, 1.175), (x0 + 0.52, 1.18), (x0 + 0.52, 1.192), (x0, 1.187)], 0.010), "Black")
     # tailgate: shut line, hinges on the right (-X), handle, spare bracket, rear wiper
-    gate = [(-0.68, 0.955), (0.68, 0.955), (0.68, 1.665), (-0.68, 1.665), (-0.68, 0.955)]
-    trim.add(strip(rear_pt, gate, 0.003, 0.0015), "Black")
+    gate = [(-0.625, 0.965), (0.625, 0.965), (0.661, 0.997), (0.661, BELT_H),
+            (0.642, 1.637), (0.615, 1.666), (-0.615, 1.666), (-0.642, 1.637),
+            (-0.661, BELT_H), (-0.661, 0.997)]
+    cut_seam((tub, cab), rear_pt, gate)
     for h0 in (1.02, 1.50):
         trim.add(box(-0.705, -0.635, 1.79, 1.835, Z(h0), Z(h0 + 0.08)), "Black")
     trim.add(box(0.47, 0.60, 1.79, 1.815, Z(1.10), Z(1.13)), "Black")
-    trim.add(box(-0.09, 0.09, 1.79, 1.875, Z(1.205), Z(1.285)), "Black")
+    # Broad carrier base visible below the tyre, with a neck into the spare.
+    trim.add(box(-0.085, 0.085, 1.799, 1.818, Z(0.879), Z(1.285)), 'Black')
+    trim.add(box(-0.09, 0.09, 1.808, 1.866, Z(1.205), Z(1.285)), 'Black')
     trim.add(quad_on(rear_pt, [(-0.02, 1.425), (0.36, 1.56), (0.36, 1.572), (-0.02, 1.437)], 0.012), "Black")
     objs.append(glass.build(recalc=False))
     objs.append(trim.build(recalc=False))
@@ -657,11 +682,11 @@ def build_body():
     objs.append(pl.build())
 
     # --- Spare wheel on the side-hinged tailgate, with a half cover --------
-    # Centre 0.1175 m behind the tailgate skin (2 cm gap to the door): the
-    # rear-most tread lands at y = 2.015, giving 3.65 m with the spare (R48
-    # 3.645) and keeping the spare above the 49 deg departure line (design
-    # 9.2 item 1; T10 decision: geometry, not an extra physics contact).
-    sc = (0.0, 1.9175, Z(1.245))
+    # Cover, not tread, defines the rear extremity (+118 mm from centre).
+    sc = (0.0, Y_FRONT - 0.006 + 3.645 - 0.118, Z(1.245))
+    carrier = Part('SpareHub').add(revolve_y([(0.0, -0.06), (0.105, -0.06),
+        (0.11, 0.053), (0.195, 0.065), (0.195, 0.075), (0.0, 0.075)], 32, sc), 'Black')
+    objs.append(carrier.build())
     spare = Part("Spare").add(tyre_geometry(sc), "Tyre").build()
     set_smooth(spare, 40)
     objs.append(spare)
