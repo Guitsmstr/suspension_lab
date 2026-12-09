@@ -207,7 +207,7 @@ Rebase conflicts in those files are mechanical.
     - the parity line holds (`gameAudio.update` stays in the Layer A regions).
   - Commit: `refactor(audio): data-driven synth harmonics, sub-order, filter and loop mix`
 
-- [ ] **T6 [P] — Blender: A/T wheels and visible axles** `[opus]`
+- [x] **T6 [P] — Blender: A/T wheels and visible axles** `[opus]`
   - Self-contained brief for a fresh agent with the Blender MCP. It runs after T3, in the same Blender instance.
   - **Files:**
     - `scripts/jimny_wheels_build.py` (new, committed, deterministic);
@@ -243,6 +243,26 @@ Rebase conflicts in those files are mechanical.
   - Covers: R26 (visual), R49 cue 10, R50, D28 (geometry).
   - **Evidence:** a background read-back quoted (hub positions, radii, width, triangle counts per node, material lists, housing-bottom offset), the trial-export size and the `look` set.
   - Commit: `feat(assets): procedural Jimny A/T wheels and rigid-axle meshes`
+  - Evidence (2026-12-08):
+    - Tooling: the build ran headless, as in T3 (the MCP was unreachable): `Blender 5.0.1 -b --factory-startup --python scripts/jimny_wheels_build.py -- --blend modeling/cars/jimny_wheels.blend --export <scratchpad>/jimny_wheels_trial.glb`. The tyre comes from the shared `tyre_geometry` in `scripts/jimny_build.py`, and the spare uses the same builder. The `LEEME_wheels` text and an embedded copy of the script are in the blend.
+    - Blend frame: X length (+X forward), Y width (+Y = the car's left), Z up, origin at the CoM, ground z −0.65, axles along Y.
+    - Background read-back of the saved file (`-b modeling/cars/jimny_wheels.blend --python scripts/jimny_wheels_build.py -- --readback --fit modeling/cars/jimny.blend`):
+      - `READBACK Wheel_FL  origin (1.0125, 0.7, -0.315)  Rmax 0.3465  Rmin 0.1905  width 0.1950  tris  3384  mats ['Tyre']`. FR, RL and RR are identical at (1.0125, −0.7), (−1.2375, ±0.7), all at z −0.315.
+      - `READBACK Hub_FL    origin (1.0125, 0.7, -0.315)  Rmax 0.1905  Rmin 0.0000  width 0.1540  tris  1268  mats ['Rim']`. The rim's max radius equals the bead.
+      - `READBACK Hub_FL face towards -Y (inward)`, `Hub_FR face towards +Y (inward)` (RL and RR the same). This is the Kwid convention: the loader flips the face outward.
+      - `READBACK Axle_F    origin (1.0125, 0.0, -0.315)  span y -0.6650..0.6650  bottom 0.1250 below centre (at y 0.120)  ground clearance 0.2100  tris   708  mats ['AxleBlack']`.
+      - `READBACK Axle_R    origin (-1.2375, 0.0, -0.315)  span y -0.6650..0.6650  bottom 0.1250 below centre (at y 0.000)  ground clearance 0.2100  tris   708  mats ['AxleBlack']`.
+      - `READBACK total tris 20024`, so a wheel is 4652 triangles (≤ 8 k).
+    - Wheel: a 195/80 R15 A/T tyre with two staggered rows of centre blocks (32 pitches) and alternating long/short shoulder lugs that wrap onto the tall sidewall. No sidewall lettering. The steel wheel has a stamped disc with six through-vents (the brake drum shows through), a hub boss and five lug nuts on the 139.7 mm PCD.
+    - Axles: the tube (r 0.04 front / 0.045 rear) runs to |y| 0.635, then the knuckle or axle end and a drum/backing plate reach |y| 0.665, inside the rim cavity. The housing is a squashed sphere with a cover (the front faces forward, the rear backwards), a pinion snout and a yoke flange. `housingX` is lateral (design §2.1), so the front housing sits at +Y 0.12 here (the car's left, = game +X).
+    - Fit check against the T3 body (loaded and rotated into this frame, not saved):
+      - `READBACK FIT FL bump 0.100: min body radius in tyre band 0.4000  clearance 0.0535  arch top above tyre top 0.0535  tyre outer |y| 0.7975 vs flare 0.8225`;
+      - `READBACK FIT RL bump 0.110: min body radius in tyre band 0.3900  clearance 0.0435 ...` (FR and RR the same).
+      
+      Every clearance is ≥ 0.025, and each tyre's outer face is inside the flare.
+    - Trial export (scratchpad; default settings as in `kwid_wheels_export.py`): `jimny_wheels_trial.glb 580660 bytes` (≤ 0.6 MB), materials `['Tyre', 'Rim', 'AxleBlack']`, no images. With the body's 333 916 B the total is 914 576 B (≤ 1.6 MB).
+    - Look set (headless EEVEE renders, scratchpad only, with rims rotated 180° to emulate the loader's flip): one wheel from the front, the tread and ¾; the car with wheels and axles from front ¾, rear ¾, side, a low side camera, a low rear camera and from below. The tube visibly reaches both hubs, and the housings read as differential pumpkins.
+    - For T10: `kwid_wheels_export.py` exports only `Wheel_*`/`Hub_*`; `jimny_export.py` must also keep `Axle_F`/`Axle_R` with their origin on the axle centre, not re-centred on the bounding box (the housing makes the box asymmetric).
 
 ### W3
 
