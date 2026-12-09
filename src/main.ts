@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { Input } from './input';
 import { ParamStore } from './vehicle/params';
 import { CARS, CAR_ORDER, type CarId } from './vehicle/cars';
-import { Vehicle } from './vehicle/vehicle';
+import { Vehicle, type TransferMode } from './vehicle/vehicle';
 import { Terrain } from './world/terrain';
 import { buildEnvironment, followSun } from './world/environment';
 import { buildScenery, type SceneryHandle } from './world/scenery';
@@ -74,7 +74,7 @@ export interface SimDebug {
    * as `tracks()`: registered `els` keys plus sensor/tilt gating state.
    * Assigned after the touch controls are constructed; never read per frame.
    */
-  touch?: () => { keys: string[]; hasSensor: boolean; tiltOn: boolean };
+  touch?: () => { keys: string[]; hasSensor: boolean; tiltOn: boolean; transfer: boolean };
   /**
    * Cold audio-boot oracle for E2E only (`page.evaluate`), never per frame
    * (E3-S4 `tracks()` precedent: allocates per call). `firstFrameAt` uses
@@ -352,6 +352,47 @@ async function boot(): Promise<void> {
     panel.setCameraLabel(cameraRig.modeLabel);
     panel.syncFromStore();
 
+    // ---------------- Transfer case (E2-S8 R15–R19, design §8.2) ----------------
+    // Cold paths only (key, touch chip, panel selector). The physics never reads
+    // `P.transferMode`: every change goes through `Vehicle.requestTransfer`.
+    const TRANSFER_LABELS = ['2H', '4H', '4L'] as const;
+    const NOTICE_TRANSFER_4WD = 'Reduce a menos de 100 km/h para cambiar la tracción';
+    const NOTICE_TRANSFER_LOW = 'Detén el vehículo para engranar o soltar la reductora (4L)';
+    /** Touch controls, assigned once they are built (after the first `applyCar`). */
+    let touchControls: TouchControls | null = null;
+    /** Echo guard: writing the mode back into the store must not re-request it. */
+    let transferEcho = false;
+    /** Mirrors the engaged mode into the store, the panel selector and the touch chip. */
+    const syncTransfer = (): void => {
+      const mode = vehicle.transferMode;
+      transferEcho = true;
+      params.set('transferMode', mode);
+      transferEcho = false;
+      panel.syncFromStore();
+      touchControls?.setTransferLabel(TRANSFER_LABELS[mode]);
+    };
+    /** Requests a mode; a refusal shows the R15/R16 notice and leaves the mode. */
+    const requestTransferMode = (mode: TransferMode): void => {
+      const res = vehicle.requestTransfer(mode);
+      if (res === 'refused-speed-4wd') panel.showNotice(NOTICE_TRANSFER_4WD);
+      else if (res === 'refused-speed-low') panel.showNotice(NOTICE_TRANSFER_LOW);
+      syncTransfer();
+    };
+    /** `L` key and touch chip: 2H → 4H → 4L → 2H; no effect without a transfer case (R17). */
+    const cycleTransfer = (): void => {
+      if (vehicle.transfer === null) return;
+      requestTransferMode(((vehicle.transferMode + 1) % 3) as TransferMode);
+    };
+    // Panel selector: the store change is routed through `requestTransfer`.
+    params.onChange((key, value) => {
+      if (key !== 'transferMode' || transferEcho) return;
+      if (vehicle.transfer === null) {
+        syncTransfer();
+        return;
+      }
+      requestTransferMode(Math.max(0, Math.min(2, Math.round(value))) as TransferMode);
+    });
+
     // ---------------- Garaje y circuitos ----------------
     const trackBadge = document.getElementById('track-badge');
     const carBadge = document.getElementById('car-badge');
@@ -417,6 +458,9 @@ async function boot(): Promise<void> {
         params.applyPreset(spec.preset);
         panel.syncFromStore();
         panel.setCar(spec);
+        // A car selection starts in 2H (R19): store, selector and chip follow.
+        touchControls?.setCapabilities({ transfer: spec.transfer !== null });
+        syncTransfer();
         panel.setRideModel(
           vehicle.sprungMassFront,
           vehicle.sprungMassRear,
@@ -582,7 +626,11 @@ async function boot(): Promise<void> {
         panel.setCameraLabel(cameraRig.nextMode());
         menu.refresh(carId, trackId, cameraRig.mode);
       },
+      onTransfer: () => cycleTransfer(),
     });
+    touchControls = touch;
+    touch.setCapabilities({ transfer: CARS[carId].transfer !== null });
+    syncTransfer();
     touchDrive = touch.isTouch;
     if (touch.isTouch) {
       while (cameraRig.mode !== 'chase') cameraRig.nextMode();
@@ -596,6 +644,7 @@ async function boot(): Promise<void> {
         keys: touch.controlKeys(),
         hasSensor: touch.hasSensor,
         tiltOn: touch.tiltEnabled,
+        transfer: touch.capabilities.transfer,
       });
     }
 
@@ -623,6 +672,7 @@ async function boot(): Promise<void> {
         if (input.consumePress('KeyH')) helpEl?.classList.toggle('hidden');
         if (input.consumePress('KeyT')) cycleTrack();
         if (input.consumePress('KeyV')) cycleCar();
+        if (input.consumePress('KeyL')) cycleTransfer();
         if (input.consumePress('KeyO')) panel.toggleCollapsed();
         if (input.consumePress('KeyN')) panel.setSoundLabel(!audio.toggleMuted());
         if (input.consumePress('KeyM')) {

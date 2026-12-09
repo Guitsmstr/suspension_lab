@@ -319,6 +319,18 @@
         color: var(--accent-2);
       }
 
+      /* Select control (E2-S8 "Tracción" selector). */
+      .param select {
+        width: 100%;
+        padding: 4px 6px;
+        border-radius: 6px;
+        border: 1px solid var(--panel-border);
+        background: rgba(18, 24, 33, 0.85);
+        color: var(--text);
+        font: inherit;
+        font-size: 11.5px;
+      }
+
       input[type='range'] {
         -webkit-appearance: none;
         appearance: none;
@@ -570,6 +582,26 @@
         z-index: 12;
       }
 
+      /* Transient transfer notice (E2-S8 R15/R16): top-centre, clear of the badges. */
+      #hud-notice {
+        position: fixed;
+        top: 122px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(18, 24, 33, 0.9);
+        border: 1px solid rgba(255, 196, 77, 0.55);
+        border-radius: 12px;
+        padding: 7px 16px;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.2px;
+        color: var(--text);
+        max-width: 340px;
+        text-align: center;
+        pointer-events: none;
+        z-index: 12;
+      }
+
       /* ---------- Minimapa ---------- */
       #minimap {
         position: fixed;
@@ -669,6 +701,23 @@
 
       #hud .aids span {
         visibility: hidden;
+      }
+
+      /* Transfer mode badge next to the gear (E2-S8 R18). */
+      #hud .gear .transfer {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 0 7px;
+        border-radius: 6px;
+        font-size: 0.72em;
+        font-weight: 700;
+        vertical-align: middle;
+        color: var(--accent-2);
+        border: 1px solid currentColor;
+      }
+
+      #hud .gear .transfer[hidden] {
+        display: none;
       }
 
       body.touch #hud .aids {
@@ -910,6 +959,13 @@
         font-size: 11px;
       }
 
+      /* Phone: below the HUD and the minimap, far from the touch controls. */
+      body.touch #hud-notice {
+        top: 214px;
+        max-width: min(300px, calc(100vw - 24px));
+        font-size: 11px;
+      }
+
       body.touch #countdown {
         font-size: 64px;
       }
@@ -1103,15 +1159,16 @@
 
     <div id="hud">
       <div class="speed"><span id="speed">0</span> <small>km/h</small></div>
-      <div class="gear">MARCHA <b id="gear">1</b> · <span id="rpm">900</span> rpm</div>
+      <div class="gear">MARCHA <b id="gear">1</b> <span id="transfer" class="transfer" hidden>2H</span> · <span id="rpm">900</span> rpm</div>
       <div class="rpm-bar"><div class="fill" id="rpm-fill"></div><div class="redline" id="rpm-redline"></div></div>
-      <div class="aids" id="aids"><span id="aid-abs">ABS</span><span id="aid-tc">TC</span><span id="aid-esp">ESP</span></div>
+      <div class="aids" id="aids"><span id="aid-abs">ABS</span><span id="aid-tc">TC</span><span id="aid-esp">ESP</span><span id="aid-hdc">HDC</span><span id="aid-espoff">ESP OFF</span></div>
       <div class="lap"><span id="lap-count">V0</span> · <span id="lap-time">0:00.0</span></div>
       <div class="lap-sub">última <span id="lap-last">—</span> · mejor <span id="lap-best">—</span></div>
       <div class="surface" id="surface">🛣 asfalto</div>
     </div>
 
     <div id="race-warn" hidden></div>
+    <div id="hud-notice" role="status" aria-live="polite" hidden></div>
     <div id="countdown" hidden></div>
 
     <div id="track-badge">🏁 Mónaco GP · asfalto</div>
@@ -1175,6 +1232,7 @@
       <b>W</b>/<b>↑</b> acelerar &nbsp; <b>S</b>/<b>↓</b> frenar · atrás &nbsp; <b>A</b> <b>D</b>/<b>←</b> <b>→</b> girar<br />
       <b>SPACE</b> freno de mano &nbsp; <b>SHIFT</b> modo prueba (+25 % dirección) &nbsp; <b>R</b> reiniciar &nbsp; <b>C</b> cámara &nbsp; <b>P</b> pausa<br />
       <b>T</b> circuito &nbsp; <b>V</b> coche &nbsp; <b>M</b> menú &nbsp; <b>O</b> contraer panel &nbsp; <b>N</b> sonido<br />
+      <b>L</b> — tracción 2H / 4H / 4L<br />
       Arrastra con el ratón para orbitar · rueda para zoom
     </div>
 
