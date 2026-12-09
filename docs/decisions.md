@@ -197,3 +197,7 @@ The stakeholder asked for clearly readable JB74 side doors and tailgate plus a d
 ## D44 — E2-S11 Jimny accessories: spec-only SDD for a visual-only asset pass · 2026-12-09 · accepted
 
 The stakeholder asked for the accessories a Jimny usually carries, and chose all four offered sets: rear ladder + roof rack, snorkel, side steps + mud flaps, and a front bar with tow hooks and auxiliary lamps. The change is visual only (build script and GLB). As with D43, the stakeholder approved the spec `docs/specs/e2-s11-jimny-accessories/spec.md` and waived the design and tasks gates. The accessories must keep the visual approach (≥ 37°), breakover (≥ 28°) and departure (≥ 49°) angles, so they do not visibly clip terrain that the unchanged physics contacts clear.
+
+## D45 — Jimny rear ladder on the right side (stakeholder correction) · 2026-12-09 · accepted
+
+The stakeholder corrected E2-S11 R1: mount the ladder on the fixed right rear quarter (−X when looking forward from behind). Both feet stay forward of the tailgate and the rails return to the right rack perimeter. This keeps the hinges, lamps and spare clear without moving them.
