@@ -1,4 +1,5 @@
-import { buildCocoraGround, type CocoraGroundTile } from '../src/world/cocora/groundMesh';
+import type { Mesh } from 'three';
+import { buildCocoraGround, buildCocoraGroundChunks, type CocoraGroundTile } from '../src/world/cocora/groundMesh';
 import { COCORA_SECTIONS, ROUTE_LENGTH, routePoint } from '../src/world/cocora/route';
 import type { CocoraTerrain } from '../src/world/cocora/terrain';
 
@@ -36,6 +37,28 @@ function triangleHeight(tile: CocoraGroundTile, x: number, z: number): number {
 
 export function checkCocoraMesh(trail: CocoraTerrain, report: (name: string, pass: boolean, details: string) => void): void {
   const tiles = buildCocoraGround(trail);
+  const chunks = buildCocoraGroundChunks(tiles).children as Mesh[];
+  const axis = Math.sqrt(tiles.length);
+  let unchanged = true, chunk = 0, triangles = 0;
+  for (let z = 0; z < axis; z += 2) for (let x = 0; x < axis; x += 2) {
+    const merged = chunks[chunk++].geometry;
+    const mergedPos = merged.getAttribute('position').array;
+    const mergedIndex = merged.getIndex()!.array;
+    let vertices = 0, indices = 0;
+    for (let j = z; j < Math.min(z + 2, axis); j++) for (let i = x; i < Math.min(x + 2, axis); i++) {
+      const tile = tiles[j * axis + i].mesh.geometry;
+      const pos = tile.getAttribute('position').array, index = tile.getIndex()!.array;
+      for (let k = 0; k < pos.length; k++) if (pos[k] !== mergedPos[vertices * 3 + k]) unchanged = false;
+      for (let k = 0; k < index.length; k++) if (index[k] + vertices !== mergedIndex[indices + k]) unchanged = false;
+      vertices += pos.length / 3;
+      indices += index.length;
+    }
+    unchanged &&= vertices * 3 === mergedPos.length && indices === mergedIndex.length;
+    triangles += indices / 3;
+  }
+  report('Cocora render chunks preserve all sampled vertices and triangle winding',
+    unchanged && chunk === chunks.length && chunks.length < tiles.length && triangles > 0,
+    `${triangles} triangles; ${tiles.length} tiles → ${chunks.length} draw batches in both tiers`);
   let n = 0, invalid = 0, error = 0, atX = 0, atZ = 0, seams = 0, seamError = 0, section = -1;
   const worstSection = new Float64Array(COCORA_SECTIONS.length);
   const p = { x: 0, z: 0, yaw: 0, halfWidth: 0 };

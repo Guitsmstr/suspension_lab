@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { ObstacleField } from '../obstacles';
-import { buildCocoraGround } from './groundMesh';
+import { buildCocoraGround, buildCocoraGroundChunks } from './groundMesh';
 import { buildCocoraScenery } from './scenery';
+import { buildCocoraShafts } from './shafts';
 import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, ROUTE_LENGTH, routePoint } from './route';
 import { CocoraTerrain } from './terrain';
 
@@ -14,13 +15,13 @@ export class CocoraWorld {
   readonly route = Array.from({ length: Math.ceil(ROUTE_LENGTH / 0.5) + 1 }, (_, i) =>
     routePoint(i * 0.5, 0, { x: 0, z: 0, yaw: 0, halfWidth: 0 }));
 
-  constructor() {
+  constructor(readonly reduced: boolean, sunDirection: THREE.Vector3) {
     this.group.name = 'cocora-world';
     this.group.visible = false;
-    for (const tile of buildCocoraGround(this.terrain)) this.group.add(tile.mesh);
+    this.group.add(buildCocoraGroundChunks(buildCocoraGround(this.terrain)));
     this.group.add(buildSectionMarkers(this.terrain));
-    const reduced = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
     this.group.add(buildCocoraScenery(this.terrain, reduced));
+    if (!reduced) this.group.add(buildCocoraShafts(sunDirection));
   }
 }
 

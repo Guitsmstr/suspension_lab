@@ -14,6 +14,7 @@ import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, preview } from 'vite';
+import { renderedFrame, reviewCocora } from './cocora-views.mjs';
 
 async function startPreview() {
   const outDir = mkdtempSync(join(tmpdir(), 'susplab-launch-'));
@@ -925,6 +926,11 @@ await switchCar('jimny');
   await page.locator('#btn-drive').click();
   await page.waitForFunction((old) => window.__sim.world().smallMesh !== old, smallBefore.smallMesh);
   const entered = await snap();
+  const initialCalls = await renderedFrame(page);
+  check('Cocora desktop: fog and full quality active with the Jimny', await page.evaluate(() => window.__sim.carVisual.carId) === 'jimny'
+    && entered.trailScenery?.shafts && !entered.trailScenery.reduced && entered.trailScenery.instances > 600
+    && entered.shadows && entered.contours && entered.dpr === smallBefore.dpr && entered.fog > smallBefore.fog && entered.fogColor !== smallBefore.fogColor,
+    `instances=${entered.trailScenery?.instances}; shafts=${entered.trailScenery?.shafts}; shadows=${entered.shadows}; DPR=${entered.dpr}`);
   check('Cocora: selección atómica; el refresco diferido no muestra terreno ajeno',
     entered.mode === 'cocora' && entered.visible.join() === 'cocora' && entered.trailSampler && entered.bound === 110
     && entered.far === 350 && entered.smallMesh !== smallBefore.smallMesh && entered.rough === nextRoughness
@@ -991,7 +997,8 @@ await switchCar('jimny');
   check('Cocora: caída y estado no finito cuentan un reinicio cada uno',
     (await snap()).trial.resets === 2);
 
-  let repeated = true;
+  let repeated = true, qualityRestored = true;
+  const revisitCalls = [];
   let trailGroup = entered.trailGroup;
   for (let i = 0; i < 2; i++) {
     await select('nurburgring');
@@ -1007,7 +1014,17 @@ await switchCar('jimny');
     repeated &&= visit.visible.join() === 'cocora' && visit.trailGroup === trailGroup && visit.trailMeshes === entered.trailMeshes
       && visit.trial.resets === 0 && visit.openMap && visit.lapHidden;
     trailGroup = visit.trailGroup;
+    qualityRestored &&= [ring, small].every((s) => s.dpr === smallBefore.dpr && s.shadows === smallBefore.shadows
+      && s.fogColor === smallBefore.fogColor)
+      && JSON.stringify(visit.trailScenery) === JSON.stringify(entered.trailScenery);
+    revisitCalls.push(await renderedFrame(page));
   }
+  const views = await reviewCocora(page, check, COCORA_SHOTS);
+  const desktopCounts = [initialCalls, driven.drawCalls, ...revisitCalls, ...views];
+  check('Cocora desktop: Jimny draw calls including shadows stay within 180 on first and repeat visits',
+    desktopCounts.every((calls) => calls > 0 && calls <= 180),
+    `first/drive=${initialCalls}/${driven.drawCalls}; revisits=${revisitCalls.join('/')}; staged views=${views.join('/')}; max=${Math.max(...desktopCounts)}/180`);
+  check('Cocora desktop: normal fog, shadows and DPR restored on ring and small worlds', qualityRestored);
   await select('monaco');
   check('Cocora: pequeño → trocha → anillo → pequeño, dos ciclos sin fugas', repeated,
     `mismo grupo=${trailGroup === entered.trailGroup} · ${entered.trailMeshes} nodos reutilizados`);

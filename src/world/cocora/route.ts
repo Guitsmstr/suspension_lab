@@ -64,7 +64,7 @@ export const COCORA_TRACK = {
   surface: 'tierra', inspiration: 'Valle de Cocora, Quindío', description: 'Siete tramos entre barro, rocas y un vado.',
   category: 'Prueba de habilidad', width: 4.2, lengthMeters: ROUTE_LENGTH,
 } as const;
-export const COCORA_VIEW = { far: 350, fogDensity: 0.011, fogColor: 0xb9cec5, mobileDpr: 1.25 } as const;
+export const COCORA_VIEW = { far: 350, fogDensity: 0.013, fogColor: 0xbcd3c9, mobileDpr: 1.25 } as const;
 // Cartesian sample bands meet on the same coordinates on every tile. Dense
 // bands cover authored high-curvature ruts, rock, logs and the ford shore.
 export const COCORA_MESH = {

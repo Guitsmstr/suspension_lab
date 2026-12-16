@@ -75,7 +75,9 @@ export interface SimDebug {
    */
   tracks: () => Array<{ id: TrackId; badge: string; surface: TrackSurface }>;
   world: () => {
-    mode: WorldId; visible: WorldId[]; bound: number; dpr: number; shadows: boolean; fog: number;
+    mode: WorldId; visible: WorldId[]; bound: number; dpr: number; shadows: boolean; fog: number; fogColor: number;
+    drawCalls: number; contours: boolean;
+    trailScenery: { reduced: boolean; instances: number; shafts: boolean } | null;
     smallMesh: number; trailGroup: number | null; trailMeshes: number; trailMarkers: number; trailSampler: boolean; trailQueries: number;
     trial: { cleared: number; clean: number; stuck: number; resets: number; points: number } | null;
   };
@@ -462,7 +464,7 @@ async function boot(): Promise<void> {
       const isRing = id === RING_TRACK_ID;
       const isTrail = id === COCORA_TRACK_ID;
       if (isTrail && !cocora) {
-        cocora = new CocoraWorld();
+        cocora = new CocoraWorld(touchDrive, env.sunDirection);
         scene.add(cocora.group);
       }
       const trail = isTrail ? cocora : null;
@@ -484,7 +486,8 @@ async function boot(): Promise<void> {
       fog.density = isTrail ? COCORA_VIEW.fogDensity : isRing ? 0.0006 : 0.0015;
       if (isTrail) fog.color.setHex(COCORA_VIEW.fogColor);
       else fog.color.copy(retainedFogColor);
-      renderer.shadowMap.enabled = env.sun.castShadow = !(isTrail && touchDrive);
+      renderer.shadowMap.enabled = env.sun.castShadow = !trail?.reduced;
+      car.setContoursVisible(!trail?.reduced);
       setPixelRatio();
       const def = TRACKS[id];
       // La Barranquilla va casi lisa por defecto; el usuario puede retocarla
@@ -551,6 +554,7 @@ async function boot(): Promise<void> {
         const next = await CarVisual.create(carId);
         if (gen !== carGen) return; // obsoleto: otro cambio lo superó
         car = next;
+        car.setContoursVisible(!(activeWorld === 'cocora' && touchDrive));
         scene.add(car.group);
         carMounted = true;
         // A world switch already spawned the new car; the async visual mount
@@ -617,10 +621,19 @@ async function boot(): Promise<void> {
           || Array.from(tracks.values()).some((handle) => handle.group.visible)) visible.push('small');
         if (ring.group.visible) visible.push('ring');
         if (cocora?.group.visible) visible.push('cocora');
+        let trailNodes = 0;
+        cocora?.group.traverse(() => { trailNodes++; });
         return {
           mode: activeWorld, visible, bound: activeBound, dpr: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled,
-          fog: fog.density, smallMesh: terrainMesh.id, trailGroup: cocora?.group.id ?? null,
-          trailMeshes: cocora?.group.children.length ?? 0,
+          fog: fog.density, fogColor: fog.color.getHex(), smallMesh: terrainMesh.id, trailGroup: cocora?.group.id ?? null,
+          drawCalls: renderer.info.render.calls, contours: car.contoursVisible,
+          trailScenery: cocora ? {
+            reduced: cocora.reduced,
+            instances: cocora.group.getObjectByName('cocora-scenery')?.children.reduce((n, obj) =>
+              n + (obj instanceof THREE.InstancedMesh ? obj.count : 0), 0) ?? 0,
+            shafts: !!cocora.group.getObjectByName('cocora-sun-shafts'),
+          } : null,
+          trailMeshes: cocora ? trailNodes - 1 : 0,
           trailMarkers: cocora?.group.getObjectByName('cocora-section-markers')?.children.filter((o) => o.name.startsWith('cocora-board-')).length ?? 0,
           trailSampler: !!worldTerrain.trailSurfaceInfoAt && worldObstacles.cocora === cocora?.obstacles,
           trailQueries: cocora?.terrain.queries ?? 0,

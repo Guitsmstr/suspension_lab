@@ -2,6 +2,7 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { renderedFrame, reviewCocora } from './cocora-views.mjs';
 
 const COCORA_SHOTS = process.env.COCORA_SHOTS ?? '.launch';
 const URL = process.env.LAUNCH_URL ?? 'http://127.0.0.1:5173';
@@ -312,6 +313,12 @@ const browser = await chromium.launch({
   check('móvil Cocora: disponible en el menú de tierra', trail?.surface === 'tierra');
   await enter(trail.id);
   const visit = await page.evaluate(() => window.__sim.world());
+  const initialCalls = await renderedFrame(page);
+  check('Cocora mobile: fog and reduced scenery active with the Jimny',
+    await page.evaluate(() => window.__sim.carVisual.carId) === 'jimny' && visit.trailScenery?.reduced
+    && !visit.contours && !visit.trailScenery.shafts && visit.trailScenery.instances > 0 && visit.trailScenery.instances < 400
+    && visit.fog > legacy.fog && visit.fogColor !== legacy.fogColor,
+    `instances=${visit.trailScenery?.instances}; shafts=${visit.trailScenery?.shafts}; fog=${visit.fog}`);
   check('móvil Cocora: calidad reducida, física aislada y prueba nueva',
     visit.dpr === 1.25 && legacy.dpr > visit.dpr && !visit.shadows && visit.trailSampler
     && visit.visible.join() === 'cocora' && visit.trial.resets === 0 && visit.trailMarkers === 7,
@@ -329,6 +336,7 @@ const browser = await chromium.launch({
       fromZ, { timeout: 18000 });
   } finally { await gas.dispatchEvent('pointerup'); }
   const driven = await page.evaluate(() => ({ z: window.__sim.vehicle.position.z, mode: window.__sim.vehicle.transferMode }));
+  const drivenCalls = await renderedFrame(page);
   check('móvil Cocora: GAS mueve el Jimny y el selector llega a 4L', driven.z > fromZ + 6 && driven.mode === 2,
     `${(driven.z - fromZ).toFixed(2)} m · ${await transfer.innerText()}`);
 
@@ -372,6 +380,22 @@ const browser = await chromium.launch({
     restored.dpr === legacy.dpr && restored.shadows === legacy.shadows && restored.visible.join() === 'small'
     && !restored.trial && !restored.trailSampler && !restored.lapHidden,
     `DPR=${restored.dpr} · sombras=${restored.shadows}`);
+  await enter('cocora');
+  const repeat = await page.evaluate(() => window.__sim.world());
+  const repeatCalls = await renderedFrame(page);
+  const views = await reviewCocora(page, check, COCORA_SHOTS, true);
+  const mobileCounts = [initialCalls, drivenCalls, repeatCalls, ...views];
+  check('Cocora mobile: Jimny draw calls stay within 100 on first and repeat visits',
+    mobileCounts.every((calls) => calls > 0 && calls <= 100),
+    `first/drive=${initialCalls}/${drivenCalls}; revisit=${repeatCalls}; staged views=${views.join('/')}; max=${Math.max(...mobileCounts)}/100`);
+  await enter('monaco');
+  const restoredAgain = await page.evaluate(() => window.__sim.world());
+  check('Cocora mobile: fog, shadows and resize-derived DPR restore on both exits; scenery reused',
+    repeat.trailGroup === visit.trailGroup && JSON.stringify(repeat.trailScenery) === JSON.stringify(visit.trailScenery)
+    && repeat.dpr === 1.25 && !repeat.shadows && !repeat.contours && repeat.fog === visit.fog && repeat.fogColor === visit.fogColor
+    && legacy.contours && [restored, restoredAgain].every((s) => s.fog === legacy.fog && s.fogColor === legacy.fogColor
+      && s.dpr === legacy.dpr && s.shadows === legacy.shadows && s.contours),
+    `DPR ${legacy.dpr} → ${repeat.dpr} → ${restoredAgain.dpr}; shadows=${restoredAgain.shadows}; outlines=${restoredAgain.contours}; same group=${repeat.trailGroup === visit.trailGroup}`);
   check('móvil: sin errores de consola ni de página durante toda la visita a Cocora', errors.length === 0,
     errors.length ? errors.join(' | ') : '0 errores');
   await ctx.close();

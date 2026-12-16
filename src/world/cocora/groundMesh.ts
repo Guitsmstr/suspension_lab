@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TrailKind, TrailSurfaceInfo } from '../surface';
-import { COCORA_BOUND, COCORA_MESH, SHOULDER, smooth } from './route';
+import { COCORA_BOUND, COCORA_MESH, LOGS_AND_DITCH, SHOULDER, smooth } from './route';
 import type { CocoraTerrain } from './terrain';
 
 export interface CocoraGroundTile {
@@ -29,17 +30,24 @@ function tileAxes(bands: ReadonlyArray<readonly [number, number]>): number[][] {
   return tiles;
 }
 
+function fleck(x: number, z: number): number {
+  const hash = Math.imul(x, 0x9e3779b1) ^ Math.imul(z, 0x85ebca77);
+  return (Math.imul(hash ^ (hash >>> 15), 0xc2b2ae3d) >>> 0) / 4294967296;
+}
+
 /** Tiled heightfield. Shared axes at tile seams, no tier-specific height/LOD. */
 export function buildCocoraGround(terrain: CocoraTerrain): CocoraGroundTile[] {
   const xTiles = tileAxes(COCORA_MESH.xBands);
   const zTiles = tileAxes(COCORA_MESH.zBands);
   const tiles: CocoraGroundTile[] = [];
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.89 });
   const colors: Record<TrailKind, THREE.Color> = {
-    mud: new THREE.Color(0x8a4029), rock: new THREE.Color(0x766e59), gravel: new THREE.Color(0xa18057),
-    shallowWater: new THREE.Color(0x62645c),
+    mud: new THREE.Color(0xac4a2c), rock: new THREE.Color(0x79776b), gravel: new THREE.Color(0xa47c5b),
+    shallowWater: new THREE.Color(0x4c574e),
   };
-  const hills = new THREE.Color(0x607346);
+  const hills = new THREE.Color(0x50673d), moss = new THREE.Color(0x7a8750);
+  const wetClay = new THREE.Color(0x683015), cobble = new THREE.Color(0x939185);
+  const bark = new THREE.Color(0x513825), ditch = new THREE.Color(0x63412b);
   const color = new THREE.Color();
   const surface: TrailSurfaceInfo = { kind: 'gravel', mu: 0, rolling: 0, waterDrag: 0, depth: 0, groundY: 0 };
   const projection = { s: 0, o: 0, distanceSq: Infinity, halfWidth: 0, span: -1 };
@@ -55,7 +63,32 @@ export function buildCocoraGround(terrain: CocoraTerrain): CocoraGroundTile[] {
       terrain.project(x, z, projection);
       terrain.normalAt(x, z, normal);
       const edge = smooth((projection.halfWidth + SHOULDER * 0.33 - Math.sqrt(projection.distanceSq)) / (SHOULDER * 0.66));
-      color.copy(hills).lerp(colors[surface.kind], edge);
+      const broad = 0.5 + 0.5 * Math.sin(x * 0.14 + Math.cos(z * 0.12)) * Math.cos(z * 0.17);
+      color.copy(hills).lerp(moss, broad * 0.8).lerp(colors[surface.kind], edge);
+      if (surface.kind === 'mud') {
+        // Dark damp lanes and a warmer clay crown, without affecting grade.
+        const lane = Math.abs(Math.abs(projection.o) - 0.72 + 0.08 * Math.sin(z * 0.72));
+        color.lerp(wetClay, edge * (0.15 + 0.70 * smooth(1 - lane / 0.43)));
+      } else if (surface.depth > 0) {
+        // Staggered pigment cells mark embedded stones on the actual bed.
+        const v = z * 3.2 + 0.24 * Math.sin(x * 6 + z * 1.3);
+        const j = Math.floor(v);
+        const u = x * 3 + (j & 1) * 0.5 + 0.22 * Math.cos(z * 4 + x * 2);
+        const i = Math.floor(u);
+        const r = fleck(i, j), size = fleck(j, i);
+        const pebble = smooth((0.30 + 0.19 * size - Math.hypot(u - i - 0.5, v - j - 0.5)) * 9);
+        color.lerp(cobble, pebble * (0.31 + r * 0.57)).multiplyScalar(1 - surface.depth * 0.95);
+      } else if (edge > 0 && projection.s > 139 && projection.s < 150) {
+        for (const [s, span, relief] of LOGS_AND_DITCH) {
+          const along = Math.abs(projection.s - s + 0.016 * Math.sin(projection.o * 14));
+          const width = span * (relief > 0 ? 0.74 : 0.91);
+          const mask = smooth((width - along) / (width * 0.24))
+            * smooth((1.95 - Math.abs(projection.o)) / 0.37);
+          const grain = 0.82 + 0.18 * Math.sin(along * 46 + 1.9 * Math.sin(projection.o * 6));
+          color.lerp(relief > 0 ? bark : ditch, mask * grain);
+        }
+      }
+      color.multiplyScalar(0.88 + 0.10 * broad + 0.10 * fleck(Math.floor(x * 9), Math.floor(z * 9)));
       positions[p] = x;
       positions[p + 1] = surface.groundY;
       positions[p + 2] = z;
@@ -89,4 +122,24 @@ export function buildCocoraGround(terrain: CocoraTerrain): CocoraGroundTile[] {
     tiles.push({ xs, zs, mesh });
   }
   return tiles;
+}
+
+/** Batch 2×2 neighboring tiles without changing their vertices or triangles. */
+export function buildCocoraGroundChunks(tiles: readonly CocoraGroundTile[]): THREE.Group {
+  const axis = Math.ceil(2 * COCORA_BOUND / COCORA_MESH.tileSize);
+  const group = new THREE.Group();
+  group.name = 'cocora-ground';
+  for (let z = 0; z < axis; z += 2) for (let x = 0; x < axis; x += 2) {
+    const geometries: THREE.BufferGeometry[] = [];
+    for (let j = z; j < Math.min(z + 2, axis); j++) for (let i = x; i < Math.min(x + 2, axis); i++) {
+      geometries.push(tiles[j * axis + i].mesh.geometry);
+    }
+    const geometry = mergeGeometries(geometries);
+    if (!geometry) throw new Error('Cannot batch Cocora ground tiles');
+    geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geometry, tiles[0].mesh.material);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
 }

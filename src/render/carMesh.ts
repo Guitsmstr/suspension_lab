@@ -180,6 +180,16 @@ export class CarVisual {
    */
   readonly axleVisuals: [THREE.Group | null, THREE.Group | null] = [null, null];
   private readonly hasAxleVisuals: boolean;
+  private readonly contours: THREE.Object3D[] = [];
+
+  /** Cold quality switch: keep the fitted shell and suspension, omit duplicate outline draws. */
+  setContoursVisible(visible: boolean): void {
+    for (const contour of this.contours) contour.visible = visible;
+  }
+
+  get contoursVisible(): boolean {
+    return this.contours[0]?.visible ?? true;
+  }
 
   constructor(carId: CarId = 'sport') {
     this.carId = carId;
@@ -486,12 +496,14 @@ export class CarVisual {
         const hull = new THREE.Mesh(geo, CarVisual.contourMat);
         hull.scale.setScalar(1.03);
         mesh.add(hull);
+        this.contours.push(hull);
       }
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(geo, 35),
         CarVisual.contourLineMat,
       );
       mesh.add(edges);
+      this.contours.push(edges);
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
         if (m && !seen.has(m)) {
