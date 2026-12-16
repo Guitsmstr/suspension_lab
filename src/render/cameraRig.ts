@@ -35,6 +35,13 @@ export class CameraRig {
   private readonly prevCar = new THREE.Vector3();
   private readonly frameDelta = new THREE.Vector3();
   private chaseInit = false;
+  private snap = false;
+
+  /** A world/respawn discontinuity is not steering or camera travel. */
+  snapAtNextFrame(): void {
+    this.snap = true;
+    this.chaseInit = false;
+  }
 
   nextMode(): CameraMode {
     const order: CameraMode[] = ['chase', 'hood', 'orbit'];
@@ -73,6 +80,8 @@ export class CameraRig {
     vehicle.renderPosition(alpha, this.carPos);
     vehicle.renderQuaternion(alpha, this.carQuat);
     const pos = this.carPos;
+    const snap = this.snap;
+    this.snap = false;
     const forward = this.tmp.copy(this.up).set(0, 0, 1).applyQuaternion(this.carQuat);
     const speed = vehicle.velocity.length();
 
@@ -95,7 +104,7 @@ export class CameraRig {
         Math.cos(this.polar) * this.distance + 0.7,
         Math.sin(this.azimuth) * sinP * this.distance,
       ).add(pos);
-      camera.position.lerp(this.desired, 1 - Math.exp(-12 * dt));
+      camera.position.lerp(this.desired, snap ? 1 : 1 - Math.exp(-12 * dt));
       camera.lookAt(target);
       return;
     }
@@ -109,6 +118,7 @@ export class CameraRig {
       this.targetDir.copy(forward).setY(0).normalize();
     }
     const targetYaw = Math.atan2(this.targetDir.x, this.targetDir.z);
+    if (snap) this.yaw = targetYaw;
     let diff = targetYaw - this.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
@@ -158,11 +168,11 @@ export class CameraRig {
     this.frameDelta.copy(pos).sub(this.prevCar);
     this.prevCar.copy(pos);
     this.smoothPos.add(this.frameDelta);
-    this.smoothPos.lerp(desired, 1 - Math.exp(-4.2 * dt));
+    this.smoothPos.lerp(desired, snap ? 1 : 1 - Math.exp(-4.2 * dt));
     camera.position.copy(this.smoothPos);
 
     this.smoothTarget
-      .lerp(this.tmp.copy(pos).addScaledVector(this.up, 1.0).addScaledVector(this.dir, lookAhead), 1 - Math.exp(-5 * dt));
+      .lerp(this.tmp.copy(pos).addScaledVector(this.up, 1.0).addScaledVector(this.dir, lookAhead), snap ? 1 : 1 - Math.exp(-5 * dt));
     camera.lookAt(this.smoothTarget);
   }
 }

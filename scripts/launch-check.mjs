@@ -27,6 +27,7 @@ async function startPreview() {
 const server = process.env.LAUNCH_URL === undefined ? await startPreview() : null;
 const URL = process.env.LAUNCH_URL ?? server.resolvedUrls.local[0];
 const OUT = '.launch';
+const COCORA_SHOTS = process.env.COCORA_SHOTS ?? OUT;
 
 const findings = [];
 let failures = 0;
@@ -385,6 +386,9 @@ check('obstáculos sólidos publicados', scenery.obstacles > 40, `${scenery.obst
 // es el orden del oráculo envuelto desde el id inicial; cada insignia debe
 // igualar la del oráculo para el id actual.
 const trackOracle = await page.evaluate(() => window.__sim.tracks());
+const trailEntry = trackOracle.find((t) => t.id === 'cocora');
+check('Cocora: el mundo no se construye en el arranque',
+  await page.evaluate(() => window.__sim.world().trailGroup === null));
 const oracleIds = trackOracle.map((t) => t.id);
 const oracleBadges = new Map(trackOracle.map((t) => [t.id, t.badge]));
 const rotationStart = await page.evaluate(() => window.__sim.trackId());
@@ -403,6 +407,7 @@ for (let i = 0; i < trackOracle.length; i++) {
     badge: document.getElementById('track-badge')?.textContent ?? '?',
     near: window.__sim.scenery.countNear(
       window.__sim.vehicle.position.x, window.__sim.vehicle.position.z, 45),
+    trailMarkers: window.__sim.world().trailMarkers,
   })));
 }
 const seenIds = seenTracks.map((t) => t.mode).join(',');
@@ -414,9 +419,12 @@ check('cada circuito trae su insignia del oráculo',
   seenTracks.every((t) => t.badge === oracleBadges.get(t.mode)),
   seenTracks.map((t) => t.badge).join(' | '));
 // Ninguna salida en un vacío: el trazado más ralo por diseño marca el mínimo.
-const minNear = Math.min(...seenTracks.map((t) => t.near));
-check('puntos de referencia en cada salida', minNear > 8,
-  seenTracks.map((t) => `${t.mode}=${t.near}`).join(' '));
+const smallSpawns = seenTracks.filter((t) => t.mode !== trailEntry?.id);
+const minNear = Math.min(...smallSpawns.map((t) => t.near));
+check('puntos de referencia en cada salida del mapa pequeño', minNear > 8,
+  smallSpawns.map((t) => `${t.mode}=${t.near}`).join(' '));
+check('Cocora: siete tramos señalizados en el mundo aislado',
+  seenTracks.some((t) => t.mode === trailEntry?.id && t.trailMarkers === 7));
 
 // --- 5g. garage: V cycles through the roster exposed on __sim ---
 // Expectations derive from the live roster + sim state (R8); badge strings
@@ -871,6 +879,138 @@ await switchCar('jimny');
   check('jimny: al volver a elegirlo arranca en 2H (R19)',
     before === 1 && back.mode === 0 && back.badge === '2H' && back.selectorValue === '0',
     `antes=${before} ahora=${back.badge}`);
+}
+
+// E2-S12 T4: exercise the menu, closed/open map, delegates, reset and re-entry.
+{
+  const menuForWorld = async () => {
+    if (!await page.locator('#menu').isVisible()) await page.keyboard.press('m');
+    await page.locator('#menu').waitFor({ state: 'visible' });
+  };
+  const select = async (id) => {
+    await menuForWorld();
+    await page.locator(`#menu [data-track="${id}"]`).click();
+    await page.waitForFunction((expected) => window.__sim.trackId() === expected, id);
+    await page.locator('#btn-drive').click();
+  };
+  const snap = () => page.evaluate(() => {
+    const sim = window.__sim;
+    const p = sim.vehicle.position;
+    return {
+      ...sim.world(), track: sim.trackId(), far: sim.camera.far, mode4wd: sim.vehicle.transferMode,
+      x: p.x, z: p.z, cameraDistance: sim.camera.position.distanceTo(p), openMap: sim.minimap.openRoute,
+      clock: document.getElementById('lap-time').textContent,
+      lapHidden: document.getElementById('lap-hud').hidden, hudHidden: document.getElementById('trial-hud').hidden,
+      warnHidden: document.getElementById('race-warn').hidden, rough: sim.params.get('roughness'),
+    };
+  });
+  await menuForWorld();
+  const oldMenuEntry = await page.locator('#menu [data-track="stadium"]').count();
+  const card = await page.locator('#menu [data-track="cocora"]').innerText();
+  check('Cocora: reemplaza al Estadio y se anuncia como prueba de habilidad',
+    !!trailEntry && !oracleIds.includes('stadium') && oldMenuEntry === 0 && card.includes('Prueba de habilidad')
+    && card.includes('Trocha del Cocora'), card.replaceAll('\n', ' · '));
+  await select('monaco');
+  const smallBefore = await snap();
+  await menuForWorld();
+  const nextRoughness = await page.evaluate(() => {
+    const store = window.__sim.params;
+    const value = store.get('roughness') === 1.35 ? 0.85 : 1.35;
+    store.set('roughness', value);
+    // In one browser task: the pending timer cannot execute before selection.
+    document.querySelector('#menu [data-track="cocora"]').click();
+    return value;
+  });
+  await page.waitForFunction(() => window.__sim.trackId() === 'cocora');
+  await page.locator('#btn-drive').click();
+  await page.waitForFunction((old) => window.__sim.world().smallMesh !== old, smallBefore.smallMesh);
+  const entered = await snap();
+  check('Cocora: selección atómica; el refresco diferido no muestra terreno ajeno',
+    entered.mode === 'cocora' && entered.visible.join() === 'cocora' && entered.trailSampler && entered.bound === 110
+    && entered.far === 350 && entered.smallMesh !== smallBefore.smallMesh && entered.rough === nextRoughness
+    && Math.abs(entered.x) < 0.08 && Math.abs(entered.z + 92) < 0.08 && entered.cameraDistance < 32,
+    `mundos=${entered.visible} · límite=${entered.bound} · cámara=${entered.far} m · inicio=(${entered.x.toFixed(2)}, ${entered.z.toFixed(2)})`);
+  const shift = async (mode) => {
+    await page.waitForFunction(() => window.__sim.vehicle.velocity.length() < 0.12);
+    await page.keyboard.press('l');
+    await page.waitForFunction((expected) => window.__sim.vehicle.transferMode === expected, mode);
+  };
+  await page.keyboard.down('Space');
+  try {
+    await shift(1);
+    await shift(2);
+  } finally { await page.keyboard.up('Space'); }
+  await page.keyboard.down('w');
+  try {
+    await page.waitForFunction((z) => window.__sim.vehicle.position.z > z + 6, entered.z, { timeout: 18000 });
+  } finally { await page.keyboard.up('w'); }
+  const driven = await snap();
+  const gatePaint = await page.evaluate(() => {
+    const canvas = document.getElementById('minimap');
+    const rgb = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 0; i < rgb.length; i += 4) if (rgb[i] === 255 && rgb[i + 1] === 196 && rgb[i + 2] === 77 && rgb[i + 3] === 255) return true;
+    return false;
+  });
+  check('Cocora: avanza con W en 4L, minimapa abierto con puerta, HUD sin cronómetro',
+    driven.z - entered.z > 6 && driven.mode4wd === 2 && driven.openMap && gatePaint && !driven.hudHidden
+    && driven.lapHidden && driven.warnHidden && driven.clock === entered.clock && driven.trial.resets === 0,
+    `${(driven.z - entered.z).toFixed(2)} m · mapa abierto=${driven.openMap} · puerta=${gatePaint} · cronómetro oculto=${driven.lapHidden}`);
+  const hudOverlap = await page.evaluate(() => {
+    const hud = document.getElementById('trial-hud').getBoundingClientRect();
+    return ['help', 'telemetry-panel', 'panel', 'minimap'].filter((id) => {
+      const r = document.getElementById(id).getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.left < hud.right && r.right > hud.left && r.top < hud.bottom && r.bottom > hud.top;
+    });
+  });
+  check('Cocora: el HUD de la prueba no queda cubierto en escritorio', hudOverlap.length === 0,
+    `solapes=${hudOverlap.length}`);
+  await mkdir(COCORA_SHOTS, { recursive: true });
+  const desktopShot = join(COCORA_SHOTS, 'cocora-desktop.png');
+  await page.screenshot({ path: desktopShot });
+  console.log(`  Captura Cocora: ${desktopShot}`);
+
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.__sim.world().trial?.resets === 1);
+  await page.locator('#btn-reset').click();
+  await page.waitForFunction(() => window.__sim.world().trial?.resets === 2);
+  const reset = await snap();
+  check('Cocora: R y panel reinician una vez cada uno, conservando 4L',
+    reset.mode4wd === 2 && reset.trial.resets === 2 && reset.trial.points === 0 && Math.abs(reset.z + 92) < 0.08,
+    `reinicios=${reset.trial.resets} · z=${reset.z.toFixed(2)}`);
+  await switchCar('sport');
+  const sport = await snap();
+  await switchCar('jimny');
+  const jimny = await snap();
+  check('Cocora: al cambiar de coche vuelve al inicio con prueba nueva y tracción 2H',
+    [sport, jimny].every((s) => s.trial.resets === 0 && Math.abs(s.z + 92) < 0.08 && s.mode4wd === 0));
+  // Fault injection verifies both runtime respawn hooks. It is not a trial replay.
+  await page.evaluate(() => { window.__sim.vehicle.position.y = -300; });
+  await page.waitForFunction(() => window.__sim.world().trial?.resets === 1);
+  await page.evaluate(() => { window.__sim.vehicle.velocity.x = NaN; });
+  await page.waitForFunction(() => window.__sim.world().trial?.resets === 2);
+  check('Cocora: caída y estado no finito cuentan un reinicio cada uno',
+    (await snap()).trial.resets === 2);
+
+  let repeated = true;
+  let trailGroup = entered.trailGroup;
+  for (let i = 0; i < 2; i++) {
+    await select('nurburgring');
+    const ring = await snap();
+    await select('monaco');
+    const small = await snap();
+    repeated &&= ring.visible.join() === 'ring' && ring.far === 6000 && ring.bound === 3900 && ring.fog === 0.0006
+      && small.visible.join() === 'small' && small.far === 1200 && small.bound === 148 && small.fog === 0.0015
+      && [ring, small].every((s) => !s.trial && !s.trailSampler && !s.openMap && !s.lapHidden && s.hudHidden && s.shadows)
+      && ring.trailQueries === small.trailQueries;
+    await select('cocora');
+    const visit = await snap();
+    repeated &&= visit.visible.join() === 'cocora' && visit.trailGroup === trailGroup && visit.trailMeshes === entered.trailMeshes
+      && visit.trial.resets === 0 && visit.openMap && visit.lapHidden;
+    trailGroup = visit.trailGroup;
+  }
+  await select('monaco');
+  check('Cocora: pequeño → trocha → anillo → pequeño, dos ciclos sin fugas', repeated,
+    `mismo grupo=${trailGroup === entered.trailGroup} · ${entered.trailMeshes} nodos reutilizados`);
 }
 
 // --- 6. sin errores de consola ni de página ---

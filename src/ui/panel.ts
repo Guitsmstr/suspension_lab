@@ -52,6 +52,10 @@ const SURFACE_BADGE: Record<string, string> = {
   asphalt: '🛣 asfalto',
   dirt: '🏜 tierra',
   grass: '🟢 hierba',
+  mud: 'barro',
+  rock: 'roca',
+  gravel: 'grava',
+  shallowWater: 'agua somera',
 };
 
 export class Panel {

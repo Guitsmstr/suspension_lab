@@ -91,6 +91,8 @@ const REGIONS: Region[] = [
   { file: 'src/world/cocora/route.ts', method: 'projectSpan', pattern: /^export function projectSpan\(/m },
   { file: 'src/world/cocora/route.ts', method: 'corridorHeight', pattern: /^export function corridorHeight\(/m },
   { file: 'src/world/cocora/route.ts', method: 'gradeHeight', pattern: /^export function gradeHeight\(/m },
+  { file: 'src/main.ts', method: 'stepTrial', pattern: /^    const stepTrial = \(/m },
+  { file: 'src/ui/trialHud.ts', method: 'TrialHud.update', pattern: /^  update\(/m },
   { file: 'src/world/cocora/trial.ts', method: 'TrialDirector.step', pattern: /^  step\(/m },
   { file: 'src/world/cocora/trial.ts', method: 'TrialDirector.anchor', pattern: /^  anchor\(/m },
   { file: 'src/world/cocora/trial.ts', method: 'TrialDirector.invalidate', pattern: /^  invalidate\(/m },

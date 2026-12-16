@@ -59,9 +59,10 @@ export class Menu {
         card.className = 'menu-card';
         card.dataset.track = id;
         const km = (trackLength(def) / 1000).toFixed(2);
+        const category = 'category' in def ? `${def.category} · ` : '';
         card.innerHTML =
           `<div class="menu-card-title">${def.badge}</div>` +
-          `<div class="menu-card-sub">${def.inspiration} · ${km} km · ${def.width} m</div>` +
+          `<div class="menu-card-sub">${category}${def.inspiration} · ${km} km · ${def.width} m</div>` +
           `<div class="menu-card-desc">${def.description}</div>`;
         card.addEventListener('click', () => this.actions.onSelectTrack(id));
         host.appendChild(card);

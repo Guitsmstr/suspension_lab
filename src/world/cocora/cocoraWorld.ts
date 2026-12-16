@@ -1,0 +1,83 @@
+import * as THREE from 'three';
+import { ObstacleField } from '../obstacles';
+import { buildCocoraGround } from './groundMesh';
+import { buildCocoraScenery } from './scenery';
+import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, ROUTE_LENGTH, routePoint } from './route';
+import { CocoraTerrain } from './terrain';
+
+export class CocoraWorld {
+  readonly group = new THREE.Group();
+  readonly terrain = new CocoraTerrain();
+  readonly obstacles = new ObstacleField();
+  readonly bounds = COCORA_BOUND;
+  readonly spawn = COCORA_SPAWN;
+  readonly route = Array.from({ length: Math.ceil(ROUTE_LENGTH / 0.5) + 1 }, (_, i) =>
+    routePoint(i * 0.5, 0, { x: 0, z: 0, yaw: 0, halfWidth: 0 }));
+
+  constructor() {
+    this.group.name = 'cocora-world';
+    this.group.visible = false;
+    for (const tile of buildCocoraGround(this.terrain)) this.group.add(tile.mesh);
+    this.group.add(buildSectionMarkers(this.terrain));
+    const reduced = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    this.group.add(buildCocoraScenery(this.terrain, reduced));
+  }
+}
+
+/** Original, static wayfinding. The posts are outside the driving corridor. */
+function buildSectionMarkers(terrain: CocoraTerrain): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'cocora-section-markers';
+  const postMaterial = new THREE.MeshStandardMaterial({ color: 0x4d3623, roughness: 1 });
+  const postGeo = new THREE.BoxGeometry(0.10, 1.25, 0.10);
+  const posts = new THREE.InstancedMesh(postGeo, postMaterial, COCORA_SECTIONS.length);
+  const signGeo = new THREE.PlaneGeometry(1.75, 0.56);
+  const stamp = new THREE.Object3D();
+  const p = { x: 0, z: 0, yaw: 0, halfWidth: 0 };
+  const stripes: number[] = [];
+  for (let i = 0; i < COCORA_SECTIONS.length; i++) {
+    const section = COCORA_SECTIONS[i];
+    routePoint(section.entry, -section.halfWidth - 1.03, p);
+    const y = terrain.heightAt(p.x, p.z);
+    stamp.position.set(p.x, y + 0.57, p.z);
+    stamp.rotation.y = p.yaw;
+    stamp.updateMatrix();
+    posts.setMatrixAt(i, stamp.matrix);
+    const board = document.createElement('canvas');
+    board.width = 512;
+    board.height = 164;
+    const ctx = board.getContext('2d');
+    if (!ctx) throw new Error('Cannot create the Cocora sign canvas');
+    ctx.fillStyle = '#e4a457';
+    ctx.fillRect(0, 0, board.width, board.height);
+    ctx.fillStyle = '#2a2119';
+    ctx.fillRect(7, 7, board.width - 14, board.height - 14);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f6d9a2';
+    ctx.font = 'bold 29px sans-serif';
+    ctx.fillText(`TRAMO ${i + 1}`, 256, 61);
+    ctx.fillStyle = '#fff8ec';
+    ctx.font = 'bold 40px sans-serif';
+    ctx.fillText(section.label, 256, 119, 464);
+    const texture = new THREE.CanvasTexture(board);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(signGeo, new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
+    sign.name = `cocora-board-${i + 1}`;
+    sign.position.set(p.x - 0.063 * Math.sin(p.yaw), y + 1.30, p.z - 0.063 * Math.cos(p.yaw));
+    sign.rotation.y = p.yaw + Math.PI;
+    group.add(sign);
+    // A dashed stripe makes the forward entry readable from above and from
+    // the driver's seat. Both ends of each dash follow the analytic terrain.
+    for (let j = -3; j <= 3; j++) {
+      const start = j * 0.53 - 0.16;
+      const end = start + 0.32;
+      for (const [s, o] of [[-0.04, start], [0.04, start], [-0.04, end], [-0.04, end], [0.04, start], [0.04, end]]) {
+        routePoint(section.entry + s, o, p);
+        stripes.push(p.x, terrain.heightAt(p.x, p.z) + 0.029, p.z);
+      }
+    }
+  }
+  const line = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(stripes, 3));
+  group.add(posts, new THREE.Mesh(line, new THREE.MeshBasicMaterial({ color: 0xf6d9a2, side: THREE.DoubleSide })));
+  return group;
+}

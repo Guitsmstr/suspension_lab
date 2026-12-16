@@ -13,6 +13,7 @@ import { buildScenery, type SceneryHandle } from './world/scenery';
 import {
   TRACKS,
   TRACK_ORDER,
+  SMALL_ROAD_IDS,
   TRACK_BOUND,
   RING_TRACK_ID,
   buildBoundary,
@@ -27,12 +28,16 @@ import {
   type TrackSurface,
 } from './world/track';
 import { RING_BOUND, RingWorld, SwitchableObstacles, SwitchableTerrain } from './world/ring/ringWorld';
+import { CocoraWorld } from './world/cocora/cocoraWorld';
+import { COCORA_TRACK_ID, COCORA_VIEW } from './world/cocora/route';
+import { TrialDirector } from './world/cocora/trial';
 import { ringSpawn } from './world/ring/ringDef';
 import { CarVisual } from './render/carMesh';
 import { CameraRig, type CameraMode } from './render/cameraRig';
 import { Minimap } from './render/minimap';
 import { RaceDirector } from './world/race';
 import { Panel } from './ui/panel';
+import { TrialHud } from './ui/trialHud';
 import { Menu } from './ui/menu';
 import { TouchControls } from './ui/touchControls';
 import { Loader, installErrorReporter } from './ui/loader';
@@ -47,6 +52,8 @@ const PHYSICS_DT = 1 / 300;
 const MAX_SUBSTEPS = 96;
 /** Tope de tiempo por fotograma: evita saltos enormes al volver de una pestaña en segundo plano. */
 const MAX_FRAME_DT = 0.25;
+const COUNTDOWN_DRIVE = { throttle: 0, brake: 0, steer: 0, handbrake: false } as const;
+type WorldId = 'small' | 'ring' | 'cocora';
 
 /** Estado expuesto para pruebas automáticas y depuración (ver scripts/launch-check.mjs). */
 export interface SimDebug {
@@ -64,11 +71,14 @@ export interface SimDebug {
   carId: () => CarId;
   roster: () => CarId[];
   /**
-   * Instantánea fría de los 4 circuitos pequeños en orden de rotación T:
-   * solo para E2E (`page.evaluate`), nunca por fotograma. El anillo
-   * (`RING_TRACK_ID`) queda fuera: la tecla T solo rota TRACK_ORDER.
+   * Cold snapshot of the T-key rotation, including Cocora but not the ring.
    */
   tracks: () => Array<{ id: TrackId; badge: string; surface: TrackSurface }>;
+  world: () => {
+    mode: WorldId; visible: WorldId[]; bound: number; dpr: number; shadows: boolean; fog: number;
+    smallMesh: number; trailGroup: number | null; trailMeshes: number; trailMarkers: number; trailSampler: boolean; trailQueries: number;
+    trial: { cleared: number; clean: number; stuck: number; resets: number; points: number } | null;
+  };
   /**
    * Cold touch-controls snapshot for E2E only (`page.evaluate`), same shape
    * as `tracks()`: registered `els` keys plus sensor/tilt gating state.
@@ -213,7 +223,7 @@ async function boot(): Promise<void> {
     await nextPaint();
 
     const tracks = new Map<TrackMode, TrackHandle>();
-    for (const mode of TRACK_ORDER) {
+    for (const mode of SMALL_ROAD_IDS) {
       const handle = buildTrack(TRACKS[mode], terrain);
       handle.group.visible = mode === 'monaco';
       tracks.set(mode, handle);
@@ -237,6 +247,11 @@ async function boot(): Promise<void> {
     // la hierba renderizada (altura vieja) discrepaban: la pista quedaba bajo
     // la hierba y el coche parecía hundido en ella. Rebote para no hacerlo
     // a cada tick del slider.
+    let activeWorld: WorldId = 'small';
+    let activeBound = TRACK_BOUND;
+    let cocora: CocoraWorld | null = null;
+    let trackGen = 0;
+    let touchDrive = false;
     let roadTimer = 0;
     const scheduleRoadRefresh = (): void => {
       window.clearTimeout(roadTimer);
@@ -245,7 +260,7 @@ async function boot(): Promise<void> {
         scene.remove(terrainMesh);
         terrainMesh.geometry.dispose();
         terrainMesh = fresh;
-        terrainMesh.visible = !worldTerrain.useRing;
+        terrainMesh.visible = activeWorld === 'small';
         scene.add(terrainMesh);
         for (const handle of tracks.values()) handle.refresh();
         boundary.refresh();
@@ -254,7 +269,7 @@ async function boot(): Promise<void> {
     params.onChange((key) => {
       if (key !== 'roughness') return;
       ring.terrain.setRoughness(params.get('roughness'));
-      if (worldTerrain.useRing) {
+      if (activeWorld === 'ring') {
         // En el anillo la rugosidad solo mueve las colinas (la pista manda):
         // se re-mallan las teselas visibles en vez del mundo pequeño.
         ring.refreshTiles();
@@ -269,6 +284,13 @@ async function boot(): Promise<void> {
     await nextPaint();
 
     const env = buildEnvironment(scene, renderer);
+    const fog = scene.fog as THREE.FogExp2;
+    const retainedFogColor = fog.color.clone();
+    const setPixelRatio = (): void => {
+      const cap = activeWorld === 'cocora' && touchDrive ? COCORA_VIEW.mobileDpr : 2;
+      const ratio = Math.min(window.devicePixelRatio, cap);
+      if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+    };
 
     // ---------------- Vehículo ----------------
     loader.setProgress(0.64, 'Construyendo coche y suspensión');
@@ -293,10 +315,13 @@ async function boot(): Promise<void> {
     }
 
     let car = await CarVisual.create(carId);
+    let carMounted = true;
     scene.add(car.group);
 
     // Crono y reglas: vive del eje del circuito activo.
     const race = new RaceDirector();
+    const trial = new TrialDirector();
+    const trialHud = new TrialHud();
 
     // ---------------- Entrada y UI ----------------
     loader.setProgress(0.82, 'Preparando panel de control');
@@ -323,12 +348,31 @@ async function boot(): Promise<void> {
     window.addEventListener('pointerdown', unlockAudio, { once: true });
     params.onChange(() => audio.click());
 
+    const countdownEl = document.getElementById('countdown');
+    const countdown = { active: false, t: 0 };
+    const COUNTDOWN_STEPS = ['3', '2', '1', '¡VAMOS!'];
+    const COUNTDOWN_END = 3.6;
+    const clearCountdown = (): void => {
+      countdown.active = false;
+      if (countdownEl) countdownEl.hidden = true;
+    };
+    const manualReset = (): void => {
+      vehicle.reset();
+      if (activeWorld === 'cocora') {
+        trial.respawn(vehicle.position.x, vehicle.position.z, true);
+        cameraRig.snapAtNextFrame();
+      } else race.reset();
+      countdown.active = true;
+      countdown.t = 0;
+      audio.countdownBeep(0);
+      if (countdownEl) {
+        countdownEl.hidden = false;
+        countdownEl.textContent = COUNTDOWN_STEPS[0];
+      }
+    };
+
     const panel = new Panel(params, {
-      onReset: () => {
-        vehicle.reset();
-        race.reset();
-        startCountdown();
-      },
+      onReset: manualReset,
       onPause: () => {
         paused = !paused;
         panel.setPaused(paused);
@@ -399,7 +443,11 @@ async function boot(): Promise<void> {
 
     /** Reaparece el coche en la salida del circuito activo (cada mundo, la suya). */
     const spawnOnTrack = (): void => {
-      if (trackId === RING_TRACK_ID) {
+      if (trackId === COCORA_TRACK_ID) {
+        const s = cocora!.spawn;
+        vehicle.setSpawn(s.x, s.z, s.yaw);
+        trial.start(s.x, s.z);
+      } else if (trackId === RING_TRACK_ID) {
         const s = ringSpawn();
         vehicle.setSpawn(s.x, s.z, s.yaw);
         ring.ensureAround(s.x, s.z);
@@ -410,34 +458,56 @@ async function boot(): Promise<void> {
     };
 
     const applyTrack = (id: TrackId, teleport = true): void => {
+      const wasTrail = activeWorld === 'cocora';
+      const isRing = id === RING_TRACK_ID;
+      const isTrail = id === COCORA_TRACK_ID;
+      if (isTrail && !cocora) {
+        cocora = new CocoraWorld();
+        scene.add(cocora.group);
+      }
+      const trail = isTrail ? cocora : null;
+      const small = !isRing && !isTrail;
+      trackGen++;
       trackId = id;
-      const isRing = trackId === RING_TRACK_ID;
-      // Conmutación de mundos: solo uno visible y la física delega en el suyo.
-      worldTerrain.useRing = isRing;
-      worldObstacles.useRing = isRing;
+      activeWorld = small ? 'small' : isRing ? 'ring' : 'cocora';
+      activeBound = trail?.bounds ?? (isRing ? RING_BOUND : TRACK_BOUND);
+      // Publish both delegates, visibility, and quality before the spawn reads ground.
+      worldTerrain.useRing = worldObstacles.useRing = isRing;
+      worldTerrain.selectCocora(trail?.terrain ?? null);
+      worldObstacles.cocora = trail?.obstacles;
+      if (cocora) cocora.group.visible = isTrail;
       ring.group.visible = isRing;
-      terrainMesh.visible = !isRing;
-      scenery.group.visible = !isRing;
-      boundary.group.visible = !isRing;
-      for (const [mode, handle] of tracks) handle.group.visible = !isRing && mode === trackId;
-      // El mundo grande necesita ver lejos (6 km de bbox) con calima; el
-      // pequeño, precisión de profundidad de cerca.
-      camera.far = isRing ? 6000 : 1200;
+      terrainMesh.visible = scenery.group.visible = boundary.group.visible = small;
+      for (const [mode, handle] of tracks) handle.group.visible = small && mode === id;
+      camera.far = isTrail ? COCORA_VIEW.far : isRing ? 6000 : 1200;
       camera.updateProjectionMatrix();
-      if (scene.fog instanceof THREE.FogExp2) scene.fog.density = isRing ? 0.0006 : 0.0015;
-      const def = TRACKS[trackId];
+      fog.density = isTrail ? COCORA_VIEW.fogDensity : isRing ? 0.0006 : 0.0015;
+      if (isTrail) fog.color.setHex(COCORA_VIEW.fogColor);
+      else fog.color.copy(retainedFogColor);
+      renderer.shadowMap.enabled = env.sun.castShadow = !(isTrail && touchDrive);
+      setPixelRatio();
+      const def = TRACKS[id];
       // La Barranquilla va casi lisa por defecto; el usuario puede retocarla
       // con el slider después (el valor por circuito solo se aplica al entrar).
-      if (def.defaultRoughness !== undefined) {
+      if ('defaultRoughness' in def && def.defaultRoughness !== undefined) {
         params.set('roughness', def.defaultRoughness);
         panel.syncFromStore();
       }
       ring.terrain.setRoughness(params.get('roughness'));
       if (trackBadge) trackBadge.textContent = def.badge;
       panel.setTrackLabel(def.name);
-      race.setTrack(def);
-      minimap.setTrack(def);
+      trialHud.select(isTrail);
+      if (id === COCORA_TRACK_ID) minimap.setRoute(cocora!.route, TRACKS.cocora.width);
+      else {
+        race.setTrack(TRACKS[id]);
+        minimap.setTrack(TRACKS[id]);
+      }
       if (teleport) spawnOnTrack();
+      if (isTrail || wasTrail) {
+        clearCountdown();
+        cameraRig.snapAtNextFrame();
+      }
+      if (isTrail) trialHud.update(trial);
       menu.refresh(carId, trackId, cameraRig.mode);
     };
     const cycleTrack = (): void => {
@@ -451,6 +521,8 @@ async function boot(): Promise<void> {
     const applyCar = (id: CarId): void => {
       void (async (): Promise<void> => {
         const gen = ++carGen;
+        const selectedWorld = trackGen;
+        const selectedTrail = activeWorld === 'cocora';
         carId = id;
         const spec = CARS[carId];
         vehicle.setCar(id);
@@ -468,15 +540,25 @@ async function boot(): Promise<void> {
           spec.suspension.kinematics.rear,
         );
         panel.setCarLabel(spec.name);
+        if (selectedTrail) {
+          spawnOnTrack();
+          clearCountdown();
+          cameraRig.snapAtNextFrame();
+          trialHud.update(trial);
+        }
         scene.remove(car.group);
+        carMounted = false;
         const next = await CarVisual.create(carId);
         if (gen !== carGen) return; // obsoleto: otro cambio lo superó
         car = next;
         scene.add(car.group);
-        race.reset();
-        // El 4x4 pisa más alto: se reaparece en el inicio del circuito activo
-        // para asentar la nueva altura de rodaje.
-        spawnOnTrack();
+        carMounted = true;
+        // A world switch already spawned the new car; the async visual mount
+        // must never reset a run that started while it was loading.
+        if (selectedWorld === trackGen && !selectedTrail) {
+          race.reset();
+          spawnOnTrack();
+        }
         if (carBadge) carBadge.textContent = spec.badge;
         menu.refresh(carId, trackId, cameraRig.mode);
         if (window.__sim) window.__sim.carVisual = car;
@@ -529,6 +611,24 @@ async function boot(): Promise<void> {
       roster: () => CAR_ORDER,
       // Frío: una matriz pequeña por llamada, solo para `page.evaluate` en E2E.
       tracks: () => TRACK_ORDER.map((id) => ({ id, badge: TRACKS[id].badge, surface: TRACKS[id].surface })),
+      world: () => {
+        const visible: WorldId[] = [];
+        if (terrainMesh.visible || scenery.group.visible || boundary.group.visible
+          || Array.from(tracks.values()).some((handle) => handle.group.visible)) visible.push('small');
+        if (ring.group.visible) visible.push('ring');
+        if (cocora?.group.visible) visible.push('cocora');
+        return {
+          mode: activeWorld, visible, bound: activeBound, dpr: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled,
+          fog: fog.density, smallMesh: terrainMesh.id, trailGroup: cocora?.group.id ?? null,
+          trailMeshes: cocora?.group.children.length ?? 0,
+          trailMarkers: cocora?.group.getObjectByName('cocora-section-markers')?.children.filter((o) => o.name.startsWith('cocora-board-')).length ?? 0,
+          trailSampler: !!worldTerrain.trailSurfaceInfoAt && worldObstacles.cocora === cocora?.obstacles,
+          trailQueries: cocora?.terrain.queries ?? 0,
+          trial: activeWorld === 'cocora' ? {
+            cleared: trial.cleared, clean: trial.clean, stuck: trial.stuck, resets: trial.resets, points: trial.points,
+          } : null,
+        };
+      },
       // Cold audio-boot oracle (E2E only, allocates per call — never per frame).
       audio: () => ({
         engineReady: audio.isEngineReady(carId),
@@ -546,7 +646,6 @@ async function boot(): Promise<void> {
     // de la persecución (si no, sería imposible conducir): la órbita se elige
     // con 📷 o desde el menú.
     let dragging = false;
-    let touchDrive = false;
     let lastX = 0;
     let lastY = 0;
     renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -577,25 +676,33 @@ async function boot(): Promise<void> {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      setPixelRatio();
     });
 
     // ---------------- Bucle ----------------
     loader.setProgress(0.94, 'Calibrando física');
     await nextPaint();
 
-    // Cuenta atrás al reiniciar: bloquea la entrada 3 s con aviso central.
-    const countdownEl = document.getElementById('countdown');
-    const countdown = { active: false, t: 0 };
-    const COUNTDOWN_STEPS = ['3', '2', '1', '¡VAMOS!'];
-    const COUNTDOWN_END = 3.6; // 3 s de conteo + 0,6 s de "¡VAMOS!"
-    const startCountdown = (): void => {
-      countdown.active = true;
-      countdown.t = 0;
-      audio.countdownBeep(0);
-      if (countdownEl) {
-        countdownEl.hidden = false;
-        countdownEl.textContent = COUNTDOWN_STEPS[0];
+    const respawnTrial = (): void => {
+      trial.respawn(vehicle.position.x, vehicle.position.z, false);
+      cameraRig.snapAtNextFrame();
+    };
+    const recoverTrialFall = (): boolean => {
+      const p = vehicle.position;
+      if (!(p.y < worldTerrain.heightAt(p.x, p.z) - 30)) return false;
+      vehicle.reset();
+      respawnTrial();
+      return true;
+    };
+    const stepTrial = (priorResets: number, throttle: number, brake: number): void => {
+      const p = vehicle.position;
+      if (vehicle.resetCount !== priorResets) {
+        respawnTrial();
+      } else if (Math.abs(p.x) > activeBound || Math.abs(p.z) > activeBound) {
+        enforceTrackBounds(vehicle, activeBound);
+        trial.invalidate(p.x, p.z);
+      } else {
+        trial.step(p.x, p.z, Math.hypot(vehicle.velocity.x, vehicle.velocity.z), throttle, brake, countdown.active);
       }
     };
 
@@ -609,11 +716,7 @@ async function boot(): Promise<void> {
     // ver la pista. La cámara ya arranca en persecución (3ª persona); en táctil
     // se garantiza por si algo la hubiera movido.
     const touch = new TouchControls(input, {
-      onReset: () => {
-        vehicle.reset();
-        race.reset();
-        startCountdown();
-      },
+      onReset: manualReset,
       onPause: () => {
         paused = !paused;
         panel.setPaused(paused);
@@ -656,11 +759,7 @@ async function boot(): Promise<void> {
         const dt = Math.min(clock.getDelta(), MAX_FRAME_DT);
         input.update(dt);
 
-        if (input.consumePress('KeyR')) {
-          vehicle.reset();
-          race.reset();
-          startCountdown();
-        }
+        if (input.consumePress('KeyR')) manualReset();
         if (input.consumePress('KeyP')) {
           paused = !paused;
           panel.setPaused(paused);
@@ -686,25 +785,30 @@ async function boot(): Promise<void> {
         // subpaso nuevo (pausa), ambos estados coinciden y no hay nada que
         // interpolar.
         let renderAlpha = 1;
+        const inTrial = activeWorld === 'cocora';
         if (!paused) {
           accumulator += dt;
           let steps = 0;
           // En cuenta atrás la entrada se ignora (el coche espera clavado).
-          const drive = countdown.active
-            ? { throttle: 0, brake: 0, steer: 0, handbrake: false }
-            : input.state;
+          const drive = countdown.active ? COUNTDOWN_DRIVE : input.state;
           while (accumulator >= PHYSICS_DT && steps < MAX_SUBSTEPS) {
-            vehicle.step(PHYSICS_DT, drive);
+            // Contact projection can lift a fallen car above the safety threshold
+            // within one step. Recover first so the trial sees the respawn, not the projection.
+            if (!inTrial || !recoverTrialFall()) {
+              const priorResets = vehicle.resetCount;
+              vehicle.step(PHYSICS_DT, drive);
+              if (inTrial) stepTrial(priorResets, drive.throttle, drive.handbrake ? 1 : drive.brake);
+            }
             accumulator -= PHYSICS_DT;
             steps++;
           }
           if (steps === MAX_SUBSTEPS) accumulator = 0;
           renderAlpha = Math.min(1, Math.max(0, accumulator / PHYSICS_DT));
           // Muro invisible: el mapa está cerrado (cada mundo, su límite).
-          enforceTrackBounds(vehicle, worldTerrain.useRing ? RING_BOUND : TRACK_BOUND);
+          if (!inTrial) enforceTrackBounds(vehicle, activeBound);
 
           // Crono y reglas (con el juego en marcha; congelado en cuenta atrás)
-          if (!countdown.active) {
+          if (!inTrial && !countdown.active) {
             race.update(dt, vehicle.position.x, vehicle.position.z, vehicle.telemetry.speedKph);
           }
 
@@ -716,25 +820,23 @@ async function boot(): Promise<void> {
               countdownEl.textContent = shown;
               audio.countdownBeep(step);
             }
-            if (countdown.t >= COUNTDOWN_END) {
-              countdown.active = false;
-              if (countdownEl) countdownEl.hidden = true;
-            }
+            if (countdown.t >= COUNTDOWN_END) clearCountdown();
           }
 
           // Red de seguridad: si cae del mundo, reaparece (cota relativa al
           // terreno activo: el anillo vive a ~300-600 m absolutos).
-          if (vehicle.position.y < worldTerrain.heightAt(vehicle.position.x, vehicle.position.z) - 30) {
+          if (!inTrial && vehicle.position.y < worldTerrain.heightAt(vehicle.position.x, vehicle.position.z) - 30) {
             vehicle.reset();
           }
-        }
+        } else if (inTrial) trial.anchor(vehicle.position.x, vehicle.position.z);
 
-        car.update(vehicle, dt, renderAlpha);
+        if (carMounted) car.update(vehicle, dt, renderAlpha);
         cameraRig.apply(camera, vehicle, dt, renderAlpha);
         ring.update(vehicle.position.x, vehicle.position.z);
         fwdMini.set(0, 0, 1).applyQuaternion(vehicle.quaternion);
-        minimap.update(vehicle.position.x, vehicle.position.z, fwdMini.x, fwdMini.z);
-        followSun(env, car.group.position);
+        minimap.update(vehicle.position.x, vehicle.position.z, fwdMini.x, fwdMini.z, inTrial ? trial.nextGate : null);
+        if (inTrial) trialHud.update(trial);
+        followSun(env, carMounted ? car.group.position : vehicle.position);
         panel.update(vehicle.telemetry);
         audio.update(dt, vehicle, { paused });
 

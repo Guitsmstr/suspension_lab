@@ -39,6 +39,8 @@ export class ObstacleField implements ObstacleSampler {
    */
   near(x: number, z: number, out: Obstacle[]): number {
     const list = this.cell(this.cellIndex(x), this.cellIndex(z));
+    // A NaN contact cannot hit an obstacle. Let the step reach its non-finite reset.
+    if (!list) return 0;
     const n = Math.min(list.length, out.length);
     for (let i = 0; i < n; i++) out[i] = list[i];
     return n;

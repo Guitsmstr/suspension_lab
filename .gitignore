@@ -3,6 +3,7 @@ node_modules/
 dist/
 .smoke/
 .smoke-probe/
+.unit/
 *.log
 
 # macOS

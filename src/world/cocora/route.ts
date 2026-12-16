@@ -58,6 +58,22 @@ const SPANS: readonly Span[] = (() => {
 })();
 export { SPANS };
 export const ROUTE_LENGTH = TURN_EXIT + 57;
+export const COCORA_TRACK_ID = 'cocora';
+export const COCORA_TRACK = {
+  id: COCORA_TRACK_ID, name: 'Trocha del Cocora', badge: '⛰ Trocha del Cocora · prueba',
+  surface: 'tierra', inspiration: 'Valle de Cocora, Quindío', description: 'Siete tramos entre barro, rocas y un vado.',
+  category: 'Prueba de habilidad', width: 4.2, lengthMeters: ROUTE_LENGTH,
+} as const;
+export const COCORA_VIEW = { far: 350, fogDensity: 0.011, fogColor: 0xb9cec5, mobileDpr: 1.25 } as const;
+// Cartesian sample bands meet on the same coordinates on every tile. Dense
+// bands cover authored high-curvature ruts, rock, logs and the ford shore.
+export const COCORA_MESH = {
+  tileSize: 32,
+  xBands: [[-5, 2], [-1.5, 0.125], [1.5, 0.0625], [22, 0.125]],
+  zBands: [[-102, 2], [-63, 0.25], [-55, 0.0625], [-39, 0.125],
+    [-25, 0.25], [30, 0.125], [48, 0.25]],
+  outsideStep: 2,
+} as const;
 
 export function routePoint(s: number, offset: number, out: RoutePoint): RoutePoint {
   let i = 0;
