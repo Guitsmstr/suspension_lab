@@ -1,0 +1,358 @@
+/* PC interface (E4-S1). Everything is scoped to body.desktop: phones keep the
+   styles in index.html. */
+body.desktop {
+  --ink: #12150f;
+  --panel: rgba(19, 22, 17, 0.9);
+  --panel-border: rgba(240, 236, 220, 0.16);
+  --text: #f3f0e4;
+  --muted: #bdbcab;
+  --accent: #ffb21a;
+  --accent-2: #ffb21a;
+  --on-accent: #1d1500;
+  --good: #7fd37a;
+  --bad: #ff6a4d;
+  --num: 'DIN Condensed', 'Bahnschrift SemiCondensed', 'Avenir Next Condensed', 'Roboto Condensed', 'Arial Narrow', sans-serif;
+  font: 500 15px/1.4 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+}
+
+body.desktop :focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+body.desktop button {
+  flex: none;
+  min-width: 0;
+  font: inherit;
+  font-weight: 600;
+}
+
+body.desktop kbd {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--panel-border);
+  border-bottom-width: 3px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  font: 600 13px/1.5 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+  white-space: nowrap;
+}
+
+/* Replaced on PC by the start screen, the pause menu and the tuning drawer. */
+body.desktop :is(#track-badge, #car-badge, #menu-fab, #help, #hud .surface) {
+  display: none;
+}
+
+/* ---------- Driving HUD ---------- */
+body.desktop :is(#hud, #lap-hud, #trial-score, #trial-hud, #minimap, #key-help) {
+  position: fixed;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+body.desktop:not([data-screen='driving'], [data-screen='tune'])
+  :is(#hud, #lap-hud, #trial-score, #trial-hud, #minimap, #key-help, #race-warn, #hud-notice, #countdown, #hud-pause) {
+  visibility: hidden;
+}
+
+body.desktop #hud {
+  left: auto;
+  right: 28px;
+  bottom: 26px;
+  width: 300px;
+  padding: 10px 20px 14px;
+  transform: none;
+  text-align: left;
+  transition: right 0.18s ease-out;
+}
+
+body.desktop #hud .speed {
+  font: 700 88px/1 var(--num);
+  text-shadow: none;
+}
+
+body.desktop #hud .speed small {
+  margin-left: 2px;
+  font: 600 16px/1 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+  color: var(--muted);
+}
+
+body.desktop #hud .gear {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  margin: 0;
+  font-size: 13px;
+  text-align: center;
+  letter-spacing: 0;
+  text-shadow: none;
+  color: var(--muted);
+}
+
+body.desktop #hud .gear b {
+  display: block;
+  font: 700 54px/1 var(--num);
+}
+
+body.desktop #hud .rpm-bar {
+  height: 12px;
+  margin: -4px 0 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+}
+
+body.desktop #hud .rpm-bar .fill { background: var(--text); }
+body.desktop #hud .rpm-bar .redline { background: rgba(255, 106, 77, 0.6); }
+
+body.desktop .hud-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+body.desktop .hud-foot .rpm-text {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+body.desktop #hud .aids {
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0;
+  text-shadow: none;
+}
+
+/* Lit indicators only: the panel writes `visibility` inline when one changes. */
+body.desktop #hud .aids span:not([style*='visible']) { display: none; }
+
+body.desktop #hud :is(.aids span, .transfer) {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+body.desktop #hud .transfer:not([hidden]) { display: inline-block; }
+body.desktop #hud .transfer.road { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+
+body.desktop :is(#lap-hud, #trial-score) {
+  top: 24px;
+  left: 28px;
+  min-width: 196px;
+  padding: 12px 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+body.desktop #lap-hud .lap {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 14px;
+}
+
+body.desktop #lap-time,
+body.desktop #trial-points {
+  font: 700 42px/1 var(--num);
+}
+
+body.desktop #lap-hud .lap-sub { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; margin-top: 4px; font-size: 14px; }
+body.desktop :is(#lap-hud, #trial-score) .k { color: var(--muted); }
+body.desktop :is(#lap-hud .lap-sub, #trial-score) :is(b, .v) { font-weight: 600; text-align: right; }
+body.desktop #trial-score { display: none; font-size: 14px; }
+body.desktop.cocora #trial-score { display: block; }
+body.desktop #trial-score > div { display: flex; justify-content: space-between; gap: 14px; }
+body.desktop #trial-score > div:first-child { align-items: baseline; margin-bottom: 4px; }
+
+body.desktop #trial-hud {
+  top: 24px;
+  left: 50%;
+  width: min(460px, calc(100vw - 560px));
+  padding: 14px 20px;
+}
+
+body.desktop #trial-section { font-size: 20px; }
+body.desktop #trial-hint { margin: 2px 0 0; min-height: 1.4em; font-size: 15px; }
+
+body.desktop .trial-steps { display: flex; gap: 5px; margin-bottom: 9px; }
+body.desktop .trial-steps i { flex: 1; height: 7px; border-radius: 2px; background: rgba(255, 255, 255, 0.22); }
+body.desktop .trial-steps i.done { background: var(--good); }
+body.desktop .trial-steps i.now { background: var(--accent); }
+
+body.desktop #minimap {
+  left: 28px;
+  right: auto;
+  bottom: 26px;
+  width: 190px;
+}
+
+body.desktop.no-map #minimap { display: none; }
+
+body.desktop #race-warn,
+body.desktop #hud-notice {
+  top: 24px;
+  max-width: calc(100vw - 560px);
+  padding: 11px 20px;
+  border-radius: 9px;
+  font-size: 17px;
+  letter-spacing: 0;
+}
+
+body.desktop #race-warn { background: #a32714; white-space: normal; text-align: center; }
+body.desktop #hud-notice { top: 88px; background: var(--ink); border-color: var(--accent); }
+body.desktop.cocora #hud-notice { top: 148px; }
+body.desktop #countdown { font: 700 190px/1 var(--num); }
+
+body.desktop #key-help {
+  left: 50%;
+  bottom: 30px;
+  display: flex;
+  gap: 18px;
+  padding: 10px 18px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+body.desktop #key-help[hidden] { display: none; }
+
+body.desktop #hud-pause,
+body.desktop .plain {
+  padding: 9px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+body.desktop #hud-pause { position: fixed; top: 24px; right: 28px; z-index: 13; transition: right 0.18s ease-out; }
+body.desktop :is(#hud-pause, .plain):hover { background: #2b3025; }
+
+body.desktop #fps {
+  position: fixed;
+  top: 76px;
+  right: 28px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transition: right 0.18s ease-out;
+}
+
+/* Below 1400 px the centre strip would touch the side panels. */
+@media (max-width: 1399px) {
+  body.desktop #key-help { gap: 12px; padding: 9px 13px; font-size: 13px; }
+  body.desktop #key-help .extra { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.desktop * { transition: none !important; }
+}
+
+/* ---------- Start screen ---------- */
+body.desktop :is(.go, #btn-drive) {
+  padding: 14px 20px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+
+body.desktop :is(.go, #btn-drive):hover { background: #ffc850; }
+body.desktop .go:focus-visible { outline-color: #fff; }
+
+body.desktop #menu {
+  display: block;
+  padding: 0;
+  backdrop-filter: none;
+  background:
+    linear-gradient(90deg, rgba(14, 17, 12, 0.94), rgba(14, 17, 12, 0.72) 340px, transparent 660px),
+    linear-gradient(0deg, rgba(14, 17, 12, 0.96) 110px, transparent 390px);
+}
+
+body.desktop #menu header {
+  position: absolute;
+  top: 28px;
+  right: 40px;
+  left: 40px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 17px;
+}
+
+body.desktop #menu .actions { display: flex; gap: 10px; font-size: 15px; }
+body.desktop #menu .hero { position: absolute; top: 14vh; left: 40px; width: 400px; }
+body.desktop #menu h1 { margin: 0; font: 700 68px/0.95 var(--num); }
+body.desktop #menu .hero p { max-width: 34ch; margin: 12px 0 18px; font-size: 17px; }
+body.desktop #menu dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 0; }
+body.desktop #menu dt { color: var(--muted); }
+body.desktop #menu dd { margin: 0; font-weight: 600; }
+
+body.desktop #menu .pick {
+  position: absolute;
+  right: 40px;
+  bottom: 30px;
+  left: 40px;
+  display: grid;
+  grid-template-columns: 4fr 5fr;
+  gap: 14px 28px;
+  align-items: end;
+}
+
+body.desktop #menu .pick .go { grid-column: 2; justify-self: end; padding: 15px 46px; font-size: 22px; }
+body.desktop #menu h2 { margin: 0 0 10px; font-size: 16px; }
+body.desktop #menu .cards { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+
+body.desktop .card {
+  display: flex;
+  flex-direction: column;
+  height: 146px;
+  padding: 0 0 9px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 9px;
+  background: rgba(19, 22, 17, 0.88);
+  font-size: 14px;
+  text-align: left;
+}
+
+body.desktop .card:hover { border-color: rgba(255, 255, 255, 0.4); background: #23281e; }
+body.desktop .card[aria-pressed='true'] { border-color: var(--accent); }
+body.desktop .card img { flex: 1; width: 100%; min-height: 0; object-fit: cover; }
+
+body.desktop .card svg {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  padding: 9px;
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+body.desktop .card[aria-pressed='true'] svg { stroke: var(--accent); }
+body.desktop .card :is(b, span) { padding: 0 9px; line-height: 1.25; }
+body.desktop .card b { padding-top: 7px; font-weight: 700; }
+body.desktop .card span { color: var(--muted); font-size: 13px; }
+
+@media (min-height: 1000px) {
+  body.desktop .card { height: 178px; }
+}

@@ -97,6 +97,11 @@ export class Panel {
   private readonly hudRpm: HTMLElement | null;
   private readonly hudRpmFill: HTMLElement | null;
   private readonly hudSurface: HTMLElement | null;
+  private shownSpeed = NaN;
+  private shownGear = NaN;
+  private shownRpm = NaN;
+  /** Live telemetry is written only while its view can be seen. */
+  telemetryVisible = true;
   private lastTelemetry: VehicleTelemetry | null = null;
 
   constructor(
@@ -445,9 +450,14 @@ export class Panel {
     this.lastTelemetry = t;
 
     // HUD: velocidad, marcha y régimen
-    if (this.hudSpeed) this.hudSpeed.textContent = String(Math.round(t.speedKph));
-    if (this.hudGear) this.hudGear.textContent = t.gear <= 0 ? 'R' : String(t.gear);
-    if (this.hudRpm) this.hudRpm.textContent = String(Math.round(t.rpm));
+    const speed = Math.round(t.speedKph);
+    if (this.hudSpeed && speed !== this.shownSpeed) this.hudSpeed.textContent = String((this.shownSpeed = speed));
+    if (this.hudGear && t.gear !== this.shownGear) {
+      this.shownGear = t.gear;
+      this.hudGear.textContent = t.gear <= 0 ? 'R' : String(t.gear);
+    }
+    const rpm = Math.round(t.rpm);
+    if (this.hudRpm && rpm !== this.shownRpm) this.hudRpm.textContent = String((this.shownRpm = rpm));
     if (this.hudRpmFill) {
       this.hudRpmFill.style.width = `${tachFill(this.hud, t.rpm)}%`;
     }
@@ -466,9 +476,11 @@ export class Panel {
     if (this.hudTransfer && t.transferMode !== this.transferShown) {
       this.transferShown = t.transferMode;
       this.hudTransfer.textContent = TRANSFER_LABELS[t.transferMode] ?? '2H';
+      this.hudTransfer.classList.toggle('road', t.transferMode === 0);
     }
     if (this.hudSurface) this.hudSurface.textContent = SURFACE_BADGE[t.surface] ?? t.surface;
 
+    if (!this.telemetryVisible) return;
     const set = (key: string, text: string) => {
       const el = this.statEls.get(key);
       if (el) el.textContent = text;

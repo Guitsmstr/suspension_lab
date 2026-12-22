@@ -39,7 +39,10 @@ import { RaceDirector } from './world/race';
 import { Panel } from './ui/panel';
 import { TrialHud } from './ui/trialHud';
 import { Menu } from './ui/menu';
-import { TouchControls } from './ui/touchControls';
+import { TouchControls, isTouchDevice } from './ui/touchControls';
+import { DesktopHud } from './ui/desktopHud';
+import { StartScreen } from './ui/startScreen';
+import { ScreenFlow, type ScreenId } from './ui/screens';
 import { SettingsStore, browserStorage } from './ui/settings';
 import { Loader, installErrorReporter } from './ui/loader';
 import { GameAudio, buildSynthChain, synthFrameInto, type SynthFrame } from './audio/gameAudio';
@@ -55,6 +58,9 @@ const MAX_SUBSTEPS = 96;
 const MAX_FRAME_DT = 0.25;
 /** Pixel ratio cap of the low graphics level on PC. */
 const LOW_DPR = 1;
+/** One second at rest, brake on: the car settles before it is shown parked. */
+const SETTLE_STEPS = 300;
+const PARKED_DRIVE = { throttle: 0, brake: 0, steer: 0, handbrake: true } as const;
 const COUNTDOWN_DRIVE = { throttle: 0, brake: 0, steer: 0, handbrake: false } as const;
 type WorldId = 'small' | 'ring' | 'cocora';
 
@@ -106,6 +112,8 @@ export interface SimDebug {
     deferredLoadedAt: Record<string, number>;
   };
   paused: () => boolean;
+  /** Open PC screen, null on phones. */
+  screen: () => ScreenId | null;
   race: RaceDirector;
   /**
    * Test-only spectral probe (E2-S8 R57, design §7): renders the car's synth
@@ -211,6 +219,9 @@ async function boot(): Promise<void> {
 
     const params = new ParamStore();
     const settings = new SettingsStore(browserStorage());
+    /** PC only: which screen is open and whether the simulation is stopped. */
+    const flow = new ScreenFlow();
+    const desktop = isTouchDevice() ? null : new DesktopHud(() => flow.pause());
     const terrain = new Terrain(params);
     // La malla del terreno va esculpida bajo las calzadas: la hierba nunca
     // asoma por la pista (ver `makeTrackCarve`).
@@ -312,7 +323,7 @@ async function boot(): Promise<void> {
     loader.setStage('car');
     await nextPaint();
 
-    let carId: CarId = 'sport';
+    let carId: CarId = desktop ? settings.get('car') : 'sport';
     let trackId: TrackId = 'monaco';
     // La física delega en el mundo activo: el coche no se reconstruye al
     // cambiar entre el mapa de 320 m y el anillo 1:1.
@@ -335,6 +346,7 @@ async function boot(): Promise<void> {
 
     // Crono y reglas: vive del eje del circuito activo.
     const race = new RaceDirector();
+    if (desktop) race.lapText = (closed) => `Vuelta ${closed + 1}`;
     const trial = new TrialDirector();
     const trialHud = new TrialHud();
 
@@ -344,12 +356,23 @@ async function boot(): Promise<void> {
 
     const input = new Input();
     const cameraRig = new CameraRig();
+    if (desktop) cameraRig.mode = settings.get('camera');
     const minimapCanvas = document.getElementById('minimap') as HTMLCanvasElement | null;
     if (!minimapCanvas) throw new Error('No se encuentra el canvas #minimap en index.html');
     const minimap = new Minimap(minimapCanvas);
+    if (desktop) minimap.markerScale = 1.9;
     const fwdMini = new THREE.Vector3();
     const helpEl = document.getElementById('help');
-    let paused = false;
+    /** Phone pause button; on PC `flow` decides. */
+    let touchPaused = false;
+    const isPaused = (): boolean => (desktop ? flow.stopped : touchPaused);
+    const togglePause = (): void => {
+      if (desktop) {
+        if (flow.current === 'pause') flow.drive();
+        else flow.pause();
+      } else touchPaused = !touchPaused;
+      panel.setPaused(isPaused());
+    };
 
     // ---------------- Audio ----------------
     // El audio solo lee estado (telemetría): la física no depende de él.
@@ -389,14 +412,8 @@ async function boot(): Promise<void> {
 
     const panel = new Panel(params, {
       onReset: manualReset,
-      onPause: () => {
-        paused = !paused;
-        panel.setPaused(paused);
-      },
-      onCamera: () => {
-        panel.setCameraLabel(cameraRig.nextMode());
-        menu.refresh(carId, trackId, cameraRig.mode);
-      },
+      onPause: togglePause,
+      onCamera: () => nextCamera(),
       onHelp: () => helpEl?.classList.toggle('hidden'),
       onTrack: () => cycleTrack(),
       onCar: () => cycleCar(),
@@ -471,6 +488,8 @@ async function boot(): Promise<void> {
         const s = trackSpawn(TRACKS[trackId]);
         vehicle.setSpawn(s.x, s.z, s.yaw);
       }
+      // Behind the start screen time stands still: let the car sit on its springs.
+      if (desktop && flow.stopped) for (let i = 0; i < SETTLE_STEPS; i++) vehicle.step(PHYSICS_DT, PARKED_DRIVE);
     };
 
     /** Cold: applies the visual level to the live scene without touching the run. */
@@ -498,6 +517,7 @@ async function boot(): Promise<void> {
       const small = !isRing && !isTrail;
       trackGen++;
       trackId = id;
+      settings.set('track', id);
       activeWorld = small ? 'small' : isRing ? 'ring' : 'cocora';
       activeBound = trail?.bounds ?? (isRing ? RING_BOUND : TRACK_BOUND);
       // Publish both delegates, visibility, and quality before the spawn reads ground.
@@ -556,6 +576,7 @@ async function boot(): Promise<void> {
         const selectedWorld = trackGen;
         const selectedTrail = activeWorld === 'cocora';
         carId = id;
+        settings.set('car', id);
         const spec = CARS[carId];
         vehicle.setCar(id);
         audio.setCar(id);
@@ -572,6 +593,7 @@ async function boot(): Promise<void> {
           spec.suspension.kinematics.rear,
         );
         panel.setCarLabel(spec.name);
+        desktop?.setTransfer(spec.transfer !== null);
         if (selectedTrail) {
           cocora!.clearVisit();
           spawnOnTrack();
@@ -604,25 +626,54 @@ async function boot(): Promise<void> {
       applyCar(CAR_ORDER[(CAR_ORDER.indexOf(carId) + 1) % CAR_ORDER.length]);
     };
 
+    const nextCamera = (): void => {
+      panel.setCameraLabel(cameraRig.nextMode());
+      settings.set('camera', cameraRig.mode);
+      menu.refresh(carId, trackId, cameraRig.mode);
+    };
+
     const applyCamera = (mode: CameraMode): void => {
       while (cameraRig.mode !== mode) cameraRig.nextMode();
       panel.setCameraLabel(cameraRig.modeLabel);
       menu.refresh(carId, trackId, cameraRig.mode);
     };
 
-    const menu = new Menu({
-      onSelectCar: (id) => applyCar(id),
-      onSelectTrack: (id) => applyTrack(id),
-      onSelectCamera: (mode) => applyCamera(mode),
-      onClose: () => menu.hide(),
-      onVolume: (v) => audio.setVolume(v),
-    });
-    menu.setVolume(audio.getVolume());
+    /** Starts a clean run from the start line of the selected track (R4). */
+    const startDriving = (): void => {
+      flow.drive();
+      clearCountdown();
+      if (activeWorld === 'cocora') cocora!.clearVisit();
+      spawnOnTrack();
+      race.reset();
+      cameraRig.snapAtNextFrame();
+      if (settings.get('keyHelp')) desktop?.startKeyHelp();
+    };
+
+    let menu: Menu | StartScreen;
+    if (desktop) {
+      menu = new StartScreen({
+        onSelectCar: (id) => applyCar(id),
+        onSelectTrack: (id) => applyTrack(id),
+        onDrive: startDriving,
+        onSettings: () => flow.settings(),
+        onControls: () => flow.settings(),
+      });
+    } else {
+      const phoneMenu = new Menu({
+        onSelectCar: (id) => applyCar(id),
+        onSelectTrack: (id) => applyTrack(id),
+        onSelectCamera: (mode) => applyCamera(mode),
+        onClose: () => phoneMenu.hide(),
+        onVolume: (v) => audio.setVolume(v),
+      });
+      phoneMenu.setVolume(audio.getVolume());
+      menu = phoneMenu;
+    }
     document.getElementById('menu-fab')?.addEventListener('click', () => {
       menu.show();
       menu.refresh(carId, trackId, cameraRig.mode);
     });
-    applyTrack(trackId, false);
+    applyTrack(desktop ? settings.get('track') : trackId, false);
     applyCar(carId);
     {
       // applyCar reaparece el coche; se deja sobre la salida del circuito inicial
@@ -684,7 +735,8 @@ async function boot(): Promise<void> {
         firstFrameAt,
         deferredLoadedAt: audio.snapshotLoadedAt(),
       }),
-      paused: () => paused,
+      paused: isPaused,
+      screen: () => (desktop ? flow.current : null),
       race,
       audioProbe: probeSynthPeak,
     };
@@ -780,18 +832,12 @@ async function boot(): Promise<void> {
     // se garantiza por si algo la hubiera movido.
     const touch = new TouchControls(input, {
       onReset: manualReset,
-      onPause: () => {
-        paused = !paused;
-        panel.setPaused(paused);
-      },
+      onPause: togglePause,
       onMenu: () => {
         menu.show();
         menu.refresh(carId, trackId, cameraRig.mode);
       },
-      onCamera: () => {
-        panel.setCameraLabel(cameraRig.nextMode());
-        menu.refresh(carId, trackId, cameraRig.mode);
-      },
+      onCamera: () => nextCamera(),
       onTransfer: () => cycleTransfer(),
     });
     touchControls = touch;
@@ -814,6 +860,50 @@ async function boot(): Promise<void> {
       });
     }
 
+    if (desktop) {
+      const hud = desktop;
+      const showScreen = (): void => {
+        const now = flow.current;
+        document.body.dataset.screen = now;
+        input.menuOpen = flow.stopped;
+        if (cameraRig.showcase !== (now === 'home')) {
+          cameraRig.showcase = now === 'home';
+          cameraRig.snapAtNextFrame();
+        }
+        if (now === 'home') menu.show();
+        else menu.hide();
+        menu.refresh(carId, trackId, cameraRig.mode);
+      };
+      flow.onChange(showScreen);
+      showScreen();
+      hud.setMap(settings.get('map'));
+      hud.setFps(settings.get('fps'));
+      settings.onChange((key) => {
+        if (key === 'map') hud.setMap(settings.get('map'));
+        else if (key === 'fps') hud.setFps(settings.get('fps'));
+        else if (key === 'keyHelp' && !settings.get('keyHelp')) hud.hideKeyHelp();
+      });
+    }
+
+    /** PC shortcuts per screen; whatever a screen does not use is dropped. */
+    const desktopKeys = (): void => {
+      if (input.consumePress('Escape')) flow.back();
+      if (input.consumePress('KeyM')) {
+        if (flow.current === 'home') flow.back();
+        else flow.home();
+      }
+      if (input.consumePress('KeyH')) flow.settings();
+      if (!flow.stopped) return;
+      const pause = input.consumePress('KeyP');
+      const car = input.consumePress('KeyV');
+      const track = input.consumePress('KeyT');
+      input.clearPresses();
+      if (pause) togglePause();
+      if (flow.current !== 'home') return;
+      if (car) cycleCar();
+      if (track) cycleTrack();
+    };
+
     const frame = (): void => {
       if (!running) return;
       requestAnimationFrame(frame);
@@ -822,15 +912,10 @@ async function boot(): Promise<void> {
         const dt = Math.min(clock.getDelta(), MAX_FRAME_DT);
         input.update(dt);
 
+        if (desktop) desktopKeys();
         if (input.consumePress('KeyR')) manualReset();
-        if (input.consumePress('KeyP')) {
-          paused = !paused;
-          panel.setPaused(paused);
-        }
-        if (input.consumePress('KeyC')) {
-          panel.setCameraLabel(cameraRig.nextMode());
-          menu.refresh(carId, trackId, cameraRig.mode);
-        }
+        if (input.consumePress('KeyP')) togglePause();
+        if (input.consumePress('KeyC')) nextCamera();
         if (input.consumePress('KeyH')) helpEl?.classList.toggle('hidden');
         if (input.consumePress('KeyT')) cycleTrack();
         if (input.consumePress('KeyV')) cycleCar();
@@ -838,7 +923,8 @@ async function boot(): Promise<void> {
         if (input.consumePress('KeyO')) panel.toggleCollapsed();
         if (input.consumePress('KeyN')) panel.setSoundLabel(!audio.toggleMuted());
         if (input.consumePress('KeyM')) {
-          menu.toggle();
+          if (menu.open) menu.hide();
+          else menu.show();
           menu.refresh(carId, trackId, cameraRig.mode);
         }
         if (input.consumePress('Escape') && menu.open) menu.hide();
@@ -848,6 +934,7 @@ async function boot(): Promise<void> {
         // subpaso nuevo (pausa), ambos estados coinciden y no hay nada que
         // interpolar.
         let renderAlpha = 1;
+        const paused = isPaused();
         const inTrial = activeWorld === 'cocora';
         if (!paused) {
           accumulator += dt;
@@ -901,6 +988,7 @@ async function boot(): Promise<void> {
         if (inTrial) trialHud.update(trial);
         followSun(env, carMounted ? car.group.position : vehicle.position);
         panel.update(vehicle.telemetry);
+        desktop?.update(dt, !paused, vehicle.telemetry.speedKph);
         audio.update(dt, vehicle, { paused });
 
         if (inTrial) renderTrailEffects(dt);

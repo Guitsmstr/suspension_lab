@@ -28,6 +28,8 @@ export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
   private pts: readonly MapPoint[] = [];
   private isOpen = false;
+  /** Car marker size; the PC map is drawn smaller on screen. */
+  markerScale = 1;
 
   get openRoute(): boolean { return this.isOpen; }
   private minX = 0;
@@ -124,9 +126,10 @@ export class Minimap {
     ctx.translate(mapX(x, ox, s), mapZ(z, oz, s));
     ctx.rotate(Math.atan2(hx, -hz));
     ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(5.5, 6);
-    ctx.lineTo(-5.5, 6);
+    const k = this.markerScale;
+    ctx.moveTo(0, -8 * k);
+    ctx.lineTo(5.5 * k, 6 * k);
+    ctx.lineTo(-5.5 * k, 6 * k);
     ctx.closePath();
     ctx.fillStyle = '#ffb454';
     ctx.fill();
