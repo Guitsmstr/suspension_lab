@@ -3,6 +3,7 @@ import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { renderedFrame, reviewCocora } from './cocora-views.mjs';
+import { emptyEffects, reusedEffects, reviewCocoraEffects } from './cocora-effects.mjs';
 
 const COCORA_SHOTS = process.env.COCORA_SHOTS ?? '.launch';
 const URL = process.env.LAUNCH_URL ?? 'http://127.0.0.1:5173';
@@ -388,6 +389,7 @@ const browser = await chromium.launch({
   check('Cocora mobile: Jimny draw calls stay within 100 on first and repeat visits',
     mobileCounts.every((calls) => calls > 0 && calls <= 100),
     `first/drive=${initialCalls}/${drivenCalls}; revisit=${repeatCalls}; staged views=${views.join('/')}; max=${Math.max(...mobileCounts)}/100`);
+  const saturated = await reviewCocoraEffects(page, check, COCORA_SHOTS, true);
   await enter('monaco');
   const restoredAgain = await page.evaluate(() => window.__sim.world());
   check('Cocora mobile: fog, shadows and resize-derived DPR restore on both exits; scenery reused',
@@ -396,6 +398,8 @@ const browser = await chromium.launch({
     && legacy.contours && [restored, restoredAgain].every((s) => s.fog === legacy.fog && s.fogColor === legacy.fogColor
       && s.dpr === legacy.dpr && s.shadows === legacy.shadows && s.contours),
     `DPR ${legacy.dpr} → ${repeat.dpr} → ${restoredAgain.dpr}; shadows=${restoredAgain.shadows}; outlines=${restoredAgain.contours}; same group=${repeat.trailGroup === visit.trailGroup}`);
+  check('Cocora mobile: exit clears spray, marks and dirt; a revisit reuses the trail buffers and shell variants',
+    emptyEffects(restoredAgain) && emptyEffects(repeat, true) && reusedEffects(repeat, saturated));
   check('móvil: sin errores de consola ni de página durante toda la visita a Cocora', errors.length === 0,
     errors.length ? errors.join(' | ') : '0 errores');
   await ctx.close();

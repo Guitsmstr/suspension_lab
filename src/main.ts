@@ -77,6 +77,8 @@ export interface SimDebug {
   world: () => {
     mode: WorldId; visible: WorldId[]; bound: number; dpr: number; shadows: boolean; fog: number; fogColor: number;
     drawCalls: number; contours: boolean;
+    trailEffects: ReturnType<CocoraWorld['effectsSnapshot']> | null;
+    mudMaterial: ReturnType<CarVisual['trailMudSnapshot']>;
     trailScenery: { reduced: boolean; instances: number; shafts: boolean } | null;
     smallMesh: number; trailGroup: number | null; trailMeshes: number; trailMarkers: number; trailSampler: boolean; trailQueries: number;
     trial: { cleared: number; clean: number; stuck: number; resets: number; points: number } | null;
@@ -361,6 +363,7 @@ async function boot(): Promise<void> {
     const manualReset = (): void => {
       vehicle.reset();
       if (activeWorld === 'cocora') {
+        cocora!.effects.clear(false);
         trial.respawn(vehicle.position.x, vehicle.position.z, true);
         cameraRig.snapAtNextFrame();
       } else race.reset();
@@ -477,7 +480,11 @@ async function boot(): Promise<void> {
       worldTerrain.useRing = worldObstacles.useRing = isRing;
       worldTerrain.selectCocora(trail?.terrain ?? null);
       worldObstacles.cocora = trail?.obstacles;
-      if (cocora) cocora.group.visible = isTrail;
+      if (cocora && (wasTrail || isTrail)) {
+        cocora.clearVisit();
+        cocora.group.visible = isTrail;
+        if (carMounted) car.bindTrailMud(trail?.effects.dirt ?? null);
+      }
       ring.group.visible = isRing;
       terrainMesh.visible = scenery.group.visible = boundary.group.visible = small;
       for (const [mode, handle] of tracks) handle.group.visible = small && mode === id;
@@ -544,16 +551,19 @@ async function boot(): Promise<void> {
         );
         panel.setCarLabel(spec.name);
         if (selectedTrail) {
+          cocora!.clearVisit();
           spawnOnTrack();
           clearCountdown();
           cameraRig.snapAtNextFrame();
           trialHud.update(trial);
         }
+        car.bindTrailMud(null);
         scene.remove(car.group);
         carMounted = false;
         const next = await CarVisual.create(carId);
         if (gen !== carGen) return; // obsoleto: otro cambio lo superó
         car = next;
+        if (activeWorld === 'cocora') car.bindTrailMud(cocora!.effects.dirt);
         car.setContoursVisible(!(activeWorld === 'cocora' && touchDrive));
         scene.add(car.group);
         carMounted = true;
@@ -627,6 +637,7 @@ async function boot(): Promise<void> {
           mode: activeWorld, visible, bound: activeBound, dpr: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled,
           fog: fog.density, fogColor: fog.color.getHex(), smallMesh: terrainMesh.id, trailGroup: cocora?.group.id ?? null,
           drawCalls: renderer.info.render.calls, contours: car.contoursVisible,
+          trailEffects: cocora?.effectsSnapshot() ?? null, mudMaterial: car.trailMudSnapshot(),
           trailScenery: cocora ? {
             reduced: cocora.reduced,
             instances: cocora.group.getObjectByName('cocora-scenery')?.children.reduce((n, obj) =>
@@ -697,6 +708,7 @@ async function boot(): Promise<void> {
     await nextPaint();
 
     const respawnTrial = (): void => {
+      cocora!.effects.clear(false);
       trial.respawn(vehicle.position.x, vehicle.position.z, false);
       cameraRig.snapAtNextFrame();
     };
@@ -716,7 +728,22 @@ async function boot(): Promise<void> {
         trial.invalidate(p.x, p.z);
       } else {
         trial.step(p.x, p.z, Math.hypot(vehicle.velocity.x, vehicle.velocity.z), throttle, brake, countdown.active);
+        if (!countdown.active) stepTrailEffects();
       }
+    };
+
+    const stepTrailEffects = (): void => {
+      const v = vehicle.velocity;
+      const speed = Math.hypot(v.x, v.z);
+      if (speed > 0.12) cocora!.effects.step(PHYSICS_DT, vehicle.trailWheels, v.x / speed, v.z / speed);
+      else {
+        const q = vehicle.quaternion;
+        cocora!.effects.step(PHYSICS_DT, vehicle.trailWheels, 2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y));
+      }
+    };
+    const renderTrailEffects = (dt: number): void => {
+      cocora!.water.animate(dt);
+      cocora!.effects.render();
     };
 
     const clock = new THREE.Clock();
@@ -853,7 +880,9 @@ async function boot(): Promise<void> {
         panel.update(vehicle.telemetry);
         audio.update(dt, vehicle, { paused });
 
+        if (inTrial) renderTrailEffects(dt);
         renderer.render(scene, camera);
+        if (inTrial) cocora!.countFrame(renderer.info.render.calls);
 
         if (firstFrame) {
           firstFrame = false;

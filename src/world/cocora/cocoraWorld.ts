@@ -5,6 +5,8 @@ import { buildCocoraScenery } from './scenery';
 import { buildCocoraShafts } from './shafts';
 import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, ROUTE_LENGTH, routePoint } from './route';
 import { CocoraTerrain } from './terrain';
+import { WheelEffects } from './wheelEffects';
+import { FordWater } from './fordWater';
 
 export class CocoraWorld {
   readonly group = new THREE.Group();
@@ -15,13 +17,43 @@ export class CocoraWorld {
   readonly route = Array.from({ length: Math.ceil(ROUTE_LENGTH / 0.5) + 1 }, (_, i) =>
     routePoint(i * 0.5, 0, { x: 0, z: 0, yaw: 0, halfWidth: 0 }));
 
+  readonly effects: WheelEffects;
+  readonly water: FordWater;
+  private framePeak = 0;
+  private saturatedPeak = 0;
+  private frames = 0;
+  private saturatedFrames = 0;
+
   constructor(readonly reduced: boolean, sunDirection: THREE.Vector3) {
+    this.effects = new WheelEffects(reduced, this.terrain);
+    this.water = new FordWater(reduced);
     this.group.name = 'cocora-world';
     this.group.visible = false;
     this.group.add(buildCocoraGroundChunks(buildCocoraGround(this.terrain)));
     this.group.add(buildSectionMarkers(this.terrain));
     this.group.add(buildCocoraScenery(this.terrain, reduced));
     if (!reduced) this.group.add(buildCocoraShafts(sunDirection));
+    this.group.add(this.water.mesh, this.effects.group);
+  }
+
+  clearVisit(): void {
+    this.effects.clear(true);
+    this.framePeak = this.saturatedPeak = this.frames = this.saturatedFrames = 0;
+  }
+
+  countFrame(draws: number): void {
+    this.frames++;
+    if (draws > this.framePeak) this.framePeak = draws;
+    if (this.effects.particles.count === this.effects.particleCap
+      && this.effects.marks.geometry.drawRange.count === this.effects.markCap * 6) {
+      this.saturatedFrames++;
+      if (draws > this.saturatedPeak) this.saturatedPeak = draws;
+    }
+  }
+
+  effectsSnapshot() {
+    return { ...this.effects.snapshot(), waterPhase: this.water.phase, waterMesh: this.water.mesh.id,
+      frames: this.frames, framePeak: this.framePeak, saturatedFrames: this.saturatedFrames, saturatedPeak: this.saturatedPeak };
   }
 }
 

@@ -1,5 +1,7 @@
 import './race.test.ts';
 import './trial.test.ts';
+import './wheelEffects.test.ts';
+import './trailMud.test.ts';
 import './switchable.test.ts';
 import './engineRate.test.ts';
 import './tire.test.ts';

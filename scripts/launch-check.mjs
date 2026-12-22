@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, preview } from 'vite';
 import { renderedFrame, reviewCocora } from './cocora-views.mjs';
+import { emptyEffects, reusedEffects, reviewCocoraEffects } from './cocora-effects.mjs';
 
 async function startPreview() {
   const outDir = mkdtempSync(join(tmpdir(), 'susplab-launch-'));
@@ -1025,6 +1026,16 @@ await switchCar('jimny');
     desktopCounts.every((calls) => calls > 0 && calls <= 180),
     `first/drive=${initialCalls}/${driven.drawCalls}; revisits=${revisitCalls.join('/')}; staged views=${views.join('/')}; max=${Math.max(...desktopCounts)}/180`);
   check('Cocora desktop: normal fog, shadows and DPR restored on ring and small worlds', qualityRestored);
+  const saturated = await reviewCocoraEffects(page, check, COCORA_SHOTS, false);
+  await select('monaco');
+  const off = await snap();
+  await renderedFrame(page);
+  const stillOff = await snap();
+  await select('cocora');
+  const revisit = await snap();
+  check('Cocora desktop: world exit clears marks and detaches mud; the retained world does not tick effects',
+    emptyEffects(off) && off.trailEffects.waterPhase === stillOff.trailEffects.waterPhase
+    && off.trailEffects.frames === stillOff.trailEffects.frames && emptyEffects(revisit, true) && reusedEffects(saturated, revisit));
   await select('monaco');
   check('Cocora: pequeño → trocha → anillo → pequeño, dos ciclos sin fugas', repeated,
     `mismo grupo=${trailGroup === entered.trailGroup} · ${entered.trailMeshes} nodos reutilizados`);

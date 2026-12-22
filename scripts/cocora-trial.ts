@@ -8,6 +8,7 @@ import {
 } from '../src/world/cocora/route';
 import type { CocoraTerrain } from '../src/world/cocora/terrain';
 import { TrialDirector } from '../src/world/cocora/trial';
+import { WheelEffects } from '../src/world/cocora/wheelEffects';
 import { SwitchableObstacles, SwitchableTerrain } from '../src/world/ring/ringWorld';
 import { ObstacleField } from '../src/world/obstacles';
 import type { TrailSurfaceInfo } from '../src/world/surface';
@@ -90,8 +91,9 @@ function ruts(trail: CocoraTerrain, tcOff: boolean) {
   return { n, far, offset, tc, lsd, twist, pair, trap, loads, settled, reset: v.resetCount };
 }
 
-function link(trail: CocoraTerrain, grouping: readonly number[]) {
+function link(trail: CocoraTerrain, grouping: readonly number[], reduced?: boolean) {
   const { v, params } = fixture(trail, 'jimny');
+  const effects = reduced === undefined ? null : new WheelEffects(reduced, trail);
   const trial = new TrialDirector();
   trial.start(v.position.x, v.position.z);
   const proj = projection(), envelope = projection(), targetPoint = point();
@@ -155,6 +157,7 @@ function link(trail: CocoraTerrain, grouping: readonly number[]) {
       v.step(DT, input);
       if (v.resetCount !== resets) trial.respawn(v.position.x, v.position.z, false);
       else trial.step(v.position.x, v.position.z, Math.hypot(v.velocity.x, v.velocity.z), input.throttle, input.brake);
+      effects?.step(DT, v.trailWheels, Math.sin(yaw), Math.cos(yaw));
       ticks++;
       add(input.throttle); add(input.brake); add(input.steer); add(mode);
 
@@ -193,8 +196,9 @@ function link(trail: CocoraTerrain, grouping: readonly number[]) {
       }
       if (ticks % 300 === 0 || trial.cleared !== section) checkpoint();
     }
+    effects?.render();
   }
-  return { trial, checks, ticks, activeTicks, maxOffset, clearances, housing, wet, hdc, hdcMin, hdcMax,
+  return { trial, checks, ticks, activeTicks, maxOffset, clearances, housing, wet, hdc, hdcMin, hdcMax, fx: effects?.snapshot(),
     hairpinGap, hairpinSpeed, rockIntent, rockArm, rockPedals, descentPedals, resets: v.resetCount };
 }
 
@@ -251,4 +255,12 @@ export function runCocoraTrial(trail: CocoraTerrain, report: Report): void {
     complete && b.trial.points === 14 && a.ticks === b.ticks && a.checks.length === b.checks.length
       && new Set(a.checks).size === a.checks.length && a.checks.every((h, i) => h === b.checks[i]),
     `${a.checks.length} checkpoints, ${new Set(a.checks).size} distinct; final ${a.checks.at(-1)} / ${b.checks.at(-1)}`);
+  for (const reduced of [false, true]) {
+    const rendered = link(trail, reduced ? [11, 2, 6, 3] : [5], reduced);
+    const fx = rendered.fx!;
+    report(`Cocora ${reduced ? 'mobile' : 'desktop'} effects preserve the no-effects route hash`,
+      rendered.ticks === a.ticks && rendered.checks.length === a.checks.length
+      && a.checks.every((h, i) => h === rendered.checks[i]) && fx.mud > 0 && fx.water > 0 && fx.dust > 0 && fx.marks > 0 && fx.dirt > 0,
+      `${a.checks.length} exact checkpoints; hash=${rendered.checks.at(-1)}; mud/water/dust=${fx.mud}/${fx.water}/${fx.dust}; marks=${fx.marks}; peak particles=${fx.peak}`);
+  }
 }
