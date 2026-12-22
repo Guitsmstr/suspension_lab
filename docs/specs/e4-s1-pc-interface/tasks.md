@@ -2,7 +2,7 @@
 
 One conventional commit each; `./scripts/validate.sh` before every commit.
 
-- [ ] T1 · Settings store and screen state machine, with unit tests (R5, R12, R13)
+- [x] T1 · Settings store and screen state machine, with unit tests (R5, R12, R13)
 - [ ] T2 · Graphics level applied live in every track, with resource disposal (R15–R18)
 - [ ] T3 · Driving HUD, Cocora HUD, key help and messages (R6–R10)
 - [ ] T4 · Start screen with car pictures and track outlines (R1–R4)
