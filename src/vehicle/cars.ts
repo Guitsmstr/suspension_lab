@@ -1100,7 +1100,7 @@ export const CARS: Record<CarId, CarSpec> = {
       onTheFlyMaxSpeed: 100 / 3.6,
       lowShiftMaxSpeed: 1 / 3.6,
       espOffInLow: true,
-      tcsTorqueCutInLow: false,
+      tcsTorqueCutInLow: true, // E2-S13: the cut now stops at the tyre grip, so it helps on a muddy climb
       idleGovernorInLow: true,
     },
     chassis: { translationalMass: 'total' }, // links carry the axles with the body (design §3.7, D24)

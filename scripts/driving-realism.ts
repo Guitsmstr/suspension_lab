@@ -29,10 +29,10 @@ function carOn(id: CarId, terrain: TerrainSampler, mode: TransferMode = 0): Vehi
   return v;
 }
 
-/** Distance gained from rest at 21 start points along the crossed ruts. */
-function rutSweep(trail: CocoraTerrain, mode: TransferMode, throttle: number, tc = 1): number[] {
+/** Distance gained from rest in 8 s at evenly spaced start points along the trail. */
+function restSweep(trail: CocoraTerrain, from: number, to: number, step: number, mode: TransferMode, throttle: number, tc = 1): number[] {
   const out: number[] = [];
-  for (let s = 34; s <= 44; s += 0.5) {
+  for (let s = from; s <= to; s += step) {
     const terrain = new SwitchableTerrain();
     const obstacles = new SwitchableObstacles();
     terrain.selectCocora(trail);
@@ -55,11 +55,15 @@ function rutSweep(trail: CocoraTerrain, mode: TransferMode, throttle: number, tc
 export function runDrivingRealism(trail: CocoraTerrain, check: Report): void {
   const worst = (d: number[]): string => `worst ${Math.min(...d).toFixed(1)} m of ${d.length} starts`;
   for (const [mode, throttle] of [[1, 1], [2, 1], [2, 0.5]] as const) {
-    const d = rutSweep(trail, mode, throttle);
+    const d = restSweep(trail, 34, 44, 0.5, mode, throttle);
     check(`E2-S13 crossed ruts from rest, ${MODES[mode]} at ${throttle * 100} % throttle: ≥ 5 m in 8 s everywhere (R1, R2)`,
       d.every((x) => x >= 5), worst(d));
   }
-  const off = rutSweep(trail, 1, 1, 0);
+  for (const mode of [1, 2] as const) {
+    const d = restSweep(trail, 6, 28, 2, mode, 1);
+    check(`E2-S13 mud ramp from rest, ${MODES[mode]} at full throttle: ≥ 5 m in 8 s everywhere (R2, R7)`, d.every((x) => x >= 5), worst(d));
+  }
+  const off = restSweep(trail, 34, 44, 0.5, 1, 1, 0);
   check('E2-S13 teeth: 4H with traction control off still gets stuck (R3)', Math.min(...off) < 2, worst(off));
 
   for (const id of Object.keys(CARS) as CarId[]) {

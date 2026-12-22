@@ -856,7 +856,7 @@ async function boot(): Promise<void> {
       }
     };
     const renderTrailEffects = (dt: number): void => {
-      cocora!.water.animate(dt);
+      cocora!.water.animate(dt, vehicle.trailWheels);
       cocora!.effects.render();
     };
 

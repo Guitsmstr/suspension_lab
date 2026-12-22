@@ -11,6 +11,7 @@
  * Ficheros: `public/sfx/` (generados por scripts/gen-sounds.mjs, ver
  * `manifest.json` para ganancias y frecuencia base de cada bucle).
  */
+import { buildSplash, splashLevel, type SplashRig } from './splash';
 import { CAR_ORDER, CARS, type CarId, type EngineAudioSpec, type EngineSynthSpec } from '../vehicle/cars';
 import type { Vehicle } from '../vehicle/vehicle';
 
@@ -69,6 +70,7 @@ const MIX = {
   wheelspin: 0.35,
   scrape: 0.4,
   wind: 0.5,
+  splash: 0.7,
   master: 0.9,
 };
 
@@ -267,6 +269,8 @@ export class GameAudio {
   private activeEngine: LoopName | null = null;
   /** Synth layer, built once by `ensureSynth()` (cold); null until needed / without a context. */
   private synth: SynthRig | null = null;
+  /** Water layer, built on the first wet wheel. */
+  private splash: SplashRig | null = null;
   /** Cold per-spec cache of firing waves; the rig swaps wave on `setCar` only when it differs. */
   private readonly waves = new Map<EngineSynthSpec, PeriodicWave>();
   private activeWave: PeriodicWave | null = null;
@@ -483,6 +487,11 @@ export class GameAudio {
     } catch {
       this.synth = null; // silent degrade: the recorded loop still plays
     }
+  }
+
+  /** Cold: once per session, when a wheel first touches water. */
+  private ensureSplash(): void {
+    if (this.ctx && this.master) this.splash = buildSplash(this.ctx, this.master);
   }
 
   /** Cold (car switch): per-car wave and sub-order mix on the existing rig. */
@@ -727,6 +736,14 @@ export class GameAudio {
           this.setLoop('roll_grass_loop', rollMaster + MIX.roll * 0.6 * scrub, rate);
         }
       }
+    }
+
+    // ---- Water: wheels crossing the ford ----
+    const wet = paused ? 0 : splashLevel(vehicle.trailWheels);
+    if (wet > 0 && this.splash === null) this.ensureSplash();
+    if (this.splash !== null) {
+      this.splash.out.gain.setTargetAtTime(MIX.splash * wet, ctx.currentTime, wet > 0 ? 0.05 : 0.22);
+      this.splash.filter.frequency.setTargetAtTime(700 + 5200 * wet, ctx.currentTime, 0.08);
     }
 
     // ---- Scrape de bajos: rodado extremo ----
