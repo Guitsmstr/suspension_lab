@@ -3,6 +3,7 @@
 // `replays` and `d9` re-captured by E2-S13 (ADR D51); the `world` hashes are the originals.
 // `replays` and `d9` re-captured by E2-S13 (ADR D51); the `world` hashes are the originals.
 // `replays` and `d9` re-captured by E2-S13 (ADR D51); the `world` hashes are the originals.
+// `replays` and `d9` re-captured by E2-S13 (ADR D51); the `world` hashes are the originals.
 export const RETAINED_WORLD = {
   "d9": {
     "spawn": {
@@ -107,25 +108,25 @@ export const RETAINED_WORLD = {
       "9b150fa82dc831bd97d95e4f34bece4db4553509bfef24b16f37108369c098dc"
     ],
     "monaco/jimny": [
-      "4d2489e21bbf015a365befd6c87d22170d1d5d93c66c2de47a283a91b013e4f4",
-      "60246486509d7f4c8d1cfab0b86a4e3912ab33ae80b94f7475f85dc00d39f24f",
-      "64dedfeb447a5d0b0e46ecd32877067dddbdfe3793a40d92e1751ad7046a0bd5",
-      "24b6235fcd0f33e67f43224003ae903bb754fd868cb7e627e6dbd10a6d8e887c",
-      "51963c8fe78bce65f799736206f79665db4682726cf4135926a40bf2e3e047d0"
+      "91637b00bf47cb2079590e4a00c62e0bc53d4ff9dce58be641fccb1f754ed537",
+      "c810a7631149e1f28440785ca24f696c4f6c5453ac090914273d6437462048c3",
+      "48e84132a4c593a14314c063983f4f9259057091fe93f8ff0afdf1c7f4211ee1",
+      "d8115a37f775b892939069deef3c32c2dd720f1a1d509d692c96f0e7b051f1a9",
+      "8921441d6717ebf5924014b41028668e3421e966d49242fd3b748d119fee10de"
     ],
     "interlagos/jimny": [
-      "4f4750ebdab6798edac89bcb2526ffc3baa954adec266db58b975a01d86342ff",
-      "763e8c50758f2d671d9861273bec3c704f22582256e7e1143d43d6974eeced0e",
-      "3a487798cc9065a0125d9d5ec1b1940b278194f31fad043c88c431f86de0c8b7",
-      "77b3a24a88f074d2ca897e005487bb1cb9dc893d0da2e67c029ff54060d6af28",
-      "5128d85d01f8c5ad8c6267792d3cebe1c981a14398a8620bedb76f75ef492d16"
+      "7c98f348875a626831c7c788e8798613f9e5363eb82347e9bf675281408acdb7",
+      "c1692e20f52204e36935d8212d6328b4c516fb8b3e25d817633dea8b6b3b4689",
+      "299f0441c893d0fe7d6a98b7419d4895d3bdbbc7c59f76c98d2cd3af095e7a81",
+      "70b263ef1d91554ccec28183776dd9d74ff9c3ca782452a5d7c34644bad8c11c",
+      "153c5110d8564b42e6661dbd0460656dd826d322a1f0d4b22bbd2e711c7b1952"
     ],
     "baja/jimny": [
-      "4e36f7b9e051471c6be5c2277613d0adc9815ab6bd00fd1ed808c8ec57a264b7",
-      "175f27ca9dd50a9e357be57603e5c2940e070e11eb008095b49eda4ea2b039e2",
-      "6deb756dfbe332b645822c6c84fb63cf4c91a95baa4361004e1de8429a438be5",
-      "78efa0fe229dd67b1a4b79fceddf3aa8147e8ae6378b7c7b8b39a3dde43833ad",
-      "50b86955c8f43984171f538ffc8e55a2949c3c1e74ff8929400afb47f921a08f"
+      "ef811d3d06dcff730ff7588e410cef73e7f98b3a39e07ba022a0e39b49e13302",
+      "72a51ebbf0981a6c1594d690f172efcc263d0e0e944b82daf2a5aee755d8ccb0",
+      "1463e97f33160dc05a09651bb441161fd5c2fb5c418238e5e98cc4f1690cd65b",
+      "2a5fa272ef59a289e60204c70c132fe7841b41e1841f772528871ed63a293949",
+      "5c3d0ce2df0556e8a490522f8f8e1dc74a78b81fe34f8ac500d87153d30e9c94"
     ],
     "nurburgring/jimny": [
       "7a07659f8c871e057aca1ccc0e6534fbd3e1f637b77f6b8c71e7fce52df8c53b",

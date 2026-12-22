@@ -11,7 +11,7 @@ Status: approved by the stakeholder 2026-12-22 (D51).
 
 ## Requirements
 
-- **R1** WHEN one wheel of an axle spins and the other has grip, THE Jimny SHALL brake the spinning wheel without cutting the engine for it. Suzuki describes brake LSD traction control this way: brake the slipping wheel, limit the loss of engine torque.
+- **R1** WHEN one wheel of an axle spins and the other has grip, THE Jimny SHALL brake the spinning wheel without cutting the engine for it. Suzuki's Jimny page describes Brake LSD Traction Control this way: if two diagonal wheels lose grip, it brakes them and redistributes torque to the other two ([source](https://www.globalsuzuki.com/automobile/lineup/jimny/)).
 - **R2** WHEN the Jimny starts from rest at any of the 21 rut points at full throttle, THE Jimny SHALL advance at least 5 m in 8 s in 4H and in 4L. At half throttle in 4L it SHALL advance at least 5 m.
 - **R3** Traction control off SHALL still leave the Jimny stuck on a crossed axle (existing J10 teeth). 2H may still get stuck.
 - **R4** WHEN the driver accelerates from rest, THE engine SHALL rev to its launch speed within 0.3 s and drive through a slipping clutch, in all four cars, forward and in reverse.
@@ -22,6 +22,7 @@ Status: approved by the stakeholder 2026-12-22 (D51).
 - **R9** Baja and phones SHALL get a lighter version of the water. Alta SHALL hold 60 fps on the development Mac; Cocora draw-call limits (180 PC, 100 phone) stay.
 - **R10** Water stays visual: physics SHALL be identical in Alta and Baja. Determinism and zero per-step allocations hold.
 - **R11** THE rpm reading SHALL stay inside its panel with every drive warning lit.
+- **R12** (stakeholder feedback, 2026-12-22) WHILE driven wheels hang in the air, THE Jimny SHALL hold them close to the speed of the wheel on the ground, like an electronic diff lock, so the grounded wheels keep pulling. At full throttle it SHALL cover at least 60 % of the distance of an ideal diff lock on 0–20 % grades. A brake lock absorbs as much torque as it passes on, so part throttle stays weaker than a mechanical lock.
 
 ## Accepted consequences
 

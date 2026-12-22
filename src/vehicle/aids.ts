@@ -55,6 +55,11 @@ const ESP_REF_MIN = 0.02;
  * (airborne / rough-road suppression).
  */
 const ESP_SETTLE = 0.3;
+/** Speed a braked free wheel may keep over its peer [rad/s] (≈ 0.4 km/h): the lock needs some slip to work on. */
+const LOCK_SPEED = 0.3;
+/** Share of the speed error the lock removes per substep; higher values ring (E2-S13 sweep). */
+const LOCK_GAIN = 0.05;
+
 /** Driver pedal (throttle or brake) above which HDC stands down (override, R44). */
 const HDC_PEDAL = 0.05;
 
@@ -268,8 +273,8 @@ export class DriverAids {
    * `brakeGain·(κ − slip − 0.03)` N·m, capped at `brakeMax`. Off in
    * reverse for legacy TCS, while the driver brakes, and when `P.aidTcs` is 0.
    * Brake LSD uses directional drive slip in either gear direction and
-   * requires excess slip over the peer on the same axle; it builds up while
-   * the wheel keeps outspinning its peer. With `gripFloor` the engine cut stops
+   * requires excess slip over the peer on the same axle; its pressure
+   * tracks the torque that keeps the free wheel turning with its peer. With `gripFloor` the engine cut stops
    * at a share of the estimated tyre grip (Σ load·μ·R), so a car never chokes.
    */
   private tractionControl(dt: number, P: ParamValues, brake: number, driveTorque: number, fwdSpeed: number, frontShare: number, mu: number): void {
@@ -284,8 +289,8 @@ export class DriverAids {
       let grip = 0;
       // Explicit slip brake on a wheel that carries only its own inertia:
       // keep the per-step loop gain below 1 or it rings at crawl speed.
-      const gain = Math.min(tcs.brakeGain,
-        (this.wheelInertia * Math.max(Math.abs(fwdSpeed), 1.2)) / (dt * this.wheelRadius));
+      const vRef = Math.max(Math.abs(fwdSpeed), 1.2);
+      const gain = Math.min(tcs.brakeGain, (this.wheelInertia * vRef) / (dt * this.wheelRadius));
       const direction = driveTorque < 0 || (driveTorque === 0 && fwdSpeed < 0) ? -1 : 1;
       for (let i = 0; i < 4; i++) {
         const driven = i < 2 ? frontShare > 0.02 : frontShare < 0.98;
@@ -297,8 +302,13 @@ export class DriverAids {
         const brakeSlip = lsd && driven ? k - Math.max(0, direction * this.slipPrev[i ^ 1]) : k;
         let b = driven ? gain * (brakeSlip - tcs.slip - TCS_BRAKE_MARGIN) : 0;
         if (b < 0) b = 0;
-        if (tcs.brakeRate !== undefined) {
-          const hold = this.tcsHold[i] + (b > 0 ? 1 : brakeSlip > 0 ? -1 : -8) * tcs.brakeRate * dt;
+        if (driven && tcs.brakeRate !== undefined) {
+          // Electronic diff lock: pressure tracks whatever torque keeps the
+          // free wheel turning with its peer, and lets go once it grips.
+          const excess = (brakeSlip * vRef) / this.wheelRadius - LOCK_SPEED;
+          const want = (LOCK_GAIN * this.wheelInertia * excess) / dt;
+          const most = tcs.brakeRate * dt;
+          const hold = this.tcsHold[i] + (want > most ? most : want < -3 * most ? -3 * most : want);
           this.tcsHold[i] = hold < 0 ? 0 : hold > tcs.brakeMax ? tcs.brakeMax : hold;
           b += this.tcsHold[i];
         }

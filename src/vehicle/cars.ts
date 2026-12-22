@@ -260,7 +260,7 @@ export interface AidsSpec {
     torqueUpRate: number;
     brakeGain: number;
     brakeMax: number;
-    /** Brake-LSD build-up while a wheel keeps outspinning its peer [N·m/s] (default 0). */
+    /** Electronic diff lock: fastest brake build-up on a free wheel [N·m/s]; absent = none. */
     brakeRate?: number;
     /** The engine cut stops at this share of the estimated tyre grip (default 0). */
     gripFloor?: number;
@@ -1073,7 +1073,7 @@ export const CARS: Record<CarId, CarSpec> = {
       // brakeGain 2400 (ADR D32): with the kinematic open diff the spinning
       // wheel's difference mode carries only its own inertia, so the explicit
       // per-step loop gain brakeGain·dt·R/(I_w·vRef) must stay < 2 (6000 gave ≈ 4.8).
-      tcs: { ...KWID_AIDS.tcs, brakeLsd: true, slip: 0.12, brakeGain: 2400, brakeMax: 1500, brakeRate: 4000, gripFloor: 0.85 },
+      tcs: { ...KWID_AIDS.tcs, brakeLsd: true, slip: 0.12, brakeGain: 2400, brakeMax: 1500, brakeRate: 12000, gripFloor: 0.85 },
       esp: { ...KWID_AIDS.esp, muRef: 0.72 }, // measured asphalt limit 0.70–0.72 g (J16, T15)
       // Hold scaled to mass: 1095·g·0.45·0.3465 ≈ 1680 N·m (R43, design §6.4).
       hsa: { ...KWID_AIDS.hsa, holdTorque: 1700 },

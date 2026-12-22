@@ -52,6 +52,34 @@ function restSweep(trail: CocoraTerrain, from: number, to: number, step: number,
   return out;
 }
 
+/**
+ * Two diagonal wheels of the car always hang free (no grip), on a grade.
+ * `lock` replaces the brakes with ideal locked axle differentials.
+ */
+function hanging(mode: TransferMode, grade: number, lock: boolean): { dist: number; spin: number } {
+  let v: Vehicle | null = null;
+  const terrain: TerrainSampler = {
+    heightAt: (_x, z) => z * grade,
+    surfaceKindAt: () => 'dirt',
+    surfaceMuAt: (x, z) => (v !== null && (x > v.position.x) !== (z > v.position.z) ? 0.8 : 0),
+  };
+  const params = new ParamStore();
+  params.applyPreset(CARS.jimny.preset);
+  if (lock) params.set('aidTcs', 0);
+  v = new Vehicle(params, terrain, undefined, 'jimny');
+  v.setSpawn(0, 0, 0);
+  if (v.requestTransfer(mode) !== 'ok') throw new Error('E2-S13: transfer refused');
+  for (let i = 0; i < 450; i++) v.step(DT, HOLD);
+  const z = v.position.z, c = v.cornerStates;
+  let spin = 0;
+  for (let i = 0; i < 1500; i++) {
+    v.step(DT, { throttle: 1, brake: 0, steer: 0, handbrake: false });
+    if (lock) for (const a of [0, 2]) c[a].wheelOmega = c[a + 1].wheelOmega = (c[a].wheelOmega + c[a + 1].wheelOmega) / 2;
+    if (i >= 300) spin += Math.max(Math.abs(c[0].wheelOmega - c[1].wheelOmega), Math.abs(c[2].wheelOmega - c[3].wheelOmega));
+  }
+  return { dist: v.position.z - z, spin: (spin / 1200) * CARS.jimny.wheelRadius * 3.6 };
+}
+
 export function runDrivingRealism(trail: CocoraTerrain, check: Report): void {
   const worst = (d: number[]): string => `worst ${Math.min(...d).toFixed(1)} m of ${d.length} starts`;
   for (const [mode, throttle] of [[1, 1], [2, 1], [2, 0.5]] as const) {
@@ -62,6 +90,12 @@ export function runDrivingRealism(trail: CocoraTerrain, check: Report): void {
   for (const mode of [1, 2] as const) {
     const d = restSweep(trail, 6, 28, 2, mode, 1);
     check(`E2-S13 mud ramp from rest, ${MODES[mode]} at full throttle: ≥ 5 m in 8 s everywhere (R2, R7)`, d.every((x) => x >= 5), worst(d));
+  }
+  for (const mode of [1, 2] as const) for (const grade of [0, 0.1, 0.2]) {
+    const own = hanging(mode, grade, false), ideal = hanging(mode, grade, true);
+    check(`E2-S13 diagonal wheels hanging, ${MODES[mode]} on ${grade * 100} %: free wheels held to their peers, ≥ 60 % of an ideal diff lock (R12)`,
+      own.spin <= 1.5 && own.dist >= 0.6 * ideal.dist && own.dist > 2,
+      `speed gap ${own.spin.toFixed(1)} km/h, ${own.dist.toFixed(1)} m vs ${ideal.dist.toFixed(1)} m locked`);
   }
   const off = restSweep(trail, 34, 44, 0.5, 1, 1, 0);
   check('E2-S13 teeth: 4H with traction control off still gets stuck (R3)', Math.min(...off) < 2, worst(off));

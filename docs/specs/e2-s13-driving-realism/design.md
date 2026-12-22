@@ -15,4 +15,6 @@
 | Jimny 4H 0–100 km/h | 13.1 s | 12.4 s |
 | Tesla 0–100 km/h asphalt (no traction control) | 4.9 s | about 5.0 s |
 
+Follow-up (R12): the brake-LSD build-up became a tracking controller, see D52.
+
 The gap seen in the prototype (Jimny 2H on grass, 8.1 s vs 7.7 s to 50 km/h) closed in T2 at 7.7 s. The crawl-speed wheelspin allowance was dropped: the sweep showed it made launches slower.

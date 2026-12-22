@@ -33,3 +33,15 @@ Physics suite, unit tests (61), launch, touch and ring suites: 0 failures.
 One pre-commit run reported a single physics failure whose name was not kept; every later run passed, including two gates. The suite has a timing check (J27) that could vary with load, but the cause was not confirmed.
 
 Not measured: a slow PC and a real phone.
+
+## Follow-up: electronic diff lock (R12, D52)
+
+Two diagonal wheels always without grip, full throttle, 5 s, against ideal locked axles:
+
+| Case | Before R12 | After | Ideal lock |
+|---|---|---|---|
+| 4H, flat / 10 % / 20 % | 25.7 / 14.1 / 3.2 m | 26.0 / 14.3 / 3.2 m | 31.5 / 18.9 / 4.8 m |
+| 4L, flat / 10 % / 20 % | 26.2 / 20.3 / 10.6 m | 27.9 / 21.0 / 12.8 m | 34.2 / 22.0 / 5.9 m |
+| Speed gap, flat, 4H / 4L | 3.6 / 3.5 km/h | 0.7 / 0.8 km/h | 0 |
+
+The ideal lock runs without traction control, so it spins and loses ground in 4L on 20 %. At 60 % throttle in 4H on 10 % the car covers 2.5 m against 22.1 m for the ideal lock: the brake absorbs half of the axle torque. Crossed ruts from rest, worst start: 4H 29.9 m, 4L 24.7 m. Mud ramp: 28.3 m and 37.9 m. Recordings recaptured again, two captures identical; launch and touch suites 0 failures.
