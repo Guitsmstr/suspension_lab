@@ -21,6 +21,8 @@ export interface DrivetrainConfig {
    * enables it in low range. Only read when `EngineSpec.idleGovernor` is set.
    */
   idleGovernor?: boolean;
+  /** Rolling speed of the driven wheels without slip [rad/s]; absent = no wheelspin check. */
+  groundOmega?: number;
 }
 
 /** Time constant [s] of the driven-wheel acceleration filter (cruise upshift). */
@@ -29,6 +31,10 @@ const ACCEL_FILTER_TAU = 1;
 const CRUISE_UPSHIFT_MARGIN = 500;
 /** Time constant [s] of the road-load estimate filter (load-aware upshift gate). */
 const LOAD_FILTER_TAU = 1;
+/** Low range needs far less clutch slip to move off. */
+const LOW_RANGE_LAUNCH = 0.35;
+/** Tyre slip counted as real road speed when choosing a gear (drive slip ≈ 10 %). */
+const GROUND_SLIP = 1.1;
 const GRAVITY = 9.81;
 /** Wheel radius used by a bare `new Drivetrain()`; only the cruise upshift reads it. */
 const DEFAULT_WHEEL_RADIUS = 0.33;
@@ -65,6 +71,9 @@ export class Drivetrain {
    * `reset()`; production code never sets it.
    */
   holdGear = -1;
+  /** Engine speed while the launch clutch slips [rpm]. */
+  private clutchRpm = 0;
+  private clutchSlipping = false;
   private shiftCooldown = 0;
   private shiftCut = 0;
   /** Direction of the previous update (reverse-change cut detection). */
@@ -229,7 +238,8 @@ export class Drivetrain {
 
   reset(): void {
     this.gearIndex = 0;
-    this.rpm = this.idleRpm;
+    this.rpm = this.clutchRpm = this.idleRpm;
+    this.clutchSlipping = false;
     this.shiftCooldown = 0;
     this.shiftCut = 0;
     this.prevReverse = false;
@@ -251,6 +261,19 @@ export class Drivetrain {
     if (sc <= 0) return 1;
     if (sc > this.cutRamp) return this.cutResidual;
     return this.cutResidual + (1 - this.cutResidual) * (1 - sc / this.cutRamp);
+  }
+
+  /** Launch clutch: engine speed for `throttle` when the wheels alone would give `coupled` rpm. */
+  private launchClutch(dt: number, throttle: number, coupled: number, lowRange: boolean): number {
+    const launch = this.engine.launch;
+    this.clutchSlipping = false;
+    if (launch === null || throttle <= 0.05) return (this.clutchRpm = coupled);
+    // Low range is geared short enough to move off almost without slipping it.
+    const target = this.idleRpm + (launch.rpm - this.idleRpm) * throttle * (lowRange ? LOW_RANGE_LAUNCH : 1);
+    if (coupled >= target) return (this.clutchRpm = coupled);
+    this.clutchRpm = Math.min(target, Math.max(this.clutchRpm, coupled) + launch.rise * dt);
+    this.clutchSlipping = this.clutchRpm > coupled;
+    return this.clutchRpm;
   }
 
   /**
@@ -288,6 +311,7 @@ export class Drivetrain {
       const wheelRpm = (Math.abs(drivenOmega) * 60) / (2 * Math.PI);
       const rawRpm = wheelRpm * this.reverseRatio * this.finalDrive;
       this.rpm = Math.max(this.idleRpm, Math.min(this.limiterRpm + this.overrevRpm, rawRpm));
+      this.rpm = this.launchClutch(dt, throttleClamped, this.rpm, cfg.idleGovernor === true);
       this.gearIndex = -1;
       this.shiftCooldown = 0;
       if (this.reverseCut) {
@@ -356,7 +380,9 @@ export class Drivetrain {
       const up = this.shiftUpRpm + this.shiftUpSpan * throttleClamped;
       const down = this.shiftDownRpm + this.shiftDownSpan * throttleClamped;
       const rpm = this.rpm;
-      const nextRpm = g < top ? (rpm * ratios[g + 1]) / ratios[g] : 0;
+      // Wheelspin is not road speed: hold the gear until the tyres hook up.
+      const groundRpm = ((cfg.groundOmega ?? Infinity) * 60 * ratios[g] * this.finalDrive) / (2 * Math.PI);
+      const nextRpm = g < top ? (Math.min(rpm, groundRpm * GROUND_SLIP) * ratios[g + 1]) / ratios[g] : 0;
       // Load-aware gate: with throttle applied, the next gear at this
       // throttle must still cover the road load, or the car would slow down
       // into the kickdown line and hunt (R6). Closed throttle: no demand.
@@ -365,7 +391,11 @@ export class Drivetrain {
         g >= top ||
         throttleClamped <= 0.02 ||
         this.holdsInNextGear(nextRpm, ratios[g + 1], down + this.hysteresisRpm, throttleClamped, cfg);
-      if (rpm > up && g < top && nextRpm > down + this.hysteresisRpm && canHold) {
+      // Pinned near the limiter with the wheels spinning: a taller gear helps
+      // once it can pull at road speed.
+      const launch = this.engine.launch;
+      const pinned = launch !== null && rpm > 0.97 * this.limiterRpm && nextRpm > launch.rpm;
+      if (rpm > up && g < top && (pinned || nextRpm > down + this.hysteresisRpm) && canHold) {
         this.stepGear(1);
       } else if (
         this.cruiseUpshiftAccel > 0 &&
@@ -381,6 +411,8 @@ export class Drivetrain {
     }
 
     const gearNow = ratios[this.gearIndex];
+    const coupled = Math.max(this.idleRpm, Math.min(this.limiterRpm + this.overrevRpm, wheelRpm * gearNow * this.finalDrive));
+    this.rpm = this.launchClutch(dt, throttleClamped, coupled, cfg.idleGovernor === true);
     const k = this.cutFactor();
 
     // Crank torque: throttle × curve, or engine brake with the throttle
@@ -479,7 +511,7 @@ export class Drivetrain {
    * while declutched on the brake.
    */
   private reflected(ratio: number, declutched: boolean): number {
-    if (this.engineInertia === 0 || declutched || this.shiftCut > this.cutRamp) return 0;
+    if (this.engineInertia === 0 || declutched || this.clutchSlipping || this.shiftCut > this.cutRamp) return 0;
     const gr = ratio * this.finalDrive;
     return this.engineInertia * gr * gr;
   }

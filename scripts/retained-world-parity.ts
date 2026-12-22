@@ -73,6 +73,8 @@ interface Baseline {
   replays: Record<string, string[]>;
 }
 
+declare const process: { argv: string[] };
+
 export async function runRetainedWorldParity(
   check: (name: string, pass: boolean, details: string) => void,
   beforeReplay?: (v: Vehicle, terrain: SwitchableTerrain, obstacles: SwitchableObstacles) => boolean,
@@ -167,6 +169,7 @@ export async function runRetainedWorldParity(
     return result;
   };
   const replays = replay();
+  if (process.argv.includes('--capture-replays')) console.log(`REPLAYS ${JSON.stringify(replays)}`);
 
   const mismatches = (want: Baseline['replays'], got: Baseline['replays']): string[] => (
     [...new Set([...Object.keys(want), ...Object.keys(got)])].filter((key) =>

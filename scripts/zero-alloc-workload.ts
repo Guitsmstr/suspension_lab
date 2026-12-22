@@ -59,7 +59,7 @@
  * full suite green) — it locks future behavior, R14. Re-captured once by
  * E2-S2 T7a after the wheel-centre velocity fix (ADR D13) from the
  * GOLDEN-PREVIEW output (GOLDEN_POS emptied; full-precision rpm/speed),
- * two runs identical.
+ * two runs identical. Re-captured by E2-S13 (ADR D51: launch clutch).
  */
 
 import * as THREE from 'three';
@@ -89,18 +89,18 @@ const REL_TOL = 1e-9;
  * physics (ADR D13), see provenance above.
  */
 const GOLDEN_POS: number[] = [
-  -136.32252001332594, 1.1495022811687399, -2.3643894945782935,
-  -136.78943758242977, 0.9491727551089616, -45.28504260235085,
-  -137.35529442009747, 0.4345273664766791, -122.13260219117177,
-  -137.68612088330963, 0.02628748529941609, -214.01181862792703,
-  -136.92483168586554, 0.38166275271060324, -300.9606574253194,
+  -136.32453725526022, 1.1514039016704398, -2.5896299013866035,
+  -136.77411896037998, 0.936595516933767, -46.126326429900715,
+  -137.3017346069298, 0.4394952659806294, -123.46227877934875,
+  -137.53124804324213, 0.01837423360824088, -215.68531072750923,
+  -136.5944359108004, 0.4024559898594702, -302.7787531064812,
   -0.0001273065102115224, 0.47002222210720007, 0.014622891547993335,
-  -0.0002607283746458203, 0.4803863497067818, -5.429781499575018,
-  -0.05145286972831963, 0.11963564544572135, -25.700684422753152,
-  -0.0714873120049994, 0.006129037288318066, -33.887238999398775,
-  -0.07502627921339346, 0.0052869288977473936, -33.88875067738583,
+  -0.00028401137047808997, 0.47959803230411474, -5.77711158438101,
+  -0.05294880962646185, 0.10113545922520834, -26.791170008842673,
+  -0.0786573579044389, 0.0038672602088580753, -36.4600536638296,
+  -0.08304063353267062, 0.0033669237082336544, -36.53917088461827,
 ];
-const GOLDEN_SCALAR: number[] = [0, 900, 0.0011178494227707322];
+const GOLDEN_SCALAR: number[] = [0, 900, 0.0012918155948400535];
 const GOLDEN_INT: number[] = [0];
 
 interface Ctx {
@@ -648,7 +648,7 @@ export function runZeroAllocWorkload(
           `peorΔpos=${worstPos.toExponential(2)} m, peorΔrel=${worstRel.toExponential(2)}, marcha=${g0}`);
       } else {
         emit(`e3-s1 rep ${rep}: GOLDEN-PREVIEW pos=[${checkpoints.join(',')}]`, true, '');
-        emit(`e3-s1 rep ${rep}: GOLDEN-PREVIEW scal=[${g0},${r0},${s0}]`, true, '');
+        emit(`e3-s1 rep ${rep}: GOLDEN-PREVIEW scal=[${g0},${ctx.vehicle.telemetry.rpm},${ctx.vehicle.telemetry.speed}]`, true, '');
       }
 
       // R13 coverage matrix (measured run)
@@ -919,7 +919,8 @@ export function runJimnyGauntlet(v: Vehicle, c: JimnyCoverage, onSecond: ((v: Ve
         c.stopKph = v.telemetry.speedKph;
         shiftJimny(v, 2);
       }
-      if (v.transferMode !== 2) brake = 1;
+      // Ease off at walking pace: a full pedal there would select reverse.
+      if (v.transferMode !== 2) brake = v.telemetry.speedKph > 4 ? 1 : 0.45;
     } else if (i < 5850) {
       if (i === 5550) {
         shiftJimny(v, 0);
@@ -942,7 +943,7 @@ export function runJimnyGauntlet(v: Vehicle, c: JimnyCoverage, onSecond: ((v: Ve
         jimnyTerrain.twist = true;
         v.setSpawn(0, 0);
       }
-      throttle = i < 6840 ? 0.4 : 0;
+      throttle = i < 6700 ? 0.4 : 0;
     } else if (i < 7500) {
       if (i === 6900) {
         jimnyTerrain.twist = false;

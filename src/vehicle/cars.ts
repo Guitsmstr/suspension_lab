@@ -173,6 +173,12 @@ export interface EngineSpec {
   inertia: number;
   /** brake > 0.3 && throttle < 0.05 → reflected inertia and engine brake off (legacy false). */
   declutchOnBrake: boolean;
+  /**
+   * Launch clutch: with the throttle applied and the wheels too slow, the
+   * engine revs towards `idle + (rpm − idle)·throttle` at `rise` rpm/s and
+   * drives through a slipping clutch. null = rpm tied to the wheels.
+   */
+  launch: { rpm: number; rise: number } | null;
   /** 4L idle governor (E2-S8 design §4.5); null = none (legacy). */
   idleGovernor: { maxThrottle: number; gain: number } | null;
 }
@@ -254,6 +260,10 @@ export interface AidsSpec {
     torqueUpRate: number;
     brakeGain: number;
     brakeMax: number;
+    /** Brake-LSD build-up while a wheel keeps outspinning its peer [N·m/s] (default 0). */
+    brakeRate?: number;
+    /** The engine cut stops at this share of the estimated tyre grip (default 0). */
+    gripFloor?: number;
   };
   esp: {
     understeerGradient: number;
@@ -336,6 +346,7 @@ export const LEGACY_ENGINE: EngineSpec = {
   inertia: 0,
   declutchOnBrake: false,
   idleGovernor: null,
+  launch: { rpm: 2600, rise: 9000 },
 };
 
 export const LEGACY_GEARBOX: GearboxSpec = {
@@ -531,7 +542,7 @@ export const KWID_TIRE: TireSpec = { muLongScale: 1.15, surfaceGrip: null };
 export const KWID_AIDS: AidsSpec = {
   // Two-threshold pressure modulator around the Pacejka peak (KAPPA_PEAK 0.115).
   abs: { lockSlip: 0.14, reapplySlip: 0.07, releaseRate: 60, applyRate: 3, minSpeed: 1.39 },
-  tcs: { slip: 0.1, torqueGain: 4, torqueDownRate: 20, torqueUpRate: 2.5, brakeGain: 4000, brakeMax: 600 },
+  tcs: { slip: 0.1, torqueGain: 4, torqueDownRate: 20, torqueUpRate: 2.5, brakeGain: 4000, brakeMax: 600, gripFloor: 0.85 },
   esp: {
     // Measured (T9): ESP-off ramp-steer at 60 km/h, 0.26–0.39 g → 0.00089–0.00096
     // rad/(m/s²); the design's 0.0015 estimate read the near-neutral car as oversteer.
@@ -588,6 +599,7 @@ export const KWID_ENGINE: EngineSpec = {
   inertia: 0.15, // flywheel + clutch 0.11, crank/pistons 0.02, gearbox input 0.02
   declutchOnBrake: true,
   idleGovernor: null,
+  launch: { rpm: 2200, rise: 9000 },
 };
 
 /**
@@ -703,6 +715,7 @@ const JIMNY_ENGINE: EngineSpec = {
   declutchOnBrake: true,
   // 4L idle governor (R21, design §4.5): ≈ 2.8 km/h crawl in 1L with no pedals.
   idleGovernor: { maxThrottle: 0.5, gain: 2.0 },
+  launch: { rpm: 2400, rise: 9000 },
 };
 
 /**
@@ -1060,7 +1073,7 @@ export const CARS: Record<CarId, CarSpec> = {
       // brakeGain 2400 (ADR D32): with the kinematic open diff the spinning
       // wheel's difference mode carries only its own inertia, so the explicit
       // per-step loop gain brakeGain·dt·R/(I_w·vRef) must stay < 2 (6000 gave ≈ 4.8).
-      tcs: { ...KWID_AIDS.tcs, brakeLsd: true, slip: 0.12, brakeGain: 2400, brakeMax: 1500 },
+      tcs: { ...KWID_AIDS.tcs, brakeLsd: true, slip: 0.12, brakeGain: 2400, brakeMax: 1500, brakeRate: 4000, gripFloor: 0.85 },
       esp: { ...KWID_AIDS.esp, muRef: 0.72 }, // measured asphalt limit 0.70–0.72 g (J16, T15)
       // Hold scaled to mass: 1095·g·0.45·0.3465 ≈ 1680 N·m (R43, design §6.4).
       hsa: { ...KWID_AIDS.hsa, holdTorque: 1700 },
