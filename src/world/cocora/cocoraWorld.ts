@@ -17,23 +17,50 @@ export class CocoraWorld {
   readonly route = Array.from({ length: Math.ceil(ROUTE_LENGTH / 0.5) + 1 }, (_, i) =>
     routePoint(i * 0.5, 0, { x: 0, z: 0, yaw: 0, halfWidth: 0 }));
 
-  readonly effects: WheelEffects;
-  readonly water: FordWater;
+  /** Quality-dependent visuals, rebuilt by `setReduced`; the rest never changes. */
+  effects!: WheelEffects;
+  water!: FordWater;
+  private readonly detail = new THREE.Group();
+  private readonly dirt = { value: 0 };
   private framePeak = 0;
   private saturatedPeak = 0;
   private frames = 0;
   private saturatedFrames = 0;
 
-  constructor(readonly reduced: boolean, sunDirection: THREE.Vector3) {
-    this.effects = new WheelEffects(reduced, this.terrain);
-    this.water = new FordWater(reduced);
+  constructor(private isReduced: boolean, private readonly sunDirection: THREE.Vector3) {
     this.group.name = 'cocora-world';
     this.group.visible = false;
     this.group.add(buildCocoraGroundChunks(buildCocoraGround(this.terrain)));
     this.group.add(buildSectionMarkers(this.terrain));
-    this.group.add(buildCocoraScenery(this.terrain, reduced));
-    if (!reduced) this.group.add(buildCocoraShafts(sunDirection));
-    this.group.add(this.water.mesh, this.effects.group);
+    this.detail.name = 'cocora-detail';
+    this.group.add(this.detail);
+    this.buildDetail();
+  }
+
+  get reduced(): boolean {
+    return this.isReduced;
+  }
+
+  /**
+   * Switches the visual level in place. Terrain, obstacles and the trial are
+   * untouched, so the run goes on; mud on the car stays, tyre marks and
+   * spray start over.
+   */
+  setReduced(reduced: boolean): void {
+    if (reduced === this.isReduced) return;
+    this.isReduced = reduced;
+    disposeTree(this.detail);
+    this.detail.clear();
+    this.buildDetail();
+  }
+
+  private buildDetail(): void {
+    const reduced = this.isReduced;
+    this.effects = new WheelEffects(reduced, this.terrain, this.dirt);
+    this.water = new FordWater(reduced);
+    this.detail.add(buildCocoraScenery(this.terrain, reduced));
+    if (!reduced) this.detail.add(buildCocoraShafts(this.sunDirection));
+    this.detail.add(this.water.mesh, this.effects.group);
   }
 
   clearVisit(): void {
@@ -55,6 +82,19 @@ export class CocoraWorld {
     return { ...this.effects.snapshot(), waterPhase: this.water.phase, waterMesh: this.water.mesh.id,
       frames: this.frames, framePeak: this.framePeak, saturatedFrames: this.saturatedFrames, saturatedPeak: this.saturatedPeak };
   }
+}
+
+/** Frees the GPU side of a discarded subtree (geometries, instances, materials, maps). */
+function disposeTree(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    if (object instanceof THREE.InstancedMesh) object.dispose();
+    const { geometry, material } = object as THREE.Mesh;
+    geometry?.dispose();
+    for (const mat of Array.isArray(material) ? material : material ? [material] : []) {
+      for (const value of Object.values(mat)) if (value instanceof THREE.Texture) value.dispose();
+      mat.dispose();
+    }
+  });
 }
 
 /** Original, static wayfinding. The posts are outside the driving corridor. */

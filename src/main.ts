@@ -40,6 +40,7 @@ import { Panel } from './ui/panel';
 import { TrialHud } from './ui/trialHud';
 import { Menu } from './ui/menu';
 import { TouchControls } from './ui/touchControls';
+import { SettingsStore, browserStorage } from './ui/settings';
 import { Loader, installErrorReporter } from './ui/loader';
 import { GameAudio, buildSynthChain, synthFrameInto, type SynthFrame } from './audio/gameAudio';
 
@@ -52,6 +53,8 @@ const PHYSICS_DT = 1 / 300;
 const MAX_SUBSTEPS = 96;
 /** Tope de tiempo por fotograma: evita saltos enormes al volver de una pestaña en segundo plano. */
 const MAX_FRAME_DT = 0.25;
+/** Pixel ratio cap of the low graphics level on PC. */
+const LOW_DPR = 1;
 const COUNTDOWN_DRIVE = { throttle: 0, brake: 0, steer: 0, handbrake: false } as const;
 type WorldId = 'small' | 'ring' | 'cocora';
 
@@ -62,6 +65,7 @@ export interface SimDebug {
   camera: THREE.PerspectiveCamera;
   input: Input;
   params: ParamStore;
+  settings: SettingsStore;
   cameraRig: CameraRig;
   minimap: Minimap;
   scenery: SceneryHandle;
@@ -206,6 +210,7 @@ async function boot(): Promise<void> {
     await nextPaint();
 
     const params = new ParamStore();
+    const settings = new SettingsStore(browserStorage());
     const terrain = new Terrain(params);
     // La malla del terreno va esculpida bajo las calzadas: la hierba nunca
     // asoma por la pista (ver `makeTrackCarve`).
@@ -290,8 +295,14 @@ async function boot(): Promise<void> {
     const env = buildEnvironment(scene, renderer);
     const fog = scene.fog as THREE.FogExp2;
     const retainedFogColor = fog.color.clone();
+    /**
+     * Visual level (E4-S1 R15–R18): the player's choice on PC; phones keep
+     * their automatic reduced level in Cocora.
+     */
+    const reducedGraphics = (): boolean =>
+      touchDrive ? activeWorld === 'cocora' : settings.get('graphics') === 'low';
     const setPixelRatio = (): void => {
-      const cap = activeWorld === 'cocora' && touchDrive ? COCORA_VIEW.mobileDpr : 2;
+      const cap = !reducedGraphics() ? 2 : touchDrive ? COCORA_VIEW.mobileDpr : LOW_DPR;
       const ratio = Math.min(window.devicePixelRatio, cap);
       if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     };
@@ -462,12 +473,25 @@ async function boot(): Promise<void> {
       }
     };
 
+    /** Cold: applies the visual level to the live scene without touching the run. */
+    const applyGraphics = (): void => {
+      const reduced = reducedGraphics();
+      if (!touchDrive) cocora?.setReduced(reduced);
+      renderer.shadowMap.enabled = env.sun.castShadow = !reduced;
+      car.setContoursVisible(!reduced);
+      setPixelRatio();
+    };
+    settings.onChange((key) => {
+      if (key === 'graphics') applyGraphics();
+    });
+
     const applyTrack = (id: TrackId, teleport = true): void => {
       const wasTrail = activeWorld === 'cocora';
       const isRing = id === RING_TRACK_ID;
       const isTrail = id === COCORA_TRACK_ID;
       if (isTrail && !cocora) {
-        cocora = new CocoraWorld(touchDrive, env.sunDirection);
+        activeWorld = 'cocora';
+        cocora = new CocoraWorld(reducedGraphics(), env.sunDirection);
         scene.add(cocora.group);
       }
       const trail = isTrail ? cocora : null;
@@ -493,9 +517,7 @@ async function boot(): Promise<void> {
       fog.density = isTrail ? COCORA_VIEW.fogDensity : isRing ? 0.0006 : 0.0015;
       if (isTrail) fog.color.setHex(COCORA_VIEW.fogColor);
       else fog.color.copy(retainedFogColor);
-      renderer.shadowMap.enabled = env.sun.castShadow = !trail?.reduced;
-      car.setContoursVisible(!trail?.reduced);
-      setPixelRatio();
+      applyGraphics();
       const def = TRACKS[id];
       // La Barranquilla va casi lisa por defecto; el usuario puede retocarla
       // con el slider después (el valor por circuito solo se aplica al entrar).
@@ -564,7 +586,7 @@ async function boot(): Promise<void> {
         if (gen !== carGen) return; // obsoleto: otro cambio lo superó
         car = next;
         if (activeWorld === 'cocora') car.bindTrailMud(cocora!.effects.dirt);
-        car.setContoursVisible(!(activeWorld === 'cocora' && touchDrive));
+        car.setContoursVisible(!reducedGraphics());
         scene.add(car.group);
         carMounted = true;
         // A world switch already spawned the new car; the async visual mount
@@ -615,6 +637,7 @@ async function boot(): Promise<void> {
       camera,
       input,
       params,
+      settings,
       cameraRig,
       minimap,
       scenery,
