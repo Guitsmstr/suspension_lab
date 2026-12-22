@@ -42,6 +42,7 @@ import { Menu } from './ui/menu';
 import { TouchControls, isTouchDevice } from './ui/touchControls';
 import { DesktopHud } from './ui/desktopHud';
 import { StartScreen } from './ui/startScreen';
+import { PauseMenu, SettingsScreen, type SettingsTab } from './ui/pauseScreens';
 import { ScreenFlow, type ScreenId } from './ui/screens';
 import { SettingsStore, browserStorage } from './ui/settings';
 import { Loader, installErrorReporter } from './ui/loader';
@@ -634,6 +635,7 @@ async function boot(): Promise<void> {
 
     const applyCamera = (mode: CameraMode): void => {
       while (cameraRig.mode !== mode) cameraRig.nextMode();
+      settings.set('camera', mode);
       panel.setCameraLabel(cameraRig.modeLabel);
       menu.refresh(carId, trackId, cameraRig.mode);
     };
@@ -649,14 +651,20 @@ async function boot(): Promise<void> {
       if (settings.get('keyHelp')) desktop?.startKeyHelp();
     };
 
+    let settingsTab: SettingsTab = 'graphics';
+    const openSettings = (tab: SettingsTab): void => {
+      settingsTab = tab;
+      flow.settings();
+    };
+
     let menu: Menu | StartScreen;
     if (desktop) {
       menu = new StartScreen({
         onSelectCar: (id) => applyCar(id),
         onSelectTrack: (id) => applyTrack(id),
         onDrive: startDriving,
-        onSettings: () => flow.settings(),
-        onControls: () => flow.settings(),
+        onSettings: () => openSettings('graphics'),
+        onControls: () => openSettings('keys'),
       });
     } else {
       const phoneMenu = new Menu({
@@ -862,6 +870,22 @@ async function boot(): Promise<void> {
 
     if (desktop) {
       const hud = desktop;
+      const pauseMenu = new PauseMenu({
+        onResume: () => flow.back(),
+        onRestart: () => {
+          flow.drive();
+          manualReset();
+        },
+        onHome: () => flow.home(),
+        onTune: () => flow.tune(),
+        onSettings: openSettings,
+      });
+      const settingsScreen = new SettingsScreen(settings, {
+        volume: () => audio.getVolume(),
+        setVolume: (v) => audio.setVolume(v),
+        muted: () => audio.isMuted(),
+        setMuted: (muted) => audio.setMuted(muted),
+      }, applyCamera, () => flow.back());
       const showScreen = (): void => {
         const now = flow.current;
         document.body.dataset.screen = now;
@@ -872,6 +896,11 @@ async function boot(): Promise<void> {
         }
         if (now === 'home') menu.show();
         else menu.hide();
+        if (now === 'pause') pauseMenu.show(`${CARS[carId].name} en ${TRACKS[trackId].name}`);
+        else pauseMenu.hide();
+        if (now === 'settings') settingsScreen.show(settingsTab);
+        else settingsScreen.hide();
+        if (!flow.stopped && document.activeElement instanceof HTMLElement) document.activeElement.blur();
         menu.refresh(carId, trackId, cameraRig.mode);
       };
       flow.onChange(showScreen);
@@ -892,13 +921,22 @@ async function boot(): Promise<void> {
         if (flow.current === 'home') flow.back();
         else flow.home();
       }
-      if (input.consumePress('KeyH')) flow.settings();
+      if (input.consumePress('KeyH')) {
+        if (flow.current === 'settings') flow.back();
+        else openSettings('keys');
+      }
       if (!flow.stopped) return;
+      if (input.consumePress('KeyN')) panel.setSoundLabel(!audio.toggleMuted());
       const pause = input.consumePress('KeyP');
+      const restart = input.consumePress('KeyR');
       const car = input.consumePress('KeyV');
       const track = input.consumePress('KeyT');
       input.clearPresses();
       if (pause) togglePause();
+      if (restart && flow.current === 'pause') {
+        flow.drive();
+        manualReset();
+      }
       if (flow.current !== 'home') return;
       if (car) cycleCar();
       if (track) cycleTrack();
