@@ -225,3 +225,7 @@ The low rear bumper does not meet the 49° departure limit as this repository me
 ## D50 — PC interface redesign, manual graphics level, stacked branch · 2026-12-22 · accepted
 
 The stakeholder approved the E4-S1 mockup and plan. The PC game opens on a start screen, menus stop the simulation, tuning and telemetry move to a drawer, and graphics is a manual Alta/Baja choice (default Alta) that applies in every track; there is no automatic level on PC. Phone layout and its automatic low quality in Cocora do not change. As an exception to hard rule 7, also approved, `feat/e4-s1-pc-interface` is cut from `feat/e2-s12-trocha-cocora` because the story changes the Cocora HUD; E2-S12 must merge first.
+
+## D51 — Slipping launch clutch, road-speed shifting, grip-aware traction control, simulated ford water · 2026-12-22 · accepted
+
+The stakeholder reported that the Jimny stops with two wheels in the air, that cars pull away softly and shift on wheelspin, and that the ford looks unreal. Measurements confirmed all of it (`docs/specs/e2-s13-driving-realism/spec.md`). The engine now revs through a launch clutch in all four cars, gears follow road speed, traction control never cuts below the estimated grip and leaves single spinning wheels to the brakes, and the ford runs a small visual wave simulation. This changes every car, so the frozen parity recordings of E2-S2 R41 and E2-S8 R66 are recaptured once. As an exception to hard rule 7, also approved, `feat/e2-s13-driving-realism` is cut from `feat/e4-s1-pc-interface`; E2-S12 and E4-S1 merge first.
