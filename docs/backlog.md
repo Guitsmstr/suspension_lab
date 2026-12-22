@@ -72,7 +72,7 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 
 ## E4 — Interface
 
-- [ ] **E4-S1 · PC interface** · `in progress`
+- [ ] **E4-S1 · PC interface** · `in progress` (T1–T7 done; pending: independent validation and stakeholder review)
   - Start screen, clean driving HUD, pause and settings, manual Alta/Baja graphics, tuning drawer. PC only. Spec, design and tasks approved 2026-12-22 (D50). Artifacts: `docs/specs/e4-s1-pc-interface/`. Branch stacked on E2-S12, which must merge first.
 
 ## E3 — Technical debt (from the 2026-10-14 technical diagnosis · prioritized)

@@ -24,3 +24,13 @@ A single `reduced` value replaces the `touchDrive` checks used for quality: touc
 - Keeping the game running behind menus: the car drifts and laps are lost while choosing.
 - Automatic quality: the stakeholder wants manual control.
 - A third, medium level: more combinations to test with no request for it; can be added later.
+
+## As built (differences from the plan)
+
+- `StartScreen`, `PauseMenu`/`SettingsScreen` and `TuneDrawer` are PC-only classes. `Menu` stays phone-only and unchanged instead of serving both, so phone behaviour cannot drift.
+- The current-lap label reads "Vuelta 1" on PC from the start; phones keep `V0`.
+- The minimap draws the next gate above the car marker, because the larger PC marker hid it. This also applies on phones.
+- `__sim.hold` freezes the physics for the suites; `P` now opens a real menu that ignores driving keys.
+- Fixed on the way: with no stored volume the game started muted (`Number(null)` is 0). A first visit now starts at the default volume, on phones too.
+- Restore resets every parameter to its default and then applies the car preset and the track roughness.
+- T3 and T4 share one commit because their wiring in `main.ts` could not be validated apart.

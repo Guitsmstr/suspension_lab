@@ -31,6 +31,10 @@ export class TuneDrawer {
     restore.addEventListener('click', onRestore);
     root.replaceChildren(head, element('p', { html: 'Los cambios se sienten al instante, sin parar el coche.' }), params, live, restore);
 
+    // A chosen option gives the keyboard back to the car.
+    root.addEventListener('change', (e) => {
+      if (e.target instanceof HTMLSelectElement) e.target.blur();
+    });
     // After a mouse adjustment the arrow keys go back to steering the car.
     root.addEventListener('pointerup', () => {
       const active = document.activeElement;

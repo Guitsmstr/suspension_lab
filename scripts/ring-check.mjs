@@ -50,15 +50,15 @@ try {
 check('la app arranca', true);
 
 // --- entrar al anillo desde el menú ---
-await page.keyboard.press('m');
+// The PC game opens on this menu.
 await page.waitForFunction(() => !document.getElementById('menu')?.classList.contains('hidden'), { timeout: 5000 });
 const ringCard = await page.evaluate(() => {
-  const el = document.querySelector('#menu-ring [data-track="nurburgring"]');
+  const el = document.querySelector('#menu [data-track="nurburgring"]');
   return el ? el.textContent : null;
 });
 check('el menú ofrece el Nordschleife 1:1', ringCard !== null, (ringCard ?? '').slice(0, 80));
-await page.evaluate(() => document.querySelector('#menu-ring [data-track="nurburgring"]')?.click());
-await page.keyboard.press('m'); // cerrar el menú (elegir no cierra solo)
+await page.evaluate(() => document.querySelector('#menu [data-track="nurburgring"]')?.click());
+await page.locator('#btn-drive').click();
 await page.waitForFunction(() => document.getElementById('menu')?.classList.contains('hidden'), { timeout: 5000 });
 await page.waitForTimeout(2500); // construcción inicial de teselas
 const state = await page.evaluate(() => {

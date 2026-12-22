@@ -6,7 +6,7 @@ const fordZ = (station) => station - straight - 14;
 const world = (page) => page.evaluate(() => window.__sim.world());
 
 async function pause(page, paused) {
-  if (await page.evaluate(() => window.__sim.paused()) !== paused) await page.keyboard.press('p');
+  await page.evaluate((on) => window.__sim.hold(on), paused);
   await page.waitForFunction((expected) => window.__sim.paused() === expected, paused);
 }
 

@@ -114,6 +114,8 @@ export interface SimDebug {
     deferredLoadedAt: Record<string, number>;
   };
   paused: () => boolean;
+  /** Test only: stops the physics while keys and rendering go on, without opening a menu. */
+  hold: (on: boolean) => void;
   /** Open PC screen, null on phones. */
   screen: () => ScreenId | null;
   race: RaceDirector;
@@ -367,7 +369,8 @@ async function boot(): Promise<void> {
     const helpEl = document.getElementById('help');
     /** Phone pause button; on PC `flow` decides. */
     let touchPaused = false;
-    const isPaused = (): boolean => (desktop ? flow.stopped : touchPaused);
+    let held = false;
+    const isPaused = (): boolean => held || (desktop ? flow.stopped : touchPaused);
     const togglePause = (): void => {
       if (desktop) {
         if (flow.current === 'pause') flow.drive();
@@ -762,6 +765,9 @@ async function boot(): Promise<void> {
         deferredLoadedAt: audio.snapshotLoadedAt(),
       }),
       paused: isPaused,
+      hold: (on) => {
+        held = on;
+      },
       screen: () => (desktop ? flow.current : null),
       race,
       audioProbe: probeSynthPeak,
