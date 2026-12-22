@@ -150,6 +150,8 @@ interface CarVisualBase {
   shellChain: ShellStep[]; // external-asset attempts in order; [] = procedural-only
   /** Recolour the fitted shell's `Roof` material black (two-tone, E2-S8 §16). */
   blackRoof: boolean;
+  /** Ink outline over the shell (stylised cars); false = realistic shading only. */
+  outline: boolean;
 }
 export type CarVisualData = CarVisualBase & (
   | { bodyBuilder: Exclude<BodyBuilder, 'jimny'> }
@@ -791,6 +793,7 @@ export const CARS: Record<CarId, CarSpec> = {
         { loader: 'loadSportBody', attach: 'sport' },
       ],
       blackRoof: false,
+      outline: true,
     },
     engineLoop: null,
     engine: LEGACY_ENGINE,
@@ -863,6 +866,7 @@ export const CARS: Record<CarId, CarSpec> = {
       bodyShiftZ: 0,
       shellChain: [],
       blackRoof: false,
+      outline: true,
     },
     engineLoop: 'engine_offroad_loop',
     engine: LEGACY_ENGINE,
@@ -945,6 +949,7 @@ export const CARS: Record<CarId, CarSpec> = {
         { loader: 'loadKwidProceduralBody', attach: 'sport' },
       ],
       blackRoof: false,
+      outline: true,
     },
     engineLoop: 'engine_kwid_loop',
     engine: KWID_ENGINE,
@@ -1031,13 +1036,14 @@ export const CARS: Record<CarId, CarSpec> = {
         spareWidth: 0.195,
       },
       wheelStyle: 'steel-lugs',
-      paint: 0x475e37, // Jungle Green, the model's `Paint` sRGB (scripts/jimny_build.py, R51)
+      paint: 0x33442b, // Jungle Green, the model's `Paint` sRGB (scripts/jimny_build.py, R51)
       rimColor: 0x3a3f45,
       springLen: 0.44,
       suspHardY: 0.3,
       bodyShiftZ: 0, // the shell's arches already sit on the physical hubs
       shellChain: [{ loader: 'loadJimnyShell', attach: 'fitted' }],
       blackRoof: false, // two-tone roof decided at the functional review (R51)
+      outline: false, // realistic shell (D47)
     },
     engineLoop: 'engine_kwid_loop', // CC0 4-cylinder recording (design §7, D21)
     engine: JIMNY_ENGINE,

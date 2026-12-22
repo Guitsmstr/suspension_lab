@@ -181,6 +181,8 @@ export class CarVisual {
   readonly axleVisuals: [THREE.Group | null, THREE.Group | null] = [null, null];
   private readonly hasAxleVisuals: boolean;
   private readonly contours: THREE.Object3D[] = [];
+  /** Requested quality state; also valid for cars without outline (`visual.outline`). */
+  private contoursEnabled = true;
   private mudBindings: { mesh: THREE.Mesh; clean: THREE.Material | THREE.Material[]; muddy: THREE.Material | THREE.Material[] }[] | null = null;
   private mudAttached = false;
 
@@ -250,11 +252,12 @@ ${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_
 
   /** Cold quality switch: keep the fitted shell and suspension, omit duplicate outline draws. */
   setContoursVisible(visible: boolean): void {
+    this.contoursEnabled = visible;
     for (const contour of this.contours) contour.visible = visible;
   }
 
   get contoursVisible(): boolean {
-    return this.contours[0]?.visible ?? true;
+    return this.contoursEnabled;
   }
 
   constructor(carId: CarId = 'sport') {
@@ -549,6 +552,7 @@ ${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_
    */
   /** Contorno stickman sobre una cáscara (también vale para el fallback). */
   addContour(root: THREE.Object3D): void {
+    if (!CARS[this.carId].visual.outline) return;
     // Primero recolectar (sin mutar): añadir hijos durante el traverse
     // lo recorrería también a ellos en recursión infinita.
     const meshes: THREE.Mesh[] = [];

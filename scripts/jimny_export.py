@@ -10,7 +10,8 @@ every change happens on in-memory copies and nothing is saved.
 Body (`--body`): the .blend is already in the game frame after the glTF
 Y-up conversion (X = width, Y = up, Z = length with the nose at +Z, origin at
 the settled CoM, ground at y = -0.65). Every mesh except `Proxy_*` is
-exported with normals, without UVs or textures, without re-transforming.
+joined into one mesh (one primitive per material) and exported with normals,
+without UVs or textures, without re-transforming.
 
 Wheels (default): `Wheel_*` (tyre) and `Hub_*` (steel wheel, face inward as
 in the Kwid file; the loader flips it) become fresh meshes centred on their
@@ -58,6 +59,14 @@ def export_body():
     bpy.ops.wm.open_mainfile(filepath=str(BODY_SRC))
     for o in [o for o in bpy.data.objects if o.type != "MESH" or o.name.startswith("Proxy_")]:
         bpy.data.objects.remove(o, do_unlink=True)
+    # One mesh, one primitive per material zone: the part count of the source
+    # never reaches the draw-call budget (each part would also redraw in the shadow pass).
+    parts = sorted(bpy.data.objects, key=lambda o: o.name)
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in parts:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = bpy.data.objects["Body"]
+    bpy.ops.object.join()
     bpy.ops.export_scene.gltf(
         filepath=str(BODY_OUT),
         export_format="GLB",

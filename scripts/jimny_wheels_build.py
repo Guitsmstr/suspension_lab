@@ -16,8 +16,8 @@ Frame (the Kwid wheels contract, E2-S2 T15)
 
 Nodes
     Wheel_FL/FR/RL/RR  A/T tyre (`Tyre`): outer radius 0.3465, bead radius
-                       0.1905, width 0.195; object origin at the hub.
-    Hub_FL/FR/RL/RR    steel wheel with five lug nuts (`Rim`); max radius =
+                       0.200, width 0.195; object origin at the hub.
+    Hub_FL/FR/RL/RR    forked-spoke alloy with five lug nuts (`Rim`); max radius =
                        bead. As in the Kwid file, the face points inward
                        (left wheels -Y, right wheels +Y): the loader flips it.
     Axle_F / Axle_R    axle tube, hub ends and differential housing
@@ -62,7 +62,7 @@ HOUSING_Y = {"F": 0.12, "R": 0.0}  # housingX (lateral, + = car's left)
 HOUSING_DROP = 0.125
 BUMP = {"F": 0.10, "R": 0.11}  # design 2.2 travel (bump), for the fit check
 TYRE_SEG, TYRE_PITCHES = 44, 32
-RIM_SEG = 36
+RIM_SEG = 48
 
 
 def _merge(dst, geo):
@@ -72,59 +72,67 @@ def _merge(dst, geo):
     dst[1].extend(tuple(i + base for i in face) for face in f)
 
 
-def vented_band(sign, ra, rb, a, rc, rh, vents=6, steps=6, radial=3):
-    """Flat disc band ra..rb at depth a with `vents` round through-holes.
-    Arc vertices sit at the revolve's angles (RIM_SEG = vents * steps)."""
-    verts, faces = [], []
-    span = 2 * math.pi / vents
-    for j in range(vents):
-        t0, t1, tc = j * span, (j + 1) * span, (j + 0.5) * span
-        loop = [(rb, t0 + (t1 - t0) * i / steps) for i in range(steps + 1)]
-        loop += [(rb + (ra - rb) * i / radial, t1) for i in range(1, radial)]
-        loop += [(ra, t1 - (t1 - t0) * i / steps) for i in range(steps + 1)]
-        loop += [(ra + (rb - ra) * i / radial, t0) for i in range(1, radial)]
-        cu, cw = rc * math.sin(tc), rc * math.cos(tc)
-        base = len(verts)
-        n = len(loop)
-        for r, t in loop:
-            u, w = r * math.sin(t), r * math.cos(t)
-            verts.append((u, sign * a, w))
-        for r, t in loop:
-            u, w = r * math.sin(t) - cu, r * math.cos(t) - cw
-            ln = math.hypot(u, w)
-            verts.append((cu + rh * u / ln, sign * a, cw + rh * w / ln))
-        for i in range(n):
-            i2 = (i + 1) % n
-            faces.append((base + i, base + i2, base + n + i2, base + n + i))
-    return verts, faces
+def outward(geo):
+    """Wind the faces of a convex solid away from its centroid."""
+    v, f = geo
+    c = [sum(p[k] for p in v) / len(v) for k in range(3)]
+    out = []
+    for face in f:
+        a, b, d = (v[face[k]] for k in range(3))
+        e, g = [b[k] - a[k] for k in range(3)], [d[k] - a[k] for k in range(3)]
+        n = (e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0])
+        out.append(face if sum(n[k] * (a[k] - c[k]) for k in range(3)) > 0 else tuple(reversed(face)))
+    return v, out
+
+
+def spoke_bar(sign, stations):
+    """Chamfered bar through (u, r, half-width, back a, face a) stations."""
+    geo, rings = ([], []), []
+    for (x, z, w, a0, a1), (tx, tz) in stations:
+        nx, nz = tz, -tx  # across the bar, in the wheel plane
+        rings.append([(x + nx * u, sign * a, z + nz * u) for u, a in (
+            (-w, a0), (w, a0), (w, a1 - 0.006), (w - 0.005, a1), (-w + 0.005, a1), (-w, a1 - 0.006))])
+    for r0, r1 in zip(rings, rings[1:]):
+        _merge(geo, outward((r0 + r1, [(k, (k + 1) % 6, 6 + (k + 1) % 6, 6 + k) for k in range(6)])))
+    return geo
 
 
 def rim_geometry(sign):
-    """15 x 5.5 steel wheel about Y through the origin; face towards +Y*sign:
-    barrel and flange, a stamped disc with six through-vents, a hub boss and
-    five lug nuts on the 139.7 mm PCD."""
-    ra, rb, a_disc = 0.104, 0.150, 0.052
+    """15 x 5.5 gunmetal alloy about Y through the origin; face towards
+    +Y*sign: stepped lip and barrel, five forked spokes and five nuts."""
+    k = JB.TYRE_BEAD
     outer = [  # (r, a): a > 0 is the face side
-        (0.172, -0.076), (0.176, 0.058), (JB.TYRE_BEAD, 0.064), (JB.TYRE_BEAD, 0.074),
-        (0.179, 0.078), (0.167, 0.071), (0.160, 0.058), (rb, a_disc)]
-    inner = [(ra, a_disc), (0.097, 0.061), (0.084, 0.063), (0.052, 0.063), (0.043, 0.069),
-             (0.035, 0.069), (0.033, 0.056), (0.0, 0.056)]
+        (0.180, -0.076), (0.178, 0.020), (0.183, 0.050), (0.188, 0.066), (k - 0.005, 0.071),
+        (k, 0.070), (k, 0.078), (k - 0.004, 0.081), (k - 0.009, 0.078)]
+    hub = [(0.074, 0.018), (0.074, 0.044), (0.068, 0.050), (0.040, 0.051), (0.0, 0.051)]
     geo = ([], [])
     _merge(geo, JB.revolve_y(outer, RIM_SEG, (0.0, 0.0, 0.0), sign=sign))
-    _merge(geo, JB.revolve_y(inner, RIM_SEG, (0.0, 0.0, 0.0), sign=sign))
-    _merge(geo, vented_band(sign, ra, rb, a_disc, 0.127, 0.0145, vents=6, steps=RIM_SEG // 6))
-    for k in range(5):
-        t = 2 * math.pi * k / 5
-        cx, cz = 0.06985 * math.sin(t), 0.06985 * math.cos(t)
-        ring0, ring1 = [], []
-        for j in range(6):
-            u = 2 * math.pi * j / 6
-            px, pz = cx + 0.0135 * math.cos(u), cz + 0.0135 * math.sin(u)
-            ring0.append((px, sign * 0.061, pz))
-            ring1.append((px, sign * 0.077, pz))
-        _merge(geo, (ring0 + ring1, [(j, (j + 1) % 6, 6 + (j + 1) % 6, 6 + j) for j in range(6)]
-                     + [tuple(6 + j for j in range(6))]))
+    _merge(geo, JB.revolve_y(hub, RIM_SEG, (0.0, 0.0, 0.0), sign=sign))
+    for i in range(5):
+        t = math.tau * i / 5
+        c, s = math.cos(t), math.sin(t)
+
+        def turn(x, z):
+            return x * c + z * s, -x * s + z * c
+
+        bars = [[(0.0, 0.050, 0.0245, 0.016, 0.053), (0.0, 0.112, 0.0240, 0.022, 0.062)]]
+        bars += [[(side * 0.008, 0.098, 0.0175, 0.022, 0.0612), (side * 0.055, 0.180, 0.0190, 0.030, 0.066)]
+                 for side in (-1, 1)]
+        for bar in bars:
+            (x0, z0, *_), (x1, z1, *_) = bar
+            ln = math.hypot(x1 - x0, z1 - z0)
+            d = turn((x1 - x0) / ln, (z1 - z0) / ln)
+            _merge(geo, spoke_bar(sign, [((*turn(x, z), w, a0, a1), d) for x, z, w, a0, a1 in bar]))
+        cx, cz = turn(0.0, 0.0575)
+        ring = [(cx + 0.0085 * math.cos(math.tau * j / 6), cz + 0.0085 * math.sin(math.tau * j / 6)) for j in range(6)]
+        nut = [(x, sign * 0.050, z) for x, z in ring] + [(x, sign * 0.064, z) for x, z in ring]
+        _merge(geo, outward((nut, [(j, (j + 1) % 6, 6 + (j + 1) % 6, 6 + j) for j in range(6)] + [tuple(range(6, 12))])))
     return geo
+
+
+def cap_geometry(sign):
+    """Black centre cap."""
+    return JB.revolve_y([(0.043, 0.046), (0.043, 0.062), (0.039, 0.066), (0.0, 0.067)], 28, (0.0, 0.0, 0.0), sign=sign)
 
 
 def ellipsoid(center, rx, ry, rz, nu=14, nv=8):
@@ -185,7 +193,7 @@ def axle_geometry(axle):
 
 LEEME = """LEEME_wheels — jimny_wheels.blend (E2-S8 T6)
 
-Procedural Jimny JB74 wheels (195/80 R15 A/T tyre on a 15" steel wheel)
+Procedural Jimny JB74 wheels (195/80 R15 A/T tyre on a 15" alloy wheel)
 and rigid-axle meshes for Suspension Lab. Generated entirely by
 scripts/jimny_wheels_build.py (+ the shared tyre builder in
 scripts/jimny_build.py), 2026-12-08. No third-party geometry, no
@@ -208,7 +216,8 @@ def build():
             tyre = JB.Part("Wheel_" + suf).add(JB.tyre_geometry((0.0, 0.0, 0.0), TYRE_SEG, TYRE_PITCHES), "Tyre").build()
             JB.set_smooth(tyre, 40)
             tyre.location = loc
-            rim = JB.Part("Hub_" + suf).add(rim_geometry(-s), "Rim").build(recalc=False)
+            rim = (JB.Part("Hub_" + suf).add(rim_geometry(-s), "Rim")
+                   .add(cap_geometry(-s), "Black").build(recalc=False))
             JB.set_smooth(rim, 40)
             rim.location = loc
         ax = axle_geometry(c).build()
