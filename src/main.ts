@@ -41,6 +41,7 @@ import { TrialHud } from './ui/trialHud';
 import { Menu } from './ui/menu';
 import { TouchControls, isTouchDevice } from './ui/touchControls';
 import { DesktopHud } from './ui/desktopHud';
+import { DRAWER_PX, TuneDrawer } from './ui/tuneDrawer';
 import { StartScreen } from './ui/startScreen';
 import { PauseMenu, SettingsScreen, type SettingsTab } from './ui/pauseScreens';
 import { ScreenFlow, type ScreenId } from './ui/screens';
@@ -411,6 +412,7 @@ async function boot(): Promise<void> {
       }
     };
 
+    const tuneDrawer = desktop ? new TuneDrawer(() => flow.back(), () => restoreTune()) : null;
     const panel = new Panel(params, {
       onReset: manualReset,
       onPause: togglePause,
@@ -429,6 +431,7 @@ async function boot(): Promise<void> {
     });
     panel.setCameraLabel(cameraRig.modeLabel);
     panel.syncFromStore();
+    if (desktop) panel.telemetryVisible = false;
 
     // ---------------- Transfer case (E2-S8 R15–R19, design §8.2) ----------------
     // Cold paths only (key, touch chip, panel selector). The physics never reads
@@ -505,6 +508,24 @@ async function boot(): Promise<void> {
       if (key === 'graphics') applyGraphics();
     });
 
+    const applyTrackRoughness = (): void => {
+      const def = TRACKS[trackId];
+      if ('defaultRoughness' in def && def.defaultRoughness !== undefined) {
+        params.set('roughness', def.defaultRoughness);
+        panel.syncFromStore();
+      }
+    };
+
+    /** Factory values for the active car and track; the engaged 4x4 mode stays (R21). */
+    const restoreTune = (): void => {
+      transferEcho = true;
+      params.reset();
+      params.applyPreset(CARS[carId].preset);
+      transferEcho = false;
+      applyTrackRoughness();
+      syncTransfer();
+    };
+
     const applyTrack = (id: TrackId, teleport = true): void => {
       const wasTrail = activeWorld === 'cocora';
       const isRing = id === RING_TRACK_ID;
@@ -542,10 +563,7 @@ async function boot(): Promise<void> {
       const def = TRACKS[id];
       // La Barranquilla va casi lisa por defecto; el usuario puede retocarla
       // con el slider después (el valor por circuito solo se aplica al entrar).
-      if ('defaultRoughness' in def && def.defaultRoughness !== undefined) {
-        params.set('roughness', def.defaultRoughness);
-        panel.syncFromStore();
-      }
+      applyTrackRoughness();
       ring.terrain.setRoughness(params.get('roughness'));
       if (trackBadge) trackBadge.textContent = def.badge;
       panel.setTrackLabel(def.name);
@@ -779,9 +797,16 @@ async function boot(): Promise<void> {
       { passive: false },
     );
 
+    /** Keeps the car centred in the part of the window the drawer leaves free. */
+    const placeView = (): void => {
+      const { innerWidth: w, innerHeight: h } = window;
+      camera.aspect = w / h;
+      if (flow.current === 'tune') camera.setViewOffset(w, h, DRAWER_PX / 2, 0, w, h);
+      else camera.clearViewOffset();
+    };
+
     window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
+      placeView();
       renderer.setSize(window.innerWidth, window.innerHeight);
       setPixelRatio();
     });
@@ -900,6 +925,10 @@ async function boot(): Promise<void> {
         else pauseMenu.hide();
         if (now === 'settings') settingsScreen.show(settingsTab);
         else settingsScreen.hide();
+        const tuning = now === 'tune';
+        tuneDrawer?.setOpen(tuning);
+        panel.telemetryVisible = tuning;
+        placeView();
         if (!flow.stopped && document.activeElement instanceof HTMLElement) document.activeElement.blur();
         menu.refresh(carId, trackId, cameraRig.mode);
       };
@@ -920,6 +949,10 @@ async function boot(): Promise<void> {
       if (input.consumePress('KeyM')) {
         if (flow.current === 'home') flow.back();
         else flow.home();
+      }
+      if (input.consumePress('KeyO')) {
+        if (flow.current === 'tune') flow.back();
+        else flow.tune();
       }
       if (input.consumePress('KeyH')) {
         if (flow.current === 'settings') flow.back();

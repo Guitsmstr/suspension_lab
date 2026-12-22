@@ -488,3 +488,46 @@ body.desktop input[type='range']::-moz-range-thumb { width: 19px; height: 19px; 
 body.desktop .page dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0 34px; margin: 0; }
 body.desktop .page dl div { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--panel-border); }
 body.desktop .page dd { margin: 0; white-space: nowrap; }
+
+/* ---------- Tuning drawer ---------- */
+body.desktop #panel {
+  inset: 0 0 0 auto;
+  z-index: 12;
+  display: none;
+  max-height: none;
+  padding: 22px 24px;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+  background: #171a14;
+  backdrop-filter: none;
+}
+
+body.desktop #panel.open { display: block; }
+body.desktop #panel header { display: flex; justify-content: space-between; align-items: center; }
+body.desktop #panel h1 { margin: 0; font-size: 23px; }
+body.desktop #panel > p { margin: 8px 0 14px; color: var(--muted); }
+body.desktop #panel .group { margin: 0; padding: 12px 0; border-top: 1px solid var(--panel-border); }
+body.desktop #panel summary { font-size: 16px; font-weight: 700; cursor: pointer; }
+body.desktop #panel .param { display: block; margin: 14px 0 0; }
+body.desktop #panel .param .row { gap: 12px; }
+body.desktop #panel .param .label { font-size: 15px; font-weight: 600; }
+body.desktop #panel .param .value { flex: none; font-size: 14px; color: var(--text); }
+body.desktop #panel .param select { padding: 8px; font-size: 15px; }
+body.desktop #panel .param[data-help]::after { content: attr(data-help); display: block; margin-top: 7px; color: var(--muted); font-size: 13px; }
+body.desktop #btn-restore { width: 100%; margin-top: 10px; }
+
+body.desktop #telemetry-panel { position: static; width: auto; max-height: none; margin-top: 12px; padding: 0; border: 0; background: none; backdrop-filter: none; }
+body.desktop .stat { background: rgba(255, 255, 255, 0.07); }
+body.desktop .stat .k { font-size: 13px; letter-spacing: 0; text-transform: none; }
+body.desktop .stat .v { font-size: 17px; }
+body.desktop .stat .v small { font-size: 13px; }
+body.desktop .wheel-row { grid-template-columns: 104px 1fr 60px; }
+body.desktop .wheel-row :is(.name, .num) { font-size: 13px; }
+body.desktop #wheel-bars > div { font-size: 13px !important; }
+
+/* The HUD makes room for the drawer; the view is shifted in `main.ts`. */
+body.desktop[data-screen='tune'] :is(#hud, #hud-pause, #fps) { right: 408px; }
+body.desktop[data-screen='tune'] #key-help { display: none; }
+body.desktop[data-screen='tune'] :is(#countdown) { left: calc(50% - 190px); }
+/* Centred between the score and the pause button. */
+body.desktop[data-screen='tune'] :is(#trial-hud, #race-warn, #hud-notice) { left: calc(50vw - 156px); max-width: calc(100vw - 840px); }

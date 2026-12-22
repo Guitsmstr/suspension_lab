@@ -116,9 +116,10 @@ export class Panel {
     for (const spec of PARAM_SPECS) {
       if (spec.group !== currentGroup || group === null) {
         currentGroup = spec.group;
-        const g = document.createElement('div');
+        const g = document.createElement('details');
         g.className = 'group';
-        g.innerHTML = `<h2>${spec.group}</h2>`;
+        g.open = this.groupEls.length === 0;
+        g.innerHTML = `<summary>${spec.group}</summary>`;
         container.appendChild(g);
         group = { header: g, params: [] };
         this.groupEls.push(group);
@@ -127,7 +128,7 @@ export class Panel {
       paramEl.dataset.key = spec.key;
       group.params.push(paramEl);
       if (spec.capability) this.capabilityEls.push({ el: paramEl, cap: spec.capability });
-      container.appendChild(paramEl);
+      group.header.appendChild(paramEl);
     }
 
     this.buildTelemetry();
@@ -169,8 +170,9 @@ export class Panel {
   }
 
   private buildParam(spec: ParamSpec): HTMLElement {
-    const wrap = document.createElement('div');
+    const wrap = document.createElement('label');
     wrap.className = 'param';
+    if (spec.help) wrap.dataset.help = spec.help;
 
     const row = document.createElement('div');
     row.className = 'row';
@@ -333,7 +335,7 @@ export class Panel {
   private buildWheelBars(): void {
     const host = document.getElementById('wheel-bars');
     if (!host) return;
-    const names = ['Del. izq.', 'Del. der.', 'Tras. izq.', 'Tras. der.'];
+    const names = ['Delantera izq.', 'Delantera der.', 'Trasera izq.', 'Trasera der.'];
     for (let i = 0; i < 4; i++) {
       const row = document.createElement('div');
       row.className = 'wheel-row';
