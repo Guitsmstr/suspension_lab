@@ -198,6 +198,12 @@ The stakeholder asked for clearly readable JB74 side doors and tailgate plus a d
 
 The stakeholder asked for the accessories a Jimny usually carries, and chose all four offered sets: rear ladder + roof rack, snorkel, side steps + mud flaps, and a front bar with tow hooks and auxiliary lamps. The change is visual only (build script and GLB). As with D43, the stakeholder approved the spec `docs/specs/e2-s11-jimny-accessories/spec.md` and waived the design and tasks gates. The accessories must keep the visual approach (≥ 37°), breakover (≥ 28°) and departure (≥ 49°) angles, so they do not visibly clip terrain that the unchanged physics contacts clear.
 
+## D55 — Jimny rear ladder on the right side (stakeholder correction) · 2026-12-09 · superseded
+
+The stakeholder corrected E2-S11 R1: mount the ladder on the fixed right rear quarter (−X when looking forward from behind). Both feet stay forward of the tailgate and the rails return to the right rack perimeter. This keeps the hinges, lamps and spare clear without moving them.
+
+Recorded on `main` as D45 while the Cocora branch used the same number; renumbered at the merge of 2026-12-23. Superseded by D48: the rebuilt body carries the ladder on the right, on the tailgate hinge side.
+
 ## D45 — Trocha del Cocora replaces Estadio Rallycross as an isolated trial world · 2026-12-09 · accepted
 
 The stakeholder asked for a trail where the Jimny shines as a crawler and climber, not a racer. Estadio Rallycross is replaced by "Trocha del Cocora", a Colombian coffee-region trial course with its own world. Like the ring, it has its own terrain sampler, surface index, obstacles and bounds, so retained tracks and every car keep bit-exact parity and the trail does not depend on the E2-S9 overlapping-surface bug. Baja Whoops is kept because J18 uses it. The trail has seven sections, each with automated acceptance: mud ramp, cross-axle ruts, rock garden, HDC descent, hairpins, log steps + ditch, and a ford of at most 0.30 m. It adds the surfaces mud, rock, gravel and shallow water. Scoring rewards clean passage, not time. The effects are render-only, bounded and pooled, with a reduced mobile tier. Process (efficiency, stakeholder 2026-12-09): one story with spec, design and tasks approved in a single combined gate, and six sequential tasks by one `pi` worker (`openai/gpt-6.2-sol`, thinking medium). Artifacts: `docs/specs/e2-s12-trocha-cocora/`.
