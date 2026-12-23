@@ -75,12 +75,14 @@ export function trailSoil(s: number, o: number, x: number, z: number, out: Drive
   let wet = Math.min(0.9, damp * (0.45 + 0.9 * broad) * (0.55 + 0.75 * lane * (1 - 0.6 * worn)) + 0.18 * lane * (1 - worn));
   let clay = 1 - stones;
   if (featureSoil(s, o, own)) {
-    const left = Math.max(0, 1 - own.clay - own.stones - own.rock - own.bark - own.mud);
-    clay = clay * left + own.clay + own.mud;
+    // Water stands in patches, and stones of the trail lie in what the wheels have dug.
+    const patch = valueNoise(x * 0.9, z * 0.9 + 3), dug = own.clay * (0.62 + 0.5 * valueNoise(x * 1.3 + 8, z * 1.3));
+    const left = Math.max(0, 1 - dug - own.stones - own.rock - own.bark - own.mud);
+    clay = clay * left + dug + own.mud;
     stones = stones * left + own.stones;
     rock = own.rock;
     bark = own.bark;
-    wet = Math.max(wet * left, own.wet);
+    wet = Math.max(wet * left, Math.min(1, own.wet * (0.5 + 0.75 * patch)));
     crown = left * left;
   }
   // Grass keeps the crown between the wheel tracks where nothing scrapes it off.

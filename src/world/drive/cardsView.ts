@@ -202,9 +202,12 @@ export function singleField(looks: readonly Look[], impostors: Impostors, far = 
           vec4 c; vec3 b;
           if (vCard.z > .5) { c = vec4(texture2D(barkC, vCard.xy).rgb, 1.); float side = vCard.x * 2. - 1.; b = vec3(side, .1, sqrt(1. - side * side)); }
           else {
-            c = texture2D(cardC, vCard.xy); b = texture2D(cardN, vCard.xy).xyz * 2. - 1.;
+            c = texture2D(cardC, vCard.xy); vec4 facing = texture2D(cardN, vCard.xy);
+            // The sheet is cleared to nothing, so its mips hold colour times coverage.
+            c.rgb /= max(c.a, .004); b = facing.xyz / max(facing.a, .004) * 2. - 1.;
             vec2 tx = fwidth(vCard.xy) * vec2(textureSize(cardC, 0));
-            if (c.a * (1. + .35 * max(0., log2(max(tx.x, tx.y)))) < .42) discard;
+            // The top rim already blends with the foot of the picture above.
+            if (fract(vCard.y * ${impostors.rows}.) > 1. - max(tx.x, tx.y) / 512. || c.a * (1. + .35 * max(0., log2(max(tx.x, tx.y)))) < .42) discard;
           }
           diffuseColor.rgb = c.rgb * vTint;
           vec3 normal = normalize((viewMatrix * vec4(vRight * b.x + vec3(0., b.y, 0.) + vFace * b.z, 0.)).xyz), nonPerturbedNormal = normal;`)

@@ -39,7 +39,6 @@ export interface Card {
   readonly height: number;
   /** Lower edge above the foot, or below the head of the trunk. */
   readonly low: number;
-  readonly fringe: number;
   /** Only the crown is pictured, on top of a trunk as tall as the plant. */
   readonly crown?: boolean;
 }
@@ -102,26 +101,29 @@ export function buildLooks(reduced: boolean, { rocks, ferns }: Scans): Look[] {
     { geometry: palmCrown(fronds, segs, folded, 0xc0c0a), material: foliage('frond', 0.13), place: palmTop, tinted: true, gain: new THREE.Color(0.86, 0.92, 0.86), crown: true },
   ];
   const tree = (seed: number, sprigs: number, shape: 'round' | 'tall' | 'shrub'): Part[] => {
-    const { leaf, trunk } = treeGeometry(0xc0c0a + seed, sprigs, shape), parts: Part[] = [{ geometry: leaf, material: foliage('leaves', 0.05), place: upright(0.15), tinted: true, shadowCount: leaf.userData.shadowCount as number, gain: new THREE.Color(2.05, 1.82, 1.62) }];
+    const { leaf, trunk } = treeGeometry(0xc0c0a + seed, sprigs, shape), shade = leaf.getAttribute('color').array;
+    // The drive runs right under the crowns: light that comes through them reaches the inside too.
+    for (let i = 0; i < shade.length; i++) shade[i] = 0.2 + 0.8 * shade[i];
+    const parts: Part[] = [{ geometry: leaf, material: foliage('leaves', 0.05), place: upright(0.15), tinted: true, shadowCount: leaf.userData.shadowCount as number, gain: new THREE.Color(2.05, 1.82, 1.62) }];
     if (trunk) parts.push({ geometry: trunk, material: wood(), place: upright(0.15) });
     return parts;
   };
   const near = reduced ? 26 : 40, mid = reduced ? 70 : 96, shadow = !reduced;
   return [
     {
-      species: ['palm'], card: { width: 10.4, height: 8.6, low: -5, fringe: 0x3a4a22, crown: true }, lods: [
+      species: ['palm'], card: { width: 10.4, height: 8.6, low: -5, crown: true }, lods: [
         { from: 0, to: near + 15, shadow, parts: reduced ? palm(7, 6, 14, 4, true) : palm(12, 6, 24, 7, true) },
         { from: near + 15, to: mid + 30, shadow: false, parts: palm(5, 1, reduced ? 9 : 12, 3, false) },
       ],
     },
     {
-      species: ['round'], card: { width: 9.4, height: 10, low: -0.3, fringe: 0x3c4a1c }, lods: [
+      species: ['round'], card: { width: 9.4, height: 10, low: -0.3 }, lods: [
         { from: 0, to: near, shadow, parts: tree(0, reduced ? 160 : 380, 'round') },
         { from: near, to: mid, shadow: false, parts: tree(0, reduced ? 60 : 120, 'round') },
       ],
     },
     {
-      species: ['tall'], card: { width: 7, height: 12.6, low: -0.3, fringe: 0x3c4a1c }, lods: [
+      species: ['tall'], card: { width: 7, height: 12.6, low: -0.3 }, lods: [
         { from: 0, to: near, shadow, parts: tree(1, reduced ? 120 : 270, 'tall') },
         { from: near, to: mid, shadow: false, parts: tree(1, reduced ? 50 : 100, 'tall') },
       ],

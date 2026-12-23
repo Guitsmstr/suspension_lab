@@ -43,6 +43,8 @@ const SINK = 0.35;
 export const VERGE = 2.2, SEAM = 1.5;
 
 const smooth = (t: number): number => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+/** Grass hangs over the first step down from the trail; only a taller bank below it is bare. */
+const turf = (below: number): number => below <= 0 ? 0 : smooth(below / 0.15) * smooth((1.5 - below) / 0.7);
 /** Height the ground mesh leaves free at `edge` metres beyond the trail. */
 const sunk = (edge: number): number => edge >= SEAM ? 0 : SINK * (1 - smooth((edge - 0.25) / (SEAM - 0.25)));
 
@@ -85,7 +87,7 @@ export function buildTile(terrain: DriveTerrain, level: number, i: number, j: nu
     landSoil(x, z, biome, soil);
     out[v + 2] = packShares(soil.clay, soil.stones, soil.pebbles, soil.rock);
     // Colour wanders a little from place to place, so no two slopes match.
-    out[v + 3] = packShares(soil.wet, soil.forest, soil.bark, soil.moor * (0.85 + 0.15 * valueNoise(x / 40, z / 40)));
+    out[v + 3] = packShares(soil.wet, soil.forest, turf(terrain.belowTrail(x, z, real[k])), soil.moor * (0.85 + 0.15 * valueNoise(x / 40, z / 40)));
   }
   band[0] = low;
   band[1] = high;

@@ -57,7 +57,7 @@ vec3 onFace(sampler2DArray maps, float k, float scale, float side, vec3 dx, vec3
 const [CLAY, STONES, PEBBLES, ROCK, PASTURE, CANOPY] = GROUND_LAYERS.map((_, i) => `${i}.`);
 
 const FACES = /* glsl */`
-        float face = smoothstep(.15, .25, steep + (n1.g - .5) * .06) * (1. - forest) * (1. - tree) * (1. - smoothstep(160., 320., dist)), lift = 0.;
+        float face = smoothstep(.15, .25, steep + (n1.g - .5) * .06) * (1. - forest) * (1. - tree) * (1. - bed) * (1. - smoothstep(160., 320., dist)), lift = 0.;
         if (face > .01) {
           float side = smoothstep(-.12, .12, abs(wn.x) - abs(wn.z) + (n1.r - .5) * .25), y = vW.y;
           vec2 at = vec2(mix(p.x, p.y, side), y);
@@ -145,6 +145,7 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         float dist = length(vViewPosition), near = 1. - smoothstep(25., 110., dist), away = smoothstep(90., 420., dist);
         vec3 wn = normalize(vWN);
         vec4 w = vSplat; float wet = vExtra.x, tree = vExtra.z;
+        ${body.faces ? 'float bed = 0.;' : ''}
         ${body.refine ?? ''}
         float steep = 1. - wn.y;
         vec4 n0 = texture2D(airNoise, p * .0078), n1 = texture2D(airNoise, p * .071 + .3);
@@ -161,7 +162,7 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         // Crowns are only seen from afar; close by this is the floor under them.
         float under = forest * (1. - smoothstep(55., 150., dist)); forest -= under;
         float bank = smoothstep(.17, .30, steep + (n1.b - .5) * .12) * smoothstep(0., .25, 1. - dot(w, vec4(1.))) * (1. - smoothstep(60., 160., dist));
-        ${body.faces ? 'bank *= smoothstep(.42, .62, n0.g * .55 + n1.r * .45);' : ''}
+        ${body.faces ? 'bank *= smoothstep(.42, .62, n0.g * .55 + n1.r * .45) * (1. - bed);' : ''}
         w.x += bank * .55 * (1. - forest);
         float grass = max(0., 1. - dot(w, vec4(1.)));
         vec3 col = vec3(0.); vec2 nrm = vec2(0.); float sum = 0.;

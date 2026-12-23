@@ -38,6 +38,11 @@ interface Group {
 interface Cell { readonly i: number; readonly j: number; readonly plants: readonly Plant[]; readonly box: THREE.Box3; groups: Group[]; away: number }
 
 const cellKey = (i: number, j: number): number => (i + 512) * 1024 + j + 512;
+/** Height of the middle of a plant above its foot, and radius of the ball around it that it never leaves. */
+function ball(p: Readonly<Plant>): { h: number; r: number } {
+  const s = SPECIES[p.species], h = s.tall * p.size / 2, w = s.wide * (s.tall === 1 ? 1 : p.size);
+  return { h, r: Math.hypot(h, w) * LOOSE };
+}
 const stamp = new THREE.Object3D(), tint: Tint = { r: 1, g: 1, b: 1 };
 
 /** Plants, trees and stones around the car, with what the car can hit of them. */
@@ -121,9 +126,9 @@ export class PlantsView {
   private add(i: number, j: number): void {
     const plants = plantCell(this.terrain, i, j), box = new THREE.Box3(), key = cellKey(i, j), corner = new THREE.Vector3();
     for (const p of plants) {
-      const s = SPECIES[p.species], w = s.wide * (s.tall === 1 ? 1 : p.size);
-      box.expandByPoint(corner.set(p.x - w, p.y - 1, p.z - w));
-      box.expandByPoint(corner.set(p.x + w, p.y + s.tall * p.size * LOOSE + 1, p.z + w));
+      const { h, r } = ball(p);
+      box.expandByPoint(corner.set(p.x - r, p.y + h - r, p.z - r));
+      box.expandByPoint(corner.set(p.x + r, p.y + h + r, p.z + r));
     }
     this.solids.add(key, plantSolids(plants));
     const cell: Cell = { i, j, plants, box, groups: this.sort(plants), away: 0 };
@@ -147,8 +152,8 @@ export class PlantsView {
     const { lods, perSize } = this.looks[look], end = lods[lods.length - 1].to + DISSOLVE / 2, count = list.length;
     const at = new Float32Array(count * 4), far = new Float32Array(count), tints = new Float32Array(count * 3);
     list.forEach((p, k) => {
-      const s = SPECIES[p.species], h = s.tall * p.size / 2, w = s.wide * (s.tall === 1 ? 1 : p.size);
-      at.set([p.x, p.y + h, p.z, Math.hypot(h, w) * LOOSE], k * 4);
+      const s = SPECIES[p.species], { h, r } = ball(p);
+      at.set([p.x, p.y + h, p.z, r], k * 4);
       far[k] = perSize ? Math.min(end, SMALLEST + perSize * p.size) : end;
       s.tint(p, tint);
       tints.set([tint.r, tint.g, tint.b], k * 3);

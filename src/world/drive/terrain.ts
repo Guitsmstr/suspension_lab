@@ -84,6 +84,13 @@ export class DriveTerrain implements DriveGround {
     return hit.curve < 0 ? Infinity : hit.distance - trailHalfWidth(hit.s);
   }
 
+  /** How far the ground at height `y` lies below the trail beside it [m]; 0 away from the trail. */
+  belowTrail(x: number, z: number, y: number): number {
+    const hit = this.ground;
+    this.near.nearest(x, z, hit);
+    return hit.curve < 0 ? 0 : Math.max(0, trailLevel(hit.s) - y);
+  }
+
   normalAt(x: number, z: number, out: Vector3): Vector3 {
     const d = NORMAL_SPACING;
     return out.set(this.heightAt(x - d, z) - this.heightAt(x + d, z), 2 * d,

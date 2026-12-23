@@ -48,6 +48,8 @@ if (m0 + m1 > 0.) {
   q0 = mix(q0, q1, m0);
 }
 vec3 gAt = vec3(place.x + q0.x * place.z, q0.y, place.y + q0.z * place.z);`,
+  // No roots lie on the land: their share says where turf covers a step instead.
+  refine: 'bed = tree; tree = 0.;',
 };
 
 /** The land around the car out to the skyline, drawn in one call. */

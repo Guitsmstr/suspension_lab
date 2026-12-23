@@ -41,6 +41,7 @@ export function bakeImpostors(renderer: THREE.WebGLRenderer, looks: readonly Loo
   const model: Plant = { species: 0, x: 0, y: 0, z: 0, size: 1, yaw: 0, u: 0.5, v: (1 - 0.85) / 0.35 };
   const before = { target: renderer.getRenderTarget(), colour: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), auto: renderer.autoClear, tone: renderer.toneMapping, shadows: renderer.shadowMap.autoUpdate };
   renderer.autoClear = false;
+  renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.autoUpdate = false;
   looks.forEach(({ lods, card }, row) => {
@@ -85,9 +86,7 @@ export function bakeImpostors(renderer: THREE.WebGLRenderer, looks: readonly Loo
         to.scissor.copy(to.viewport);
         to.scissorTest = true;
         renderer.setRenderTarget(to);
-        // Mips blend the border with what surrounds it: that must look like leaves too.
-        if (facts) renderer.setClearColor(0x80c080, 0);
-        else renderer.setClearColor(card.fringe, 0);
+        // Cleared to nothing, mips hold colour times coverage; the cards divide by it.
         renderer.clear();
         renderer.render(scene, camera);
       }

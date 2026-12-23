@@ -7,6 +7,8 @@ export const PLANT_EYE = { value: new THREE.Vector2() };
 /** Noise in [0, 1) for a pattern of pixels: one surface keeps those below a share, the next one the rest. */
 export const DITHER_GLSL = /* glsl */`
 float ditherNoise() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); }`;
+/** What hangs this close to the camera is gone, and all there further away: crowns over the trail must not hide the car [m]. */
+const VEIL = [2.6, 3.7] as const;
 /** Distance to which even the smallest stone is drawn [m]. */
 export const SMALLEST = 22;
 
@@ -28,7 +30,7 @@ export function dissolve<T extends THREE.Material>(material: T, from: number, to
         vLod = vec2(lodZone.x > 0. ? clamp((lodFar - lodZone.x) / lodZone.z, 0., 1.) : 1., clamp((lodFar - lodZone.y) / lodZone.z, 0., 1.));
         if (lodZone.w > 0.) transformed *= smoothstep(1., .82, lodFar / (${SMALLEST}. + lodZone.w * length(instanceMatrix[1].xyz)));`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vLod;${DITHER_GLSL}`)
-      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat grain = ditherNoise(); if (grain >= vLod.x || grain < vLod.y) discard;');
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nfloat grain = ditherNoise(); if (grain >= min(vLod.x, smoothstep(${VEIL[0]}, ${VEIL[1]}, length(vViewPosition))) || grain < vLod.y) discard;`);
   };
   material.customProgramCacheKey = () => `${key}-lod`;
   return material;

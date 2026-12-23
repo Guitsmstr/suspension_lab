@@ -48,16 +48,16 @@ export function floraLooks(reduced: boolean): Look[] {
   });
   const aged = (age: Age): Build => (seed, detail, plain) => frailejon(seed, age, detail, plain);
   // The picture shows the foot in the ground too, so that no trunk touches the next picture of the sheet.
-  const card = (width: number, height: number, root: number, fringe: number): { card: Card } => ({ card: { width, height: height + root, low: -root, fringe } });
+  const card = (width: number, height: number, root: number): { card: Card } => ({ card: { width, height: height + root, low: -root } });
   const bent = (form: TreeForm): Build => (seed, detail, plain) => forestTree(seed, form, detail, plain);
   const lowFrailejones: readonly (readonly [Age, number])[] = [['young', 20], ['young', 21], ['adult', 22], ['adult', 23]];
   return [
-    look('frailejon-old', aged('old'), 21, 26, 88, upright, card(1.7, 3.8, 0.7, 0x9a9d8e), shadow, 1, WOOLLY),
-    look('frailejon-adult', aged('adult'), 20, 26, 88, upright, card(1.7, 1.9, 0.7, 0xa6aa9a), shadow, 1, WOOLLY),
-    look('encenillo', bent(ENCENILLO), 70, 34, 92, reaching, card(13.4, 8.4, 1.3, 0x2c3a18)),
-    look('laurel', bent(LAUREL), 80, 34, 92, reaching, card(13.6, 11.2, 1.3, 0x24361c)),
-    look('yarumo', yarumo, 90, 36, 100, upright, card(7.4, 10.9, 1.3, 0x707860)),
-    look('tree-fern', treeFern, 100, 28, 80, upright, card(5.6, 5.4, 1.1, 0x24360f)),
+    look('frailejon-old', aged('old'), 21, 26, 88, upright, card(1.7, 3.8, 0.7), shadow, 1, WOOLLY),
+    look('frailejon-adult', aged('adult'), 20, 26, 88, upright, card(1.7, 1.9, 0.7), shadow, 1, WOOLLY),
+    look('encenillo', bent(ENCENILLO), 70, 34, 92, reaching, card(13.4, 8.4, 1.3)),
+    look('laurel', bent(LAUREL), 80, 34, 92, reaching, card(13.6, 11.2, 1.3)),
+    look('yarumo', yarumo, 90, 36, 100, upright, card(7.4, 10.9, 1.3)),
+    look('tree-fern', treeFern, 100, 28, 80, upright, card(5.6, 5.4, 1.1)),
     ...lowFrailejones.map(([age, seed], piece) => look('frailejon-low', aged(age), seed, 24, 118, low, { piece, perSize: 130 })),
     ...[ARCH, BROAD_ARCH].map((form, piece) => look('arch', bent(form), 200 + piece, 32, 122, reaching, { piece })),
     ...[60, 61].map((seed, piece) => look('chite', chite, seed, 24, 112, low, { piece, perSize: 110 })),

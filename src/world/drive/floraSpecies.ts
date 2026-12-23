@@ -65,11 +65,14 @@ const SHOULDER_LOG = 1.9;
 /** Whether the ground lies level with the trail or above it: from below, a crown would hang in the way of the cars. */
 const above = (x: number, z: number, s: number): boolean => landHeight(x, z) > trailLevel(s) - 0.6;
 
-/** Whether a large crown may stand here: anywhere in the wood, but not just below the trail. */
+/** Way along the trail that a crown covers to each side, and how much the trail may climb under it [m]. */
+const CROWN = 7, CLIMB = 0.9;
+
+/** Whether a large crown may stand here: anywhere in the wood, but not just below the trail, nor where it climbs into the crown. */
 function overhangs({ x, z, trail }: Readonly<Site>): boolean {
   if (trail > 7) return true;
   beside.nearest(x, z, hit);
-  return hit.curve < 0 || above(x, z, hit.s);
+  return hit.curve < 0 || (above(x, z, hit.s) && landHeight(x, z) > Math.max(trailLevel(hit.s - CROWN), trailLevel(hit.s + CROWN)) - CLIMB);
 }
 
 /** Turn of a bent tree: any way in the wood, but next to the trail its crown closes over it, or from below it leans out to the valley. */
