@@ -68,6 +68,8 @@ export class DriveWorld {
   /** Everything that is fetched as the car moves on. */
   private readonly streams: Streamed[] = [this.ground, this.trail, this.plants, this.shade, this.water, this.groves];
   private preparing = 0;
+  /** False while a place is being prepared: the car's old place must not ask for pieces then. */
+  private ready = false;
   private readonly frustum = new THREE.Frustum();
   private readonly matrix = new THREE.Matrix4();
 
@@ -149,6 +151,7 @@ export class DriveWorld {
   /** Makes everything around (x, z) ready to be seen. */
   async prepare(x: number, z: number): Promise<void> {
     const call = ++this.preparing;
+    this.ready = false;
     if (!this.scans) {
       const [scans] = await Promise.all([loadScans(), texturesArrived()]);
       if (!this.scans) this.dress(this.scans = scans);
@@ -162,7 +165,9 @@ export class DriveWorld {
       await this.pool.arrival();
       while (this.pool.collect());
     }
-    if (call === this.preparing) this.arrange(1e3, x, z);
+    if (call !== this.preparing) return;
+    this.arrange(1e3, x, z);
+    this.ready = true;
   }
 
   /** Puts the drawing around the car. */
@@ -180,6 +185,7 @@ export class DriveWorld {
   }
 
   animate(dt: number, x: number, z: number, _speed: number, wheels: readonly Readonly<TrailWheelSample>[], camera: THREE.Camera): void {
+    if (!this.ready) return;
     this.locate(x, z);
     const { pool } = this, start = performance.now();
     while (pool.collect() && performance.now() - start < INTAKE);
