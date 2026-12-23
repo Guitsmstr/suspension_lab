@@ -54,6 +54,7 @@ import { runRetainedWorldParity, type D9Workload } from './retained-world-parity
 import { runCocoraPhysics } from './cocora-physics';
 import { runCocoraTrial } from './cocora-trial';
 import { checkCocoraMesh } from './cocora-mesh';
+import { runDriveLand } from './drive-land';
 import { runDrivingRealism } from './driving-realism';
 import { checkCocoraScenery } from './cocora-scenery';
 import { routePoint } from '../src/world/cocora/route';
@@ -4784,6 +4785,8 @@ console.log('\n▶ E2-S13: launch clutch, road-speed shifting and traction');
 runDrivingRealism(cocora, check);
 checkCocoraMesh(cocora, check);
 checkCocoraScenery(cocora, check);
+console.log('\n▶ E2-S15: land, route and fords of the Paseo del Cocora');
+runDriveLand(check);
 const trailObstacles = new ObstacleField();
 const ford = routePoint(165, 0, { x: 0, z: 0, yaw: 0, halfWidth: 0 });
 console.log('\n▶ E2-S12: retained-world compatibility');
