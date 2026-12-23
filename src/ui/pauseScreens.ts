@@ -10,6 +10,7 @@ export type SettingsTab = 'graphics' | 'sound' | 'view' | 'keys';
 export interface PauseActions {
   onResume: () => void;
   onRestart: () => void;
+  onChapters: () => void;
   onHome: () => void;
   onTune: () => void;
   onSettings: (tab: SettingsTab) => void;
@@ -52,7 +53,8 @@ export class PauseMenu {
       className: 'hidden',
       html: `<div class="side"><h1>Pausa</h1><p></p>
         <button class="go" data-do="resume">Continuar <kbd>Esc</kbd></button>
-        <button class="plain" data-do="restart">Reiniciar <kbd>R</kbd></button>
+        <button class="plain" data-do="restart"><span></span> <kbd>R</kbd></button>
+        <button class="plain" data-do="chapters">Empezar desde…</button>
         <button class="plain" data-do="home">Cambiar coche o pista <kbd>M</kbd></button>
         <button class="plain" data-do="tune">Puesta a punto <kbd>O</kbd></button>
         <button class="plain" data-do="settings">Ajustes</button>
@@ -64,6 +66,7 @@ export class PauseMenu {
     const run: Record<string, () => void> = {
       resume: actions.onResume,
       restart: actions.onRestart,
+      chapters: actions.onChapters,
       home: actions.onHome,
       tune: actions.onTune,
       settings: () => actions.onSettings('graphics'),
@@ -76,8 +79,11 @@ export class PauseMenu {
     document.body.append(this.root);
   }
 
-  show(place: string): void {
+  /** A trip has chapters to start from, and its reset returns to the trail. */
+  show(place: string, trip: boolean): void {
     this.place.textContent = place;
+    this.root.querySelector('[data-do="restart"] span')!.textContent = trip ? 'Volver al camino' : 'Reiniciar';
+    this.root.querySelector('[data-do="chapters"]')!.classList.toggle('hidden', !trip);
     this.root.classList.remove('hidden');
     this.root.querySelector<HTMLElement>('.go')?.focus();
   }

@@ -12,6 +12,7 @@
  * `manifest.json` para ganancias y frecuencia base de cada bucle).
  */
 import { WaterAudio, buildCeiling, type WaterLayer } from './water';
+import type { StreamHearer } from './streamField';
 import { CAR_ORDER, CARS, type CarId, type EngineAudioSpec, type EngineSynthSpec } from '../vehicle/cars';
 import type { TrailWheelSample, Vehicle } from '../vehicle/vehicle';
 
@@ -74,6 +75,9 @@ const MIX = {
   brush: 0.55,
   master: 0.9,
 };
+
+/** Share of the full wind loop at a standstill on the most open ridge. */
+const RIDGE_WIND = 0.4;
 
 /** Volumen persistido (localStorage) para no ensordecer al recargar. */
 const VOLUME_KEY = 'sl-volume';
@@ -273,6 +277,7 @@ export class GameAudio {
   /** Stream and ford of the Cocora valley; null without an audio context. */
   private water: WaterAudio | null = null;
   private waterOn = false;
+  private exposure = 0;
   /** Output of the valley mix, built on the first visit. */
   private ceiling: AudioNode | null = null;
   /** Cold per-spec cache of firing waves; the rig swaps wave on `setCar` only when it differs. */
@@ -501,8 +506,13 @@ export class GameAudio {
     }
   }
 
-  /** Cold (track change): water exists only in the valley, and loads after the first frame like the other layers (D12). */
-  setWater(on: boolean): void {
+  /**
+   * Cold (track change): water exists only in the trail worlds, each with its own
+   * streams, and loads after the first frame like the other layers (D12).
+   */
+  setWater(hear: StreamHearer | null): void {
+    const on = hear !== null;
+    if (hear && this.water) this.water.hear = hear;
     if (on === this.waterOn || !this.ctx || !this.master) return;
     this.waterOn = on;
     // Landings and engine alone already reach full scale. Water comes on top, so only here the output has a ceiling.
@@ -513,7 +523,12 @@ export class GameAudio {
     else if (this.deferredStartedFlag) void this.water?.enter();
   }
 
-  /** Per frame, only in the valley. `ear` is the camera; `rightX`/`rightZ` its right on the ground. */
+  /** Wind of an exposed place, heard even at a standstill [0, 1]. */
+  setExposure(exposure: number): void {
+    this.exposure = exposure;
+  }
+
+  /** Per frame, only in a trail world. `ear` is the camera; `rightX`/`rightZ` its right on the ground. */
   updateWater(dt: number, wheels: readonly Readonly<TrailWheelSample>[], ear: Readonly<{ x: number; y: number; z: number }>,
     rightX: number, rightZ: number, paused: boolean): void {
     this.water?.update(dt, wheels, ear, rightX, rightZ, !paused && !this.mutedFlag);
@@ -777,7 +792,7 @@ export class GameAudio {
     this.setLoop('scrape_loop', paused ? 0 : MIX.scrape * scrapeScore, 1);
 
     // ---- Viento: crece rápido con la velocidad ----
-    this.setLoop('wind_loop', paused ? 0 : MIX.wind * Math.pow(clamp(speed / 42, 0, 1), 2.2), 1);
+    this.setLoop('wind_loop', paused ? 0 : MIX.wind * Math.max(Math.pow(clamp(speed / 42, 0, 1), 2.2), RIDGE_WIND * this.exposure * this.exposure), 1);
 
     // ---- Eventos puntuales ----
     if (!paused) {

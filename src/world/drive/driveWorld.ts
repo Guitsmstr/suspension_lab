@@ -23,6 +23,9 @@ const ANCHOR_STEP = 256;
 /** Time a frame may spend on taking in finished work [ms]. */
 const INTAKE = 1.6;
 
+/** Its environment map outlives the visits. */
+let mood: Mood | undefined;
+
 /** The Paseo del Cocora around the car: made in pieces as it drives, and forgotten behind it. */
 export class DriveWorld {
   readonly group = new THREE.Group();
@@ -43,6 +46,7 @@ export class DriveWorld {
   private readonly nearest = trailIndex(400, 64);
   private readonly hit = newHit();
   private s = 0;
+  private preparing = 0;
   private readonly frustum = new THREE.Frustum();
   private readonly matrix = new THREE.Matrix4();
 
@@ -101,14 +105,16 @@ export class DriveWorld {
 
   /** Makes everything around (x, z) ready to be seen. */
   async prepare(x: number, z: number): Promise<void> {
+    const call = ++this.preparing;
     this.locate(x, z);
-    for (;;) {
+    // A later call takes over: this one then ends without waiting for its place.
+    while (call === this.preparing) {
       while (this.pool.room && this.order(x, z));
       if (this.pool.pending === 0) break;
       await this.pool.arrival();
       while (this.pool.collect());
     }
-    this.arrange(1e3, x, z);
+    if (call === this.preparing) this.arrange(1e3, x, z);
   }
 
   /** Puts the drawing around the car. */
@@ -137,7 +143,7 @@ export class DriveWorld {
   }
 
   mood(renderer: THREE.WebGLRenderer): Mood {
-    return valleyMood(renderer);
+    return mood ??= valleyMood(renderer);
   }
 
   dispose(): void {

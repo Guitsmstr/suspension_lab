@@ -1,0 +1,242 @@
+/**
+ * Paseo del Cocora (E2-S15 T5) in a real browser: select, load, drive, chapter
+ * jump, reset, HUD texts, both graphics levels, leaving and returning.
+ *
+ *   CHECK_GPU=1 LAUNCH_URL=http://127.0.0.1:5173 node scripts/drive-check.mjs
+ */
+import { GL_ARGS } from './check-gl.mjs';
+import { chromium } from 'playwright';
+import { mkdir } from 'node:fs/promises';
+
+const URL = process.env.LAUNCH_URL ?? 'http://127.0.0.1:5173';
+const OUT = '.launch';
+const SLOW = { timeout: 60000 };
+
+let failures = 0;
+function check(name, ok, detail = '') {
+  if (!ok) failures++;
+  console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${name}${detail ? ` — ${detail}` : ''}`);
+}
+
+await mkdir(OUT, { recursive: true });
+const browser = await chromium.launch({ args: GL_ARGS });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const errors = [];
+const watch = (target) => {
+  target.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+  target.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(`console: ${msg.text()}`);
+  });
+};
+watch(page);
+/** Files of the lazy chunk (dev server or build), to prove it is not fetched at boot. */
+const driveFiles = [];
+page.on('request', (r) => {
+  if (/driveRun|world\/drive\/(land|route)/.test(r.url())) driveFiles.push(r.url());
+});
+
+const shot = (name) => page.screenshot({ path: `${OUT}/${name}.png` });
+const booted = () => page.waitForFunction(() => document.getElementById('loading')?.classList.contains('done'), null, SLOW);
+const sim = (fn, arg) => page.evaluate(fn, arg);
+const ready = () => page.waitForFunction(() => window.__sim.drive()?.busy === false
+  && document.getElementById('track-loading').hidden, null, SLOW);
+const text = (selector) => page.locator(selector).innerText();
+const car = () => sim(() => {
+  const { vehicle } = window.__sim, q = vehicle.quaternion;
+  return {
+    x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z, speed: vehicle.velocity.length(),
+    up: 1 - 2 * (q.x * q.x + q.z * q.z),
+  };
+});
+const drive = () => sim(() => window.__sim.drive());
+/** Drives forwards for a while with the throttle held. */
+async function roll(ms) {
+  await page.keyboard.down('w');
+  await page.waitForTimeout(ms);
+  await page.keyboard.up('w');
+}
+
+console.log(`\n▶ Paseo del Cocora en ${URL}`);
+await page.goto(URL, { waitUntil: 'domcontentloaded' });
+await booted();
+check('el arranque no descarga el mundo del Paseo', driveFiles.length === 0, driveFiles.join(' '));
+const card = await text('#menu [data-track="paseo"]');
+check('la pantalla de inicio ofrece el Paseo', card.includes('Paseo del Cocora') && card.includes('28 km') && card.includes('Paseo,'), card.replaceAll('\n', ' · '));
+await page.locator('#menu [data-track="cocora"]').click();
+check('la Trocha sigue ofreciéndose', await sim(() => window.__sim.trackId()) === 'cocora');
+
+// Cancel: choosing another track before the world arrives keeps that track.
+let release;
+const held = new Promise((resolve) => { release = resolve; });
+await page.route(/driveRun/, async (route) => { await held; await route.continue(); });
+await page.locator('#menu [data-track="paseo"]').click();
+await page.waitForSelector('#track-loading:not([hidden])');
+check('se ve que el Paseo está cargando', (await text('#track-loading')).includes('Cargando el Paseo del Cocora')
+  && await page.locator('#btn-drive').isDisabled());
+await page.waitForTimeout(400);
+await shot('60-paseo-loading');
+await page.locator('#menu [data-track="monaco"]').click();
+release();
+await page.waitForTimeout(2000);
+check('cambiar de pista cancela la carga', await sim(() => window.__sim.trackId() === 'monaco' && window.__sim.drive() === null
+  && window.__sim.world().mode === 'small' && document.getElementById('track-loading').hidden));
+await page.unroute(/driveRun/);
+
+const select = async () => {
+  if (!await page.locator('#menu').isVisible()) await page.keyboard.press('m');
+  await page.locator('#menu [data-car="jimny"]').click();
+  await page.locator('#menu [data-track="paseo"]').click();
+  await ready();
+};
+await select();
+const world = await sim(() => window.__sim.world());
+check('mundo del Paseo activo y solo él', world.mode === 'paseo' && world.visible.join() === 'paseo' && world.trailSampler === false,
+  `${world.mode} · ${world.visible}`);
+let at = await drive();
+let pose = await car();
+check('el coche espera en la salida, en reposo y derecho', at.s < 40 && pose.speed < 0.3 && pose.up > 0.95, JSON.stringify({ at, pose }));
+check('sin capítulo alcanzado no se ofrece continuar', await page.locator('#btn-continue').isHidden()
+  && (await text('#btn-drive')) === 'Conducir');
+await page.waitForTimeout(600);
+await shot('61-paseo-start-screen');
+
+await page.locator('#btn-drive').click();
+await roll(1500);
+await page.waitForSelector('#drive-card.show');
+const chapterCard = await text('#drive-card');
+check('tarjeta del capítulo al arrancar', chapterCard.includes('Capítulo 1 de 8') && chapterCard.includes('Potrero de las palmas'),
+  chapterCard.replaceAll('\n', ' · '));
+await page.waitForTimeout(900);
+await shot('62-paseo-chapter-card');
+await roll(3500);
+at = await drive();
+const line = await text('#drive-line');
+check('línea de avance con km recorridos y por delante', /km recorridos/.test(line) && /km por delante/.test(line), line.replaceAll('\n', ' · '));
+check('el coche avanza por el camino', at.driven > 20 && Math.abs(at.driven + at.left - 28056) < 1, JSON.stringify(at));
+check('sin marcador ni crono', await page.locator('#lap-hud').isHidden() && await page.locator('#trial-hud').isHidden()
+  && await page.locator('#trial-score').isHidden());
+check('el mapa sigue al coche', await sim(() => window.__sim.minimap.following));
+await shot('63-paseo-driving');
+
+// Reset: back on the trail behind, at rest and level, without countdown.
+const before = await drive();
+/** Presses R and waits for the car to have been moved back. */
+const reset = async () => {
+  const from = (await drive()).s;
+  await page.keyboard.press('r');
+  await page.waitForFunction((s) => window.__sim.drive().s < s - 4, from, SLOW);
+  await ready();
+  await page.waitForTimeout(400);
+};
+await reset();
+pose = await car();
+at = await drive();
+check('R devuelve al camino, unos metros atrás, en reposo', at.s < before.s - 4 && at.s > before.s - 90 && pose.speed < 0.5 && pose.up > 0.95
+  && await page.locator('#countdown').isHidden(), `${before.s.toFixed(0)} → ${at.s.toFixed(0)} m`);
+const first = at.s;
+await reset();
+at = await drive();
+check('repetir R retrocede más', at.s < first - 5, `${first.toFixed(0)} → ${at.s.toFixed(0)} m`);
+check('lo recorrido se conserva', Math.abs(at.driven - before.driven) < 8, `${before.driven.toFixed(0)} → ${at.driven.toFixed(0)} m`);
+
+// A fall recovers on its own.
+await sim(() => { window.__sim.vehicle.position.y -= 200; });
+await page.waitForTimeout(300);
+await ready();
+const fell = await car();
+check('caerse recupera al coche', Math.abs(fell.y - pose.y) < 20 && fell.up > 0.95, `y=${fell.y.toFixed(1)}`);
+
+// Chapter list from the pause menu, with the keyboard.
+await page.keyboard.press('Escape');
+await page.locator('#pause').waitFor({ state: 'visible' });
+const pause = await text('#pause');
+check('la pausa ofrece empezar desde un capítulo', pause.includes('Empezar desde') && pause.includes('Volver al camino'));
+await shot('64-paseo-pause');
+await page.locator('#pause [data-do="chapters"]').click();
+const list = await page.locator('#chapters li').allInnerTexts();
+check('ocho capítulos con km y altura', list.length === 8 && list.every((t) => /km \d/.test(t) && /m s\. n\. m\./.test(t)),
+  list.map((t) => t.replaceAll('\n', ' ')).join(' | '));
+await shot('65-paseo-chapters');
+for (const key of ['ArrowDown', 'ArrowDown', 'ArrowRight']) await page.keyboard.press(key);
+await page.keyboard.press('Enter');
+await ready();
+at = await drive();
+pose = await car();
+check('saltar a un capítulo coloca el coche en él', at.chapter === 'Páramo de frailejones' && at.s > 16548 && at.s < 16660 && pose.up > 0.95
+  && await sim(() => window.__sim.screen()) === 'driving', `${at.chapter} · ${at.s.toFixed(0)} m`);
+check('el capítulo queda recordado', await sim(() => window.__sim.settings.get('chapter')) === 5);
+await roll(1500);
+await page.waitForSelector('#drive-card.show');
+await page.waitForTimeout(900);
+await shot('66-paseo-jumped');
+
+// Both graphics levels keep the run.
+const high = await sim(() => ({ ...window.__sim.world() }));
+await sim(() => window.__sim.settings.set('graphics', 'low'));
+await page.waitForTimeout(800);
+const low = await sim(() => ({ ...window.__sim.world() }));
+check('nivel Baja sin sombras y con menos resolución', high.shadows && !low.shadows && low.dpr <= 1 && (await drive()).s > 16548);
+await shot('67-paseo-low');
+await sim(() => window.__sim.settings.set('graphics', 'high'));
+
+// Remembered chapter after a reload: the start screen offers to carry on.
+await page.reload({ waitUntil: 'domcontentloaded' });
+await booted();
+await ready();
+const carryOn = await text('#btn-continue');
+check('la pantalla de inicio ofrece continuar', carryOn === 'Continuar en Páramo de frailejones'
+  && (await text('#btn-drive')) === 'Conducir desde el inicio', carryOn);
+await page.waitForTimeout(600);
+await shot('68-paseo-continue');
+await page.locator('#btn-continue').click();
+await ready();
+check('continuar empieza en el capítulo', (await drive()).chapter === 'Páramo de frailejones');
+await page.keyboard.press('m');
+await page.locator('#btn-drive').click();
+await ready();
+check('desde el inicio vuelve al kilómetro cero sin olvidar', (await drive()).s < 40
+  && await sim(() => window.__sim.settings.get('chapter')) === 5);
+
+// Other tracks as before, and coming back does not pile up GPU resources.
+const leave = async (id) => {
+  if (!await page.locator('#menu').isVisible()) await page.keyboard.press('m');
+  await page.locator(`#menu [data-track="${id}"]`).click();
+  await page.waitForFunction((want) => window.__sim.trackId() === want, id);
+};
+const counts = [];
+for (let visit = 0; visit < 4; visit++) {
+  await select();
+  await page.locator('#btn-drive').click();
+  await page.waitForTimeout(1500);
+  const d = await drive();
+  counts.push(`${d.geometries}/${d.textures}`);
+  await leave('monaco');
+}
+check('salir y volver no acumula geometrías ni texturas', counts[2] === counts[3], counts.join(' → '));
+const road = await sim(() => ({ ...window.__sim.world(), drive: window.__sim.drive(), far: window.__sim.camera.far,
+  body: document.body.className, lap: document.getElementById('lap-hud').hidden, map: window.__sim.minimap.following }));
+check('el circuito de asfalto vuelve como antes', road.mode === 'small' && road.visible.join() === 'small' && road.drive === null
+  && road.far === 1200 && !road.body.includes('paseo') && !road.lap && !road.map, JSON.stringify(road.visible));
+await leave('cocora');
+await page.locator('#btn-drive').click();
+check('la Trocha funciona como antes', await sim(() => window.__sim.world().mode === 'cocora' && window.__sim.world().trial !== null)
+  && await page.locator('#trial-hud').isVisible() && await page.locator('#drive-line').isHidden());
+check('consola limpia', errors.length === 0, errors.join(' | ').slice(0, 600));
+
+// A world that cannot be fetched: said clearly, and the game goes on.
+const broken = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await broken.route(/driveRun/, (route) => route.abort());
+await broken.goto(URL, { waitUntil: 'domcontentloaded' });
+await broken.waitForFunction(() => document.getElementById('loading')?.classList.contains('done'), null, SLOW);
+await broken.locator('#menu [data-track="paseo"]').click();
+await broken.waitForSelector('#track-loading.failed');
+await broken.waitForTimeout(800);
+await broken.screenshot({ path: `${OUT}/69-paseo-failed.png` });
+check('el fallo de carga se explica y deja otra pista', (await broken.locator('#track-loading').innerText()).includes('No se ha podido cargar')
+  && await broken.evaluate(() => window.__sim.trackId() === 'monaco' && !document.querySelector('#btn-drive').disabled));
+await broken.locator('#track-loading button').click();
+check('el aviso se cierra', await broken.locator('#track-loading').isHidden());
+
+console.log(failures === 0 ? '✅ PASEO VALIDADO' : `❌ ${failures} COMPROBACIÓN(ES) FALLAN`);
+await browser.close();
+process.exit(failures === 0 ? 0 : 1);

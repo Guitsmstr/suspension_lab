@@ -1,5 +1,5 @@
 import type { TrailWheelSample } from '../vehicle/vehicle';
-import { streamEarsInto, type StreamEars } from './streamField';
+import { streamEarsInto, type StreamEars, type StreamHearer } from './streamField';
 
 /** Seconds of each loop. Its file also carries `WRAP` seconds of the loop at both ends. */
 const LOOP_SECONDS = {
@@ -93,11 +93,13 @@ interface Rig {
 }
 
 /**
- * Water of the Cocora valley: the stream around the listener and the wheels
- * in the ford. Recordings load on the first visit; the nodes live only while
- * the valley is open, so other tracks neither fetch nor mix anything.
+ * Water of the trail worlds: the streams around the listener and the wheels
+ * in the fords. Recordings load on the first visit; the nodes live only while
+ * such a world is open, so other tracks neither fetch nor mix anything.
  */
 export class WaterAudio {
+  /** The running water of the open world. */
+  hear: StreamHearer = streamEarsInto;
   private readonly buffers = new Map<WaterLayer, AudioBuffer>();
   private open = false;
   private rig: Rig | null = null;
@@ -185,7 +187,7 @@ export class WaterAudio {
     if (rig === null) return;
     const now = this.ctx.currentTime, on = active ? 1 : 0;
 
-    const s = streamEarsInto(ear.x, ear.y, ear.z, rightX, rightZ, this.ears);
+    const s = this.hear(ear.x, ear.y, ear.z, rightX, rightZ, this.ears);
     rig.brookLeft.gain.setTargetAtTime(on * MIX.brook * s.brookLeft, now, 0.12);
     rig.brookRight.gain.setTargetAtTime(on * MIX.brook * s.brookRight, now, 0.12);
     rig.rapidLeft.gain.setTargetAtTime(on * MIX.rapid * s.rapidLeft, now, 0.12);
