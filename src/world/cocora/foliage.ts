@@ -29,7 +29,7 @@ export function foliage(map: 'frond' | 'leaves', sway: number): THREE.MeshLamber
     leafLight(s, 1);
     s.uniforms.leafRelief = { value: relief };
     s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', /* glsl */`#include <begin_vertex>
-        vec2 root = instanceMatrix[3].xz;
+        vec2 root = instanceMatrix[3].xz + modelMatrix[3].xz;
         float ph = root.x * .3 + root.y * .2, blow = .35 + 1.1 * gustAt(root), limb = min(1., length(position.xz) * .4);
         transformed += (vec3(sin(airTime * 1.3 + ph + position.y), .5 * sin(airTime * 2.1 + ph + position.x * 2.), cos(airTime * 1.1 + ph))
           + .45 * sin(airTime * 6. + ph + position.zxy * 5.)) * ${sway.toFixed(3)} * limb * blow;`);
@@ -160,28 +160,49 @@ export function treeGeometry(seed: number, sprigs: number, shape: Shape): { leaf
 export const FAR_WOOD_GLSL = /* glsl */`
 vec3 farWood(float d) { return mix(vec3(1.), vec3(.50, .57, .58), smoothstep(180., 900., d)); }`;
 
+/** A standing card, one unit wide and high. */
+export function cardGeometry(): THREE.InstancedBufferGeometry {
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([-.5, 0, 0, .5, 0, 0, .5, 1, 0, -.5, 1, 0], 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  return geo;
+}
+
+/** How a card finds its place: declarations, and statements that set `at` and `look`. */
+export interface CardSource { readonly key: string; readonly head: string; readonly fetch: string; readonly uniforms: Record<string, THREE.IUniform> }
+const PLAIN_CARDS: CardSource = { key: '', head: 'attribute vec4 at; attribute vec3 look;', fetch: '', uniforms: {} };
+
 /**
  * Trees beyond the 3D ones: photographic billboards that turn with the eye
  * around their own trunk, lit through their baked normals.
  * `at` is x, y, z, width; `look` is atlas cell, tint, mirror.
  */
 export function buildBillboards(at: Float32Array, look: Float32Array): THREE.Mesh {
-  const geo = new THREE.InstancedBufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute([-.5, 0, 0, .5, 0, 0, .5, 1, 0, -.5, 1, 0], 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
-  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  const geo = cardGeometry();
   geo.setAttribute('at', new THREE.InstancedBufferAttribute(at, 4));
   geo.setAttribute('look', new THREE.InstancedBufferAttribute(look, 3));
   geo.instanceCount = at.length / 4;
+  const mesh = new THREE.Mesh(geo, billboardMaterial());
+  mesh.name = 'cocora-forest';
+  // After the hills that hide most of it.
+  mesh.renderOrder = 1;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+export function billboardMaterial(source: CardSource = PLAIN_CARDS): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial();
   material.onBeforeCompile = (s) => {
     addAir(s);
     leafLight(s, 0.45);
+    Object.assign(s.uniforms, source.uniforms);
     s.uniforms.treesC = { value: cocoraTexture('trees_c', true, false) };
     s.uniforms.treesN = { value: cocoraTexture('trees_n', false, false) };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 at; attribute vec3 look; varying vec2 vCard; varying vec3 vTint, vRight, vFace;' + FAR_WOOD_GLSL)
+      .replace('#include <common>', `#include <common>\n${source.head} varying vec2 vCard; varying vec3 vTint, vRight, vFace;${FAR_WOOD_GLSL}`)
       .replace('#include <begin_vertex>', /* glsl */`
+        ${source.fetch}
         vec2 eye = normalize(cameraPosition.xz - at.xz);
         bool grove = look.x < 2.;
         vRight = vec3(eye.y, 0., -eye.x) * look.z; vFace = vec3(eye.x, 0., eye.y);
@@ -201,11 +222,6 @@ export function buildBillboards(at: Float32Array, look: Float32Array): THREE.Mes
         vec3 b = texture2D(treesN, vCard).xyz * 2. - 1.;
         vec3 normal = normalize((viewMatrix * vec4(vRight * b.x + vec3(0., b.y + .15, 0.) + vFace * b.z, 0.)).xyz), nonPerturbedNormal = normal;`);
   };
-  material.customProgramCacheKey = () => 'cocora-billboards';
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.name = 'cocora-forest';
-  // After the hills that hide most of it.
-  mesh.renderOrder = 1;
-  mesh.frustumCulled = false;
-  return mesh;
+  material.customProgramCacheKey = () => `cocora-billboards${source.key}`;
+  return material;
 }

@@ -1,0 +1,212 @@
+import * as THREE from 'three';
+import type { SolidStore } from '../solids';
+import { CELL, plantCell, plantSolids } from './cells';
+import { dissolve, PLANT_EYE, SMALLEST } from './dissolve';
+import { refresh } from './groundView';
+import { DISSOLVE, pieceOf, type Look } from './looks';
+import { SPECIES, type Plant, type Tint } from './species';
+import type { DriveTerrain } from './terrain';
+
+/** Cells are made when they come this close and forgotten further away [m]. */
+const NEAR = 128, FORGET = 175;
+/** Solids this close are never missing, whatever the frame costs [m]. */
+const SURE = 34;
+/** Everything within this distance keeps casting its shadow when it leaves the view [m]. */
+const SHADOWS = 48;
+/** Room around a plant for wind and lean. */
+const LOOSE = 1.25;
+/** Most plants of one shape at once. */
+const CAPACITY = 1400;
+
+/** One mesh with all plants of a shape that are drawn this frame: first those in view, then those that only cast a shadow. */
+interface Batch { readonly mesh: THREE.InstancedMesh; seen: number; count: number }
+/** Plants of a cell that share a look. */
+interface Group {
+  readonly look: number;
+  readonly count: number;
+  /** Middle (x, y, z) and radius of each plant. */
+  readonly at: Float32Array;
+  /** Distance each one is drawn to [m]. */
+  readonly far: Float32Array;
+  readonly tint: Float32Array;
+  /** By level and part. */
+  readonly matrices: readonly (readonly Float32Array[])[];
+}
+interface Cell { readonly i: number; readonly j: number; readonly plants: readonly Plant[]; readonly box: THREE.Box3; groups: Group[] }
+
+const cellKey = (i: number, j: number): number => (i + 512) * 1024 + j + 512;
+const stamp = new THREE.Object3D(), tint: Tint = { r: 1, g: 1, b: 1 };
+
+/** Plants, trees and stones around the car, with what the car can hit of them. */
+export class PlantsView {
+  readonly group = new THREE.Group();
+  private readonly cells = new Map<number, Cell>();
+  private looks: readonly Look[] = [];
+  /** By look, level and part. */
+  private batches: Batch[][][] = [];
+  private readonly missing = { i: 0, j: 0 };
+  private readonly here = { x: 0, z: 0 };
+
+  constructor(private readonly terrain: DriveTerrain, private readonly solids: SolidStore, private readonly anchor: THREE.Vector3) {
+    this.group.name = 'drive-plants';
+  }
+
+  /** Changes the shapes; what stands where stays. */
+  setLooks(looks: readonly Look[]): void {
+    this.dispose();
+    this.looks = looks;
+    this.batches = looks.map((look, k) => look.lods.map((lod, l) => lod.parts.map((part): Batch => {
+      const mesh = new THREE.InstancedMesh(part.geometry, dissolve(part.material, lod.from, lod.to, look.perSize), CAPACITY);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3).fill(1), 3).setUsage(THREE.DynamicDrawUsage);
+      mesh.name = `drive-${look.species[0]}-${k}-${l}`;
+      mesh.frustumCulled = false;
+      mesh.castShadow = lod.shadow;
+      mesh.receiveShadow = true;
+      const batch: Batch = { mesh, seen: 0, count: 0 };
+      mesh.onBeforeShadow = () => {
+        mesh.count = batch.count;
+        if (part.shadowCount) part.geometry.setDrawRange(0, part.shadowCount);
+      };
+      mesh.onAfterShadow = () => {
+        mesh.count = batch.seen;
+        part.geometry.setDrawRange(0, Infinity);
+      };
+      this.group.add(mesh);
+      return batch;
+    })));
+    for (const cell of this.cells.values()) cell.groups = this.sort(cell.plants);
+  }
+
+  /** Finds the nearest missing cell within `reach`; returns its distance or Infinity. */
+  private nearest(x: number, z: number, reach: number): number {
+    let best = Infinity;
+    for (let j = Math.floor((z - reach) / CELL); j <= Math.floor((z + reach) / CELL); j++) for (let i = Math.floor((x - reach) / CELL); i <= Math.floor((x + reach) / CELL); i++) {
+      if (this.cells.has(cellKey(i, j))) continue;
+      const dx = Math.max(i * CELL - x, 0, x - (i + 1) * CELL), dz = Math.max(j * CELL - z, 0, z - (j + 1) * CELL), d = Math.sqrt(dx * dx + dz * dz);
+      if (d < best && d < reach) { best = d; this.missing.i = i; this.missing.j = j; }
+    }
+    return best;
+  }
+
+  /** Adds cells the car gets near to, one per call unless they are close or `all` are wanted, and drops those left behind. */
+  stream(x: number, z: number, all = false): void {
+    for (let made = 0; ; made++) {
+      const d = this.nearest(x, z, NEAR);
+      if (d === Infinity || (!all && made > 0 && d > SURE)) break;
+      this.add(this.missing.i, this.missing.j);
+    }
+    this.here.x = x;
+    this.here.z = z;
+    this.cells.forEach(this.forget);
+  }
+
+  private readonly forget = ({ i, j }: Cell, key: number): void => {
+    if (Math.max(Math.abs((i + 0.5) * CELL - this.here.x), Math.abs((j + 0.5) * CELL - this.here.z)) < FORGET) return;
+    this.solids.remove(key);
+    this.cells.delete(key);
+  };
+
+  private add(i: number, j: number): void {
+    const plants = plantCell(this.terrain, i, j), box = new THREE.Box3(), key = cellKey(i, j), corner = new THREE.Vector3();
+    for (const p of plants) {
+      const s = SPECIES[p.species], w = s.wide * (s.tall === 1 ? 1 : p.size);
+      box.expandByPoint(corner.set(p.x - w, p.y - 1, p.z - w));
+      box.expandByPoint(corner.set(p.x + w, p.y + s.tall * p.size * LOOSE + 1, p.z + w));
+    }
+    this.solids.add(key, plantSolids(plants));
+    this.cells.set(key, { i, j, plants, box, groups: this.sort(plants) });
+  }
+
+  private sort(plants: readonly Plant[]): Group[] {
+    const { looks } = this, lists: Plant[][] = looks.map(() => []);
+    for (const p of plants) {
+      const { id } = SPECIES[p.species], first = looks.findIndex(({ species }) => species.includes(id));
+      if (first < 0) continue;
+      let pieces = 1;
+      while (looks[first + pieces]?.piece === pieces) pieces++;
+      lists[first + (pieces > 1 ? pieceOf(id, pieces, p) : 0)].push(p);
+    }
+    return lists.flatMap((list, look): Group[] => list.length ? [this.gather(look, list)] : []);
+  }
+
+  private gather(look: number, list: readonly Plant[]): Group {
+    const { lods, perSize } = this.looks[look], end = lods[lods.length - 1].to + DISSOLVE / 2, count = list.length;
+    const at = new Float32Array(count * 4), far = new Float32Array(count), tints = new Float32Array(count * 3);
+    list.forEach((p, k) => {
+      const s = SPECIES[p.species], h = s.tall * p.size / 2, w = s.wide * (s.tall === 1 ? 1 : p.size);
+      at.set([p.x, p.y + h, p.z, Math.hypot(h, w) * LOOSE], k * 4);
+      far[k] = perSize ? Math.min(end, SMALLEST + perSize * p.size) : end;
+      s.tint(p, tint);
+      tints.set([tint.r, tint.g, tint.b], k * 3);
+    });
+    const matrices = lods.map((lod) => lod.parts.map((part) => {
+      const m = new Float32Array(count * 16);
+      list.forEach((p, k) => {
+        part.place(p, stamp);
+        stamp.updateMatrix();
+        stamp.matrix.toArray(m, k * 16);
+      });
+      return m;
+    }));
+    return { look, count, at, far, tint: tints, matrices };
+  }
+
+  /** Per frame: fills the batches with what the camera sees, then with what only casts a shadow. */
+  update(x: number, z: number, frustum: THREE.Frustum): void {
+    const { batches, anchor, looks } = this, { planes } = frustum;
+    PLANT_EYE.value.set(x - anchor.x, z - anchor.z);
+    for (const levels of batches) for (const parts of levels) for (const b of parts) b.seen = b.count = 0;
+    for (let pass = 0; pass < 2; pass++) for (const { box, groups } of this.cells.values()) {
+      const dx = Math.max(box.min.x - x, 0, x - box.max.x), dz = Math.max(box.min.z - z, 0, z - box.max.z);
+      if (pass === 1 && dx * dx + dz * dz > SHADOWS * SHADOWS) continue;
+      const inView = frustum.intersectsBox(box);
+      if (pass === 0 && !inView) continue;
+      for (const g of groups) {
+        const { lods } = looks[g.look], { at, far } = g;
+        for (let k = 0; k < g.count; k++) {
+          const px = at[k * 4], py = at[k * 4 + 1], pz = at[k * 4 + 2], r = at[k * 4 + 3], away = Math.sqrt((px - x) * (px - x) + (pz - z) * (pz - z));
+          if (away > far[k] || (pass === 1 && away > SHADOWS)) continue;
+          let seen = inView;
+          for (let q = 0; q < 6 && seen; q++) seen = planes[q].normal.x * px + planes[q].normal.y * py + planes[q].normal.z * pz + planes[q].constant > -r;
+          if (seen === (pass === 1)) continue;
+          for (let l = 0; l < lods.length; l++) {
+            const { from, to, parts, shadow } = lods[l];
+            if (away < from - DISSOLVE / 2 || away > to + DISSOLVE / 2 || (pass === 1 && !shadow)) continue;
+            for (let part = 0; part < parts.length; part++) this.put(batches[g.look][l][part], g.matrices[l][part], k, parts[part].tinted ? g.tint : null, pass === 0);
+          }
+        }
+      }
+    }
+    for (const levels of batches) for (const parts of levels) for (const { mesh, seen, count } of parts) {
+      mesh.count = seen;
+      mesh.visible = count > 0;
+      if (count === 0) continue;
+      mesh.position.copy(anchor);
+      refresh(mesh.instanceMatrix, count * 16);
+      refresh(mesh.instanceColor!, count * 3);
+    }
+  }
+
+  private put(b: Batch, from: Float32Array, k: number, colour: Float32Array | null, seen: boolean): void {
+    if (b.count === CAPACITY) return;
+    const m = b.mesh.instanceMatrix.array as Float32Array, c = b.mesh.instanceColor!.array as Float32Array, o = b.count * 16;
+    for (let i = 0; i < 16; i++) m[o + i] = from[k * 16 + i];
+    m[o + 12] -= this.anchor.x;
+    m[o + 14] -= this.anchor.z;
+    if (colour) for (let i = 0; i < 3; i++) c[b.count * 3 + i] = colour[k * 3 + i];
+    b.count++;
+    if (seen) b.seen = b.count;
+  }
+
+  /** Frees the shapes; plants and solids stay. */
+  dispose(): void {
+    for (const levels of this.batches) for (const parts of levels) for (const { mesh } of parts) {
+      mesh.dispose();
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.batches = [];
+    this.group.clear();
+  }
+}

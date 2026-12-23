@@ -102,7 +102,8 @@ function cardMesh(cards: readonly Card[]): THREE.Mesh {
 }
 
 const scans = new Map<string, Promise<THREE.Mesh[]>>();
-function loadScan(file: string): Promise<THREE.Mesh[]> {
+/** The pieces of a scanned set with their materials; each file is loaded once. */
+export function loadScan(file: string): Promise<THREE.Mesh[]> {
   let scan = scans.get(file);
   if (!scan) {
     scan = new GLTFLoader().loadAsync(`/assets/cocora/${file}.glb`).then((asset) => {

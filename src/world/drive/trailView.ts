@@ -69,8 +69,9 @@ export class TrailView implements JobOwner {
   private readonly held = new Int32Array(RING).fill(-1);
   private readonly ready = new Uint8Array(RING);
   private next = 0;
+  /** Where the car is along the lap [m]. */
+  s = 0;
   private nextLength = 0;
-  private lengthsLeft = LENGTHS;
   private readonly data = new Uint32Array(RING * (ROWS + 1) * (COLUMNS + 1) * WORDS);
   private readonly heights = new Float32Array(this.data.buffer);
   private readonly pieces: THREE.DataArrayTexture;
@@ -104,9 +105,9 @@ export class TrailView implements JobOwner {
     this.group.name = 'drive-trail';
   }
 
-  /** Metres until the next missing piece should be there; Infinity when none is missing. */
-  urgency(s: number): number {
-    const here = Math.floor(s / PIECE);
+  /** Metres until the next missing piece around `s` should be there; Infinity when none is missing. */
+  urgency(): number {
+    const here = Math.floor(this.s / PIECE);
     let best = Infinity;
     for (let k = -BEHIND; k < RING - BEHIND; k++) {
       const piece = (here + k + PIECES) % PIECES, need = (k < 0 ? -2 * k : k) * PIECE - 60;
@@ -171,17 +172,11 @@ export class TrailView implements JobOwner {
     mesh.updateMatrixWorld();
     mesh.receiveShadow = true;
     this.group.add(mesh);
-    this.lengthsLeft--;
-  }
-
-  /** Whether the ribbon and the strip around the car are complete. */
-  get complete(): boolean {
-    return this.lengthsLeft === 0;
   }
 
   /** Per frame: the pieces around `s` that have arrived. */
-  update(dt: number, s: number, frustum: THREE.Frustum): void {
-    const { anchor, origin, ends } = this, here = Math.floor(s / PIECE);
+  update(dt: number, frustum: THREE.Frustum): void {
+    const { anchor, origin, ends, s } = this, here = Math.floor(s / PIECE);
     let first = 0, last = -1;
     const has = (k: number): boolean => { const piece = (here + k + PIECES) % PIECES; return this.held[piece % RING] === piece && this.ready[piece % RING] === 1; };
     if (has(0)) {

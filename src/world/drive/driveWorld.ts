@@ -4,17 +4,30 @@ import { AIR } from '../cocora/air';
 import { GrassField } from '../cocora/grass';
 import { valleyMood } from '../cocora/light';
 import { buildCocoraSky } from '../cocora/sky';
+import { texturesArrived } from '../cocora/textures';
 import { WheelEffects } from '../cocora/wheelEffects';
 import type { Mood } from '../environment';
 import { SolidStore } from '../solids';
+import { CARD_EYE, groveField, singleField, type CardField } from './cardsView';
 import { GroundView } from './groundView';
+import { bakeImpostors, type Impostors } from './impostors';
 import { JobPool } from './jobPool';
 import { newHit } from './curve';
 import { DRIVE_LENGTH, trailIndex } from './route';
 import { driveSoil, newSoil } from './soil';
+import { buildLooks, loadScans, type Scans } from './looks';
+import { PlantsView } from './plantsView';
 import { DriveTerrain } from './terrain';
 import { TrailView } from './trailView';
+import { WaterView } from './waterView';
 import { PlantWindow, TravellingShade } from './windows';
+
+/** A part of the world that asks for its next piece. */
+interface Streamed {
+  /** Metres left until a missing piece is needed at (x, z), or Infinity. */
+  urgency(x: number, z: number): number;
+  fetch(pool: JobPool): void;
+}
 
 /** The car stays on the detailed part of the land [m]. */
 export const DRIVE_BOUND = 2900;
@@ -45,7 +58,15 @@ export class DriveWorld {
   private readonly soil = newSoil();
   private readonly nearest = trailIndex(400, 64);
   private readonly hit = newHit();
-  private s = 0;
+  private readonly growth = new PlantsView(this.terrain, this.obstacles, this.anchor);
+  private readonly groves = groveField();
+  private readonly water = new WaterView(this.terrain);
+  private singles?: CardField;
+  private impostors?: Impostors;
+  private scans?: Scans;
+  private renderer?: THREE.WebGLRenderer;
+  /** Everything that is fetched as the car moves on. */
+  private readonly streams: Streamed[] = [this.ground, this.trail, this.plants, this.shade, this.water, this.groves];
   private preparing = 0;
   private readonly frustum = new THREE.Frustum();
   private readonly matrix = new THREE.Matrix4();
@@ -59,8 +80,11 @@ export class DriveWorld {
     this.pool.own('length', this.trail);
     this.pool.own('plants', this.plants);
     this.pool.own('shade', this.shade);
+    this.pool.own('groves', this.groves);
+    this.pool.own('reach', this.water);
+    this.pool.own('stream', this.water);
     this.detail.name = 'drive-detail';
-    this.group.add(this.trail.group, this.ground.mesh, this.detail);
+    this.group.add(this.growth.group, this.trail.group, this.ground.mesh, this.groves.mesh, this.water.group, this.detail);
     this.buildDetail();
   }
 
@@ -74,6 +98,26 @@ export class DriveWorld {
     disposeTree(this.detail);
     this.detail.clear();
     this.buildDetail();
+    if (this.scans) this.dress(this.scans);
+  }
+
+  /** Shapes of the plants at this level, and the pictures of them for afar. */
+  private dress(scans: Scans): void {
+    const looks = buildLooks(this.isReduced, scans);
+    this.growth.setLooks(looks);
+    if (!this.renderer) return;
+    this.impostors?.dispose();
+    this.impostors = bakeImpostors(this.renderer, looks);
+    const singles = singleField(looks, this.impostors);
+    if (this.singles) {
+      this.singles.dispose();
+      this.singles.mesh.removeFromParent();
+      this.streams.splice(this.streams.indexOf(this.singles), 1);
+    }
+    this.singles = singles;
+    this.pool.own('singles', singles);
+    this.streams.push(singles);
+    this.group.add(singles.mesh);
   }
 
   private buildDetail(): void {
@@ -88,25 +132,29 @@ export class DriveWorld {
 
   /** Hands out the most urgent job; returns whether there was one. */
   private order(x: number, z: number): boolean {
-    const { ground, trail, plants, shade, pool } = this;
-    const a = ground.urgency(x, z), b = trail.urgency(this.s), c = plants.urgency(x, z), d = shade.urgency(x, z), least = Math.min(a, b, c, d);
-    if (least === Infinity) return false;
-    if (least === a) ground.fetch(pool);
-    else if (least === b) trail.fetch(pool);
-    else if (least === c) plants.fetch(pool);
-    else shade.fetch(pool);
-    return true;
+    let first: Streamed | null = null, least = Infinity;
+    for (const part of this.streams) {
+      const u = part.urgency(x, z);
+      if (u < least) { least = u; first = part; }
+    }
+    first?.fetch(this.pool);
+    return first !== null;
   }
 
   private locate(x: number, z: number): void {
     this.nearest.nearest(x, z, this.hit);
-    if (this.hit.curve >= 0) this.s = this.hit.s % DRIVE_LENGTH;
+    if (this.hit.curve >= 0) this.trail.s = this.hit.s % DRIVE_LENGTH;
   }
 
   /** Makes everything around (x, z) ready to be seen. */
   async prepare(x: number, z: number): Promise<void> {
     const call = ++this.preparing;
+    if (!this.scans) {
+      const [scans] = await Promise.all([loadScans(), texturesArrived()]);
+      if (!this.scans) this.dress(this.scans = scans);
+    }
     this.locate(x, z);
+    if (call === this.preparing) this.growth.stream(x, z, true);
     // A later call takes over: this one then ends without waiting for its place.
     while (call === this.preparing) {
       while (this.pool.room && this.order(x, z));
@@ -123,7 +171,12 @@ export class DriveWorld {
     if (Math.abs(x - anchor.x) > ANCHOR_STEP || Math.abs(z - anchor.z) > ANCHOR_STEP) anchor.set(Math.round(x / 64) * 64, 0, Math.round(z / 64) * 64);
     this.shade.follow(x, z);
     this.ground.update(dt, x, z, this.frustum);
-    this.trail.update(dt, this.s, this.frustum);
+    this.trail.update(dt, this.frustum);
+    CARD_EYE.value.set(x, z);
+    this.water.update(x, z);
+    this.growth.update(x, z, this.frustum);
+    this.groves.update(x, z, this.frustum);
+    this.singles?.update(x, z, this.frustum);
   }
 
   animate(dt: number, x: number, z: number, _speed: number, wheels: readonly Readonly<TrailWheelSample>[], camera: THREE.Camera): void {
@@ -131,6 +184,7 @@ export class DriveWorld {
     const { pool } = this, start = performance.now();
     while (pool.collect() && performance.now() - start < INTAKE);
     while (pool.room && this.order(x, z));
+    this.growth.stream(x, z);
     AIR.airTime.value += dt;
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -143,6 +197,7 @@ export class DriveWorld {
   }
 
   mood(renderer: THREE.WebGLRenderer): Mood {
+    this.renderer = renderer;
     return mood ??= valleyMood(renderer);
   }
 
@@ -152,6 +207,11 @@ export class DriveWorld {
     this.trail.dispose();
     this.shade.texture.dispose();
     this.plants.texture.dispose();
+    this.growth.dispose();
+    this.groves.dispose();
+    this.water.dispose();
+    this.singles?.dispose();
+    this.impostors?.dispose();
     disposeTree(this.detail);
     this.group.removeFromParent();
   }

@@ -1,7 +1,10 @@
+import { buildFarStream, buildReach, COLUMNS as WATER_COLUMNS, FAR_COLUMNS, farRows, ROWS as WATER_ROWS, WATER_WORDS } from './brook';
 import { buildTile, SIDE, WORDS } from './groundGrid';
 import { DriveTerrain } from './terrain';
+import { streams } from './water';
 import { buildLength, buildPiece, buildPieceMap, COLUMNS, LENGTH_ROWS, MAP_ACROSS, MAP_ALONG, RIBBON, RIBBON_WORDS, ROWS } from './trailStrip';
-import { buildPlants, buildShade, PLANT_TEXELS, SHADE_TEXELS } from './windowBlocks';
+import { buildPlants, buildShade, castersNear, PLANT_TEXELS, SHADE_TEXELS } from './windowBlocks';
+import { buildGroves, buildSingles, CARD_WORDS, MOST_CARDS } from './woods';
 
 /**
  * Work that builds a piece of the drive from its number alone, so it can run
@@ -13,6 +16,10 @@ export const JOBS = {
   length: [(LENGTH_ROWS + 1) * RIBBON * RIBBON_WORDS * 4],
   plants: [PLANT_TEXELS * PLANT_TEXELS * 16],
   shade: [SHADE_TEXELS * SHADE_TEXELS * 4],
+  singles: [MOST_CARDS * CARD_WORDS * 4, 4],
+  reach: [(WATER_ROWS + 1) * (WATER_COLUMNS + 1) * WATER_WORDS * 4],
+  stream: [streams.reduce((most, _, id) => Math.max(most, farRows(id) + 1), 0) * (FAR_COLUMNS + 1) * WATER_WORDS * 4],
+  groves: [MOST_CARDS * CARD_WORDS * 4, 4],
 } as const satisfies Record<string, readonly number[]>;
 export type JobKind = keyof typeof JOBS;
 
@@ -36,6 +43,9 @@ export class JobRunner {
       buildPieceMap(terrain, a, new Uint32Array(buffers[1]), new Uint32Array(buffers[2]));
     } else if (kind === 'length') buildLength(terrain, a, new Uint32Array(buffers[0]));
     else if (kind === 'plants') buildPlants(terrain, a, b, new Float32Array(buffers[0]));
-    else buildShade(a, b, new Uint8Array(buffers[0]));
+    else if (kind === 'shade') buildShade(terrain, a, b, new Uint8Array(buffers[0]));
+    else if (kind === 'reach') buildReach(terrain, a, (x, z) => castersNear(terrain, x, z), new Float32Array(buffers[0]));
+    else if (kind === 'stream') buildFarStream(terrain, a, new Float32Array(buffers[0]));
+    else new Uint32Array(buffers[1])[0] = kind === 'singles' ? buildSingles(terrain, a, b, new Float32Array(buffers[0])) : buildGroves(a, b, new Float32Array(buffers[0]));
   }
 }
