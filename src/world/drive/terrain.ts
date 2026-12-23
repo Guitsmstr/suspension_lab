@@ -45,7 +45,7 @@ export function trailHeight(s: number, o: number, tracks = 1): number {
   const worn = (0.55 + 0.9 * valueNoise(s / 23, o < 0 ? 7.5 : 8.5)) * (0.7 + 0.6 * trail.value(damp, s)) * (1 - 0.85 * wet);
   const rut = tracks * DEPTH * worn * smooth((FLOOR + WALL - (d < 0 ? -d : d)) / WALL);
   // Small lumps everywhere, longer waves that rock the car, stones under water; both turned, so no row runs across.
-  const lumps = (valueNoise((0.8 * s + 0.6 * o) / 1.3, (0.8 * o - 0.6 * s) / 1.3 + 40) - 0.5) * (0.030 + 0.05 * wet)
+  const lumps = (valueNoise((0.8 * s + 0.6 * o) / 1.3, (0.8 * o - 0.6 * s) / 1.3 + 40) - 0.5) * (0.014 + 0.066 * wet)
     + (valueNoise((0.94 * s - 0.34 * o) / 5.5, (0.94 * o + 0.34 * s) / 5.5 + 60) - 0.5) * 0.085 * (1 - wet);
   return trailLevel(s) + trailBank(s) * o - rut + lumps;
 }

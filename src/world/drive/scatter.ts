@@ -1,7 +1,7 @@
-import { lattice } from '../cocora/route';
+import { lattice, smooth } from '../cocora/route';
 import { CHAPTERS, chapterAt } from './chapters';
 import { BARK, EARTH, PIT, STONE, type Lump } from './lumps';
-import { OBSTACLES, type Obstacle } from './obstacles';
+import { OBSTACLES, RESTS, type Obstacle } from './obstacles';
 import { DRIVE_LENGTH, fords, trailHalfWidth } from './route';
 import { GAUGE, LINE } from './shapes';
 
@@ -24,11 +24,18 @@ function dice(seed: number): Dice {
 
 const TURN = 2 * Math.PI;
 
+/**
+ * Highest stone of a half width. A tyre rolls over what is shorter than its
+ * footprint, but the wheel here touches at one point, so small stones stay
+ * almost flush and only large ones stand up.
+ */
+const lowest = (wide: number): number => wide * (0.08 + 0.36 * smooth((wide - 0.12) / 0.22));
+
 function stone(roll: Dice, s: number, o: number, radius: number, height: number, round = false): Lump {
   const wide = Math.max(0.1, radius * roll(round ? 0.75 : 0.55, 1));
   return {
     // Small ones are worn round; only large ones keep a flat top with steep sides.
-    s, o, height: Math.min(height, 0.4 * wide), made: STONE, turn: roll(0, TURN), long: Math.max(radius, wide), wide, flat: 1.1 + (round ? 0 : roll(0, 1) * Math.min(1, radius / 0.45)),
+    s, o, height: Math.min(height, lowest(wide)), made: STONE, turn: roll(0, TURN), long: Math.max(radius, wide), wide, flat: 1.1 + (round ? 0 : roll(0, 1) * Math.min(1, radius / 0.45)),
     leanLong: roll(-0.4, 0.4), leanWide: roll(-0.35, 0.35), lobes: round ? 0 : roll(-0.22, 0.22),
   };
 }
@@ -93,14 +100,14 @@ function furnish(ob: Obstacle, out: Lump[], loose: LooseObject[]): void {
       boulder(ob.start + roll(2, 6), roll(0, 1) < 0.5 ? -1 : 1, ob.half + 0.2);
       break;
     }
-    case 'cobbles': bed(ob, roll, { density: 11, radius: [0.1, 0.46], rare: 2.6, tall: [0.2, 0.34], highest: 0.095 * size, round: true }, out); break;
+    case 'cobbles': bed(ob, roll, { density: 11, radius: [0.12, 0.62], rare: 2.4, tall: [0.2, 0.32], highest: 0.11 * size, round: true }, out); break;
     case 'roots': {
       // Each tree beside the trail sends a fan of roots across.
       for (let s = ob.start + 2; s < ob.end - 2; s += roll(2.2, 3.6)) {
         const side = roll(0, 1) < 0.5 ? -1 : 1, count = Math.floor(roll(2, 4.99));
         for (let i = 0; i < count; i++) {
-          const long = roll(0.8, 1.7), turn = side * (-Math.PI / 2 + roll(-0.75, 0.75)), wide = roll(0.11, 0.19), base = side * (ob.half + 0.3), at = s + roll(-0.7, 0.7);
-          out.push({ s: at + Math.cos(turn) * long, o: base + Math.sin(turn) * long, turn, long, wide, height: size * wide * roll(0.5, 0.75), leanLong: -0.55, bend: roll(-0.3, 0.3), rod: true, flat: 1.3, made: BARK });
+          const long = roll(0.8, 1.7), turn = side * (-Math.PI / 2 + roll(-0.75, 0.75)), wide = roll(0.13, 0.21), base = side * (ob.half + 0.3), at = s + roll(-0.7, 0.7);
+          out.push({ s: at + Math.cos(turn) * long, o: base + Math.sin(turn) * long, turn, long, wide, height: size * wide * roll(0.4, 0.62), leanLong: -0.55, bend: roll(-0.3, 0.3), rod: true, flat: 1.3, made: BARK });
         }
       }
       break;
@@ -149,26 +156,32 @@ function furnish(ob: Obstacle, out: Lump[], loose: LooseObject[]): void {
 const PACE = [20, 15, 10, 11, 16, 14, 11, 18];
 const WOODED = [false, true, false, true, false, false, true, false];
 
-/** Single stones, holes, roots and rills between the obstacles, so no stretch is a road. */
+/**
+ * Single stones, holes, roots and rills between the obstacles, so no stretch is
+ * a road. On the long rests they are fewer, longer and lower, and stones lie
+ * clear of the wheel tracks, where traffic would have pushed them.
+ */
 function litter(out: Lump[]): void {
   const roll = dice(977);
-  let next = 0;
+  let next = 0, rest = 0;
   for (let s = 26; s < DRIVE_LENGTH - 12; ) {
     const chapter = chapterAt(s), half = trailHalfWidth(s), side = roll(0, 1) < 0.5 ? -1 : 1, pick = roll(0, 1);
     while (next < OBSTACLES.length && OBSTACLES[next].end + 4 < s) next++;
     const free = (next === OBSTACLES.length || s < OBSTACLES[next].start - 4) && !fords.some((f) => Math.abs(f.s - s) < 22)
       && !CHAPTERS[chapter].spawns.some((p) => Math.abs(p - s) < 6);
+    while (rest < RESTS.length && RESTS[rest].end < s) rest++;
+    const calm = rest < RESTS.length && s > RESTS[rest].start + 15 && s < RESTS[rest].end - 25, low = calm ? 0.5 : 1, long = calm ? 1.7 : 1;
     if (free && pick < 0.36) {
-      for (let i = 0; i < 3; i++) { const r = roll(0.12, 0.32); out.push(stone(roll, s + roll(-1, 1), side * roll(0.2, half), r, Math.min(0.08, r * roll(0.25, 0.4)))); }
+      for (let i = 0; i < 3; i++) { const r = roll(0.12, 0.32); out.push(stone(roll, s + roll(-1, 1), side * (calm ? (i === 0 ? roll(0, 0.25) : roll(1.3, half + 0.3)) : roll(0.2, half)), r, Math.min(0.08, r * roll(0.25, 0.4)))); }
     } else if (free && pick < 0.68) {
-      for (let i = 0; i < 2; i++) { const r = roll(0.35, 0.7); out.push(hole(roll, s + 1.6 * i, side * roll(0.45, 1), r, r * roll(0.65, 0.95), roll(0.04, 0.09), 1.2)); }
+      for (let i = 0; i < 2; i++) { const r = roll(0.35, 0.7); out.push(hole(roll, s + 1.6 * long * i, side * roll(0.45, 1), r * long, r * roll(0.65, 0.95), low * roll(0.04, 0.09), calm ? 1 : 1.2)); }
     } else if (free && pick < 0.84 && WOODED[chapter]) {
-      const long = roll(0.9, 1.6), wide = roll(0.10, 0.16);
-      out.push({ s, o: side * (half + 0.3 - long), turn: side * (-Math.PI / 2 + roll(-0.5, 0.5)), long, wide, height: 0.55 * wide, leanLong: -0.5, bend: roll(-0.3, 0.3), rod: true, flat: 1.3, made: BARK });
+      const reach = calm ? roll(0.7, 1) : roll(0.9, 1.6), wide = roll(0.13, 0.19);
+      out.push({ s, o: side * (half + 0.3 - reach), turn: side * (-Math.PI / 2 + roll(-0.5, 0.5)), long: reach, wide, height: 0.4 * low * wide, leanLong: -0.5, bend: roll(-0.3, 0.3), rod: true, flat: 1.3, made: BARK });
     } else if (free) {
-      out.push({ s, o: roll(-0.4, 0.4), turn: Math.PI / 2 + roll(-0.45, 0.45), long: half, wide: roll(0.4, 0.75), height: -roll(0.05, 0.1), leanLong: roll(-0.4, 0.4), bend: roll(-0.35, 0.35), rod: true, made: PIT });
+      out.push({ s, o: roll(-0.4, 0.4), turn: Math.PI / 2 + roll(-0.45, 0.45), long: half, wide: long * roll(0.5, 0.8), height: -low * roll(0.05, 0.1), leanLong: roll(-0.4, 0.4), bend: roll(-0.35, 0.35), rod: true, made: PIT });
     }
-    s += PACE[chapter] * roll(0.5, 1.5);
+    s += (calm ? 1.6 : 1) * PACE[chapter] * roll(0.5, 1.5);
   }
 }
 
