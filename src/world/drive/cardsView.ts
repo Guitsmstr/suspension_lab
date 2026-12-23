@@ -109,12 +109,12 @@ class CardField implements JobOwner {
       if (fx * fx + fz * fz < from * from) continue;
       box.min.set(i * side - 8, this.low[slot], j * side - 8);
       box.max.set((i + 1) * side + 8, this.high[slot], (j + 1) * side + 8);
-      if (frustum.intersectsBox(box)) order.push(this.distance(i, j, x, z) * 4096 + slot);
+      if (frustum.intersectsBox(box)) order.push(Math.floor(this.distance(i, j, x, z)) * 4096 + slot);
     }
     order.sort(ascending);
     let count = 0;
     for (const code of order) {
-      const slot = code % 4096 | 0;
+      const slot = code % 4096;
       for (let k = 0; k < this.counts[slot] && count < refs.length; k++) refs[count++] = slot * MOST_CARDS + k;
     }
     this.mesh.geometry.instanceCount = count;

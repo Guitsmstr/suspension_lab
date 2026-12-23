@@ -70,6 +70,7 @@ export class DriveWorld {
   private preparing = 0;
   /** False while a place is being prepared: the car's old place must not ask for pieces then. */
   private ready = false;
+  private gone = false;
   private readonly frustum = new THREE.Frustum();
   private readonly matrix = new THREE.Matrix4();
 
@@ -100,14 +101,16 @@ export class DriveWorld {
     disposeTree(this.detail);
     this.detail.clear();
     this.buildDetail();
-    if (this.scans) this.dress(this.scans);
+    if (this.scans) void this.dress(this.scans);
   }
 
   /** Shapes of the plants at this level, and the pictures of them for afar. */
-  private dress(scans: Scans): void {
-    const looks = buildLooks(this.isReduced, scans);
+  private async dress(scans: Scans): Promise<void> {
+    const level = this.isReduced, looks = buildLooks(level, scans);
     this.growth.setLooks(looks);
-    if (!this.renderer) return;
+    // The shapes ask for their textures: only then is there something to wait for, and to picture.
+    await texturesArrived();
+    if (!this.renderer || level !== this.isReduced || this.gone) return;
     this.impostors?.dispose();
     this.impostors = bakeImpostors(this.renderer, looks);
     const singles = singleField(looks, this.impostors);
@@ -153,8 +156,8 @@ export class DriveWorld {
     const call = ++this.preparing;
     this.ready = false;
     if (!this.scans) {
-      const [scans] = await Promise.all([loadScans(), texturesArrived()]);
-      if (!this.scans) this.dress(this.scans = scans);
+      const scans = await loadScans();
+      if (!this.scans) await this.dress(this.scans = scans);
     }
     this.locate(x, z);
     if (call === this.preparing) this.growth.stream(x, z, true);
@@ -208,6 +211,7 @@ export class DriveWorld {
   }
 
   dispose(): void {
+    this.gone = true;
     this.pool.dispose();
     this.ground.dispose();
     this.trail.dispose();
