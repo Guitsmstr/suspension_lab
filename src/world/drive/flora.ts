@@ -58,12 +58,12 @@ export function floraLooks(reduced: boolean): Look[] {
     look('yarumo', yarumo, 90, 36, 100, upright, card(7.4, 11, 0x707860)),
     look('tree-fern', treeFern, 100, 28, 80, upright, card(5.6, 5.6, 0x24360f)),
     ...lowFrailejones.map(([age, seed], piece) => look('frailejon-low', aged(age), seed, 24, 118, low, { piece, perSize: 130 })),
-    ...[ARCH, BROAD_ARCH, ARCH].map((form, piece) => look('arch', bent(form), 200 + piece, 32, 122, reaching, { piece })),
+    ...[ARCH, BROAD_ARCH].map((form, piece) => look('arch', bent(form), 200 + piece, 32, 122, reaching, { piece })),
     ...[60, 61].map((seed, piece) => look('chite', chite, seed, 24, 112, low, { piece, perSize: 110 })),
     look('cushion', cushion, 50, 20, 60, low, {}, false),
-    ...[130, 131].map((seed, piece) => look('mossy-log', mossyLog, seed, 26, 90, lying, { piece }, shadow, UNDER)),
+    look('mossy-log', mossyLog, 131, 26, 90, lying, {}, false, UNDER),
     ...[110, 111].map((seed, piece) => look('bromeliad', bromeliad, seed, 16, 55, low, { piece, perSize: 40 }, false, UNDER)),
     ...[40, 41, 42].map((seed, piece) => look('tussock', tussock, seed, 14, 78, low, { piece, perSize: 62 }, false)),
-    ...[120, 121].map((seed, piece) => look('fern-clump', ferns, seed, 16, 55, low, { piece, perSize: 40 }, false, UNDER)),
+    look('fern-clump', ferns, 121, 16, 55, low, { perSize: 40 }, false, UNDER),
   ];
 }

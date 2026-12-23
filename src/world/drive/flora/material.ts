@@ -3,7 +3,7 @@ import { WIND, addAir } from '../../cocora/air';
 import { floraTexture } from './atlas';
 
 /** Light of the overcast and the sun on leaves, wool and wet moss; blue of the relief map picks between them. */
-export const LEAF_LIGHT_GLSL = /* glsl */`
+const LEAF_LIGHT_GLSL = /* glsl */`
   vec3 rays = directLight.color * vCloud;
   float nl = dot(geometryNormal, directLight.direction), nv = abs(dot(geometryNormal, geometryViewDir)), up = dot(geometryNormal, viewMatrix[1].xyz);
   float wool = max(0., 1. - sheen * 2.), gloss = max(0., sheen * 2. - 1.), edge = 1. - nv;
