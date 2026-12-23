@@ -1,6 +1,11 @@
 /** Sonda rápida de controles táctiles: escritorio oculto, móvil visible y conduce. */
 import { chromium } from 'playwright';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { renderedFrame, reviewCocora } from './cocora-views.mjs';
+import { emptyEffects, reusedEffects, reviewCocoraEffects } from './cocora-effects.mjs';
 
+const COCORA_SHOTS = process.env.COCORA_SHOTS ?? '.launch';
 const URL = process.env.LAUNCH_URL ?? 'http://127.0.0.1:5173';
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -58,6 +63,7 @@ const browser = await chromium.launch({
 {
   const ctx = await browser.newContext({
     viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 1.5,
     hasTouch: true,
     isMobile: true,
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
@@ -295,6 +301,107 @@ const browser = await chromium.launch({
   const k = await chipState();
   check('móvil: Kwid sin botón de tracción ni indicador (R17/R69)',
     k.car === 'kwid' && k.snap.transfer === false && !k.shown && k.badge === null, `coche=${k.car} visible=${k.shown}`);
+  // E2-S12 T4: normal phone menu/drive, retained quality restoration, and both orientations.
+  await switchCar(page, 'jimny');
+  const enter = async (id) => {
+    await page.locator('[data-tc="menu"]').click();
+    await page.locator(`#menu [data-track="${id}"]`).click();
+    await page.waitForFunction((expected) => window.__sim.trackId() === expected, id);
+    await page.locator('#btn-drive').click();
+  };
+  const legacy = await page.evaluate(() => window.__sim.world());
+  const trail = await page.evaluate(() => window.__sim.tracks().find((t) => t.id === 'cocora'));
+  check('móvil Cocora: disponible en el menú de tierra', trail?.surface === 'tierra');
+  await enter(trail.id);
+  const visit = await page.evaluate(() => window.__sim.world());
+  const initialCalls = await renderedFrame(page);
+  check('Cocora mobile: fog and reduced scenery active with the Jimny',
+    await page.evaluate(() => window.__sim.carVisual.carId) === 'jimny' && visit.trailScenery?.reduced
+    && !visit.contours && !visit.trailScenery.shafts && visit.trailScenery.instances > 0 && visit.trailScenery.instances < 400
+    && visit.fog > legacy.fog && visit.fogColor !== legacy.fogColor,
+    `instances=${visit.trailScenery?.instances}; shafts=${visit.trailScenery?.shafts}; fog=${visit.fog}`);
+  check('móvil Cocora: calidad reducida, física aislada y prueba nueva',
+    visit.dpr === 1.25 && legacy.dpr > visit.dpr && !visit.shadows && visit.trailSampler
+    && visit.visible.join() === 'cocora' && visit.trial.resets === 0 && visit.trailMarkers === 7,
+    `DPR ${legacy.dpr} → ${visit.dpr}; sombras=${visit.shadows} · tramos=${visit.trailMarkers}`);
+  const transfer = page.locator('[data-tc="transfer"]');
+  for (const mode of [1, 2]) {
+    await page.waitForFunction(() => window.__sim.vehicle.velocity.length() < 0.12);
+    await transfer.tap();
+    await page.waitForFunction((expected) => window.__sim.vehicle.transferMode === expected, mode);
+  }
+  const fromZ = await page.evaluate(() => window.__sim.vehicle.position.z);
+  await gas.dispatchEvent('pointerdown');
+  try {
+    await page.waitForFunction((z) => window.__sim.input.state.throttle === 1 && window.__sim.vehicle.position.z > z + 6,
+      fromZ, { timeout: 18000 });
+  } finally { await gas.dispatchEvent('pointerup'); }
+  const driven = await page.evaluate(() => ({ z: window.__sim.vehicle.position.z, mode: window.__sim.vehicle.transferMode }));
+  const drivenCalls = await renderedFrame(page);
+  check('móvil Cocora: GAS mueve el Jimny y el selector llega a 4L', driven.z > fromZ + 6 && driven.mode === 2,
+    `${(driven.z - fromZ).toFixed(2)} m · ${await transfer.innerText()}`);
+
+  await mkdir(COCORA_SHOTS, { recursive: true });
+  for (const [width, height, orientation] of [[390, 844, 'portrait'], [844, 390, 'landscape']]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(([w, h]) => {
+      const b = document.querySelector('#view canvas')?.getBoundingClientRect();
+      return b?.width === w && b?.height === h;
+    }, [width, height]);
+    const fit = await page.evaluate(() => {
+      const sim = window.__sim;
+      const boxes = ['#trial-hud', '#hud', '#minimap', '#panel'].map((id) => document.querySelector(id).getBoundingClientRect());
+      const controls = [...document.querySelectorAll('#touch-controls [data-tc]:not(.hidden)')]
+        .filter((el) => el.offsetParent !== null).map((el) => el.getBoundingClientRect());
+      const overlap = (a, b) => a.x < b.right && a.right > b.x && a.y < b.bottom && a.bottom > b.y;
+      return {
+        hits: boxes.flatMap((box) => controls.filter((control) => overlap(box, control))).length,
+        targets: controls.length,
+        inView: boxes.every((b) => b.width > 0 && b.height > 0 && b.x >= 0 && b.right <= innerWidth && b.y >= 0 && b.bottom <= innerHeight),
+        lapHidden: document.getElementById('lap-hud').hidden,
+        collapsed: document.getElementById('panel').classList.contains('collapsed'),
+        openMap: sim.minimap.openRoute, dpr: sim.world().dpr,
+      };
+    });
+    check(`móvil Cocora: HUD, minimapa y panel libres en ${width}×${height}`,
+      fit.hits === 0 && fit.targets >= 10 && fit.inView && fit.lapHidden && fit.collapsed && fit.openMap && fit.dpr === 1.25,
+      JSON.stringify(fit));
+    const shot = join(COCORA_SHOTS, `cocora-${orientation}.png`);
+    await page.screenshot({ path: shot, scale: 'css' });
+    console.log(`  Captura Cocora: ${shot}`);
+  }
+  await page.locator('[data-tc="reset"]').tap();
+  await page.waitForFunction(() => window.__sim.world().trial?.resets === 1);
+  const trailReset = await page.evaluate(() => ({ z: window.__sim.vehicle.position.z, mode: window.__sim.vehicle.transferMode }));
+  check('móvil Cocora: ↺ conserva 4L y vuelve a la salida', trailReset.mode === 2 && Math.abs(trailReset.z + 92) < 0.08,
+    `z=${trailReset.z.toFixed(2)} · reinicios=1`);
+  await enter('monaco');
+  const restored = await page.evaluate(() => ({ ...window.__sim.world(), lapHidden: document.getElementById('lap-hud').hidden }));
+  check('móvil Cocora: al salir se restauran DPR, sombras y cronómetro',
+    restored.dpr === legacy.dpr && restored.shadows === legacy.shadows && restored.visible.join() === 'small'
+    && !restored.trial && !restored.trailSampler && !restored.lapHidden,
+    `DPR=${restored.dpr} · sombras=${restored.shadows}`);
+  await enter('cocora');
+  const repeat = await page.evaluate(() => window.__sim.world());
+  const repeatCalls = await renderedFrame(page);
+  const views = await reviewCocora(page, check, COCORA_SHOTS, true);
+  const mobileCounts = [initialCalls, drivenCalls, repeatCalls, ...views];
+  check('Cocora mobile: Jimny draw calls stay within 100 on first and repeat visits',
+    mobileCounts.every((calls) => calls > 0 && calls <= 100),
+    `first/drive=${initialCalls}/${drivenCalls}; revisit=${repeatCalls}; staged views=${views.join('/')}; max=${Math.max(...mobileCounts)}/100`);
+  const saturated = await reviewCocoraEffects(page, check, COCORA_SHOTS, true);
+  await enter('monaco');
+  const restoredAgain = await page.evaluate(() => window.__sim.world());
+  check('Cocora mobile: fog, shadows and resize-derived DPR restore on both exits; scenery reused',
+    repeat.trailGroup === visit.trailGroup && JSON.stringify(repeat.trailScenery) === JSON.stringify(visit.trailScenery)
+    && repeat.dpr === 1.25 && !repeat.shadows && !repeat.contours && repeat.fog === visit.fog && repeat.fogColor === visit.fogColor
+    && legacy.contours && [restored, restoredAgain].every((s) => s.fog === legacy.fog && s.fogColor === legacy.fogColor
+      && s.dpr === legacy.dpr && s.shadows === legacy.shadows && s.contours),
+    `DPR ${legacy.dpr} → ${repeat.dpr} → ${restoredAgain.dpr}; shadows=${restoredAgain.shadows}; outlines=${restoredAgain.contours}; same group=${repeat.trailGroup === visit.trailGroup}`);
+  check('Cocora mobile: exit clears spray, marks and dirt; a revisit reuses the trail buffers and shell variants',
+    emptyEffects(restoredAgain) && emptyEffects(repeat, true) && reusedEffects(repeat, saturated));
+  check('móvil: sin errores de consola ni de página durante toda la visita a Cocora', errors.length === 0,
+    errors.length ? errors.join(' | ') : '0 errores');
   await ctx.close();
 }
 

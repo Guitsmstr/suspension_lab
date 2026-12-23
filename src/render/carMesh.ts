@@ -180,6 +180,85 @@ export class CarVisual {
    */
   readonly axleVisuals: [THREE.Group | null, THREE.Group | null] = [null, null];
   private readonly hasAxleVisuals: boolean;
+  private readonly contours: THREE.Object3D[] = [];
+  /** Requested quality state; also valid for cars without outline (`visual.outline`). */
+  private contoursEnabled = true;
+  private mudBindings: { mesh: THREE.Mesh; clean: THREE.Material | THREE.Material[]; muddy: THREE.Material | THREE.Material[] }[] | null = null;
+  private mudAttached = false;
+
+  /** Only the selected Cocora shell binds these cached variants. Never change GLTF materials. */
+  bindTrailMud(dirt: { value: number } | null): void {
+    if (dirt && !this.mudBindings) this.prepareTrailMud(dirt);
+    if (this.mudAttached === !!dirt) return;
+    this.mudAttached = !!dirt;
+    for (const binding of this.mudBindings!) binding.mesh.material = dirt ? binding.muddy : binding.clean;
+  }
+
+  trailMudSnapshot() {
+    return { attached: this.mudAttached, bindings: this.mudBindings?.map(({ mesh }) =>
+      Array.isArray(mesh.material) ? mesh.material.map((m) => m.uuid) : [mesh.material.uuid]) ?? [] };
+  }
+
+  private prepareTrailMud(dirt: { value: number }): void {
+    const spec = CARS[this.carId];
+    // The body's transforms are static relative to this root, regardless of the current car pose.
+    this.bodyGroup.updateWorldMatrix(true, true);
+    const toBody = this.bodyGroup.matrixWorld.clone().invert();
+    const wheelArches = new THREE.Vector4(this.axleF, this.axleR, this.hubY0, spec.wheelRadius);
+    const bindings: NonNullable<CarVisual['mudBindings']> = [];
+    const contours = new Set(this.contours);
+    this.bodyGroup.traverse((node) => {
+      if (!(node instanceof THREE.Mesh) || contours.has(node)) return;
+      const localToBody = new THREE.Matrix4().multiplyMatrices(toBody, node.matrixWorld);
+      const variant = (base: THREE.Material): THREE.Material => {
+        if (!(base instanceof THREE.MeshStandardMaterial) || base.transparent || base.opacity < 1
+          || (base instanceof THREE.MeshPhysicalMaterial && base.transmission > 0)
+          || /glass|window|windscreen|windshield/i.test(base.name) || base === this.glassMat) return base;
+        const result = base.clone();
+        result.onBeforeCompile = (shader) => {
+          shader.uniforms.cocoraDirt = dirt;
+          shader.uniforms.cocoraBody = { value: localToBody };
+          shader.uniforms.cocoraArches = { value: wheelArches };
+          shader.vertexShader = `uniform mat4 cocoraBody;
+uniform vec4 cocoraArches;
+varying vec4 vCocoraMask;
+${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>
+            vec3 body = (cocoraBody * vec4(position,1.)).xyz;
+            float archZ = min(abs(body.z-cocoraArches.x), abs(body.z-cocoraArches.y));
+            float lift = (body.y-cocoraArches.z)/cocoraArches.w;
+            float arch = (1.-smoothstep(.5,1.8,archZ/cocoraArches.w)) * (1.-smoothstep(.85,2.05,lift));
+            float sill = 1.-smoothstep(.12,1.65,lift);
+            vCocoraMask = vec4(body,max(sill,arch*.86));`);
+          shader.fragmentShader = `uniform float cocoraDirt;
+varying vec4 vCocoraMask;
+${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_fragment>
+            vec3 p = vCocoraMask.xyz;
+            float flecks = sin(79.*p.x+21.*p.y)*sin(62.*p.z-58.*p.y);
+            float mottling = .69+.21*sin(12.*p.z+8.*p.y)*cos(19.*p.y-8.*p.x)+.10*flecks;
+            float coating = clamp(cocoraDirt*vCocoraMask.w*mottling*1.65,0.,.95);
+            diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.078,.024,.009),vec3(.235,.088,.034),mottling),coating);`)
+            .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+              roughnessFactor = mix(roughnessFactor,.91,coating);`);
+        };
+        result.customProgramCacheKey = () => 'cocora-shell-mud-v1';
+        return result;
+      };
+      const clean = node.material;
+      const muddy = Array.isArray(clean) ? clean.map(variant) : variant(clean);
+      if (muddy !== clean) bindings.push({ mesh: node, clean, muddy });
+    });
+    this.mudBindings = bindings;
+  }
+
+  /** Cold quality switch: keep the fitted shell and suspension, omit duplicate outline draws. */
+  setContoursVisible(visible: boolean): void {
+    this.contoursEnabled = visible;
+    for (const contour of this.contours) contour.visible = visible;
+  }
+
+  get contoursVisible(): boolean {
+    return this.contoursEnabled;
+  }
 
   constructor(carId: CarId = 'sport') {
     this.carId = carId;
@@ -473,6 +552,7 @@ export class CarVisual {
    */
   /** Contorno stickman sobre una cáscara (también vale para el fallback). */
   addContour(root: THREE.Object3D): void {
+    if (!CARS[this.carId].visual.outline) return;
     // Primero recolectar (sin mutar): añadir hijos durante el traverse
     // lo recorrería también a ellos en recursión infinita.
     const meshes: THREE.Mesh[] = [];
@@ -486,12 +566,14 @@ export class CarVisual {
         const hull = new THREE.Mesh(geo, CarVisual.contourMat);
         hull.scale.setScalar(1.03);
         mesh.add(hull);
+        this.contours.push(hull);
       }
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(geo, 35),
         CarVisual.contourLineMat,
       );
       mesh.add(edges);
+      this.contours.push(edges);
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
         if (m && !seen.has(m)) {

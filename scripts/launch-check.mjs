@@ -1,17 +1,35 @@
 /**
  * Validación del lanzamiento en un navegador real (headless).
  *
- *   pnpm check:launch
+ *   pnpm check:launch           (private production preview)
+ *   LAUNCH_URL=… pnpm check:launch   (explicit existing server)
  *
  * Comprueba que la app arranca sin errores, que la pantalla de carga avanza y
  * desaparece, que el bucle de render funciona, que la cámara se coloca detrás
  * del coche y que el coche responde al teclado. Guarda capturas en .launch/.
  */
 import { chromium } from 'playwright';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { build, preview } from 'vite';
+import { renderedFrame, reviewCocora } from './cocora-views.mjs';
+import { emptyEffects, reusedEffects, reviewCocoraEffects } from './cocora-effects.mjs';
 
-const URL = process.env.LAUNCH_URL ?? 'http://127.0.0.1:5173';
+async function startPreview() {
+  const outDir = mkdtempSync(join(tmpdir(), 'susplab-launch-'));
+  // Also clean up on an uncaught test failure. The server runs in this process.
+  process.once('exit', () => rmSync(outDir, { recursive: true, force: true }));
+  const config = { build: { outDir }, logLevel: 'error' };
+  await build(config);
+  return preview({ ...config, preview: { host: '127.0.0.1', port: 0 } });
+}
+
+const server = process.env.LAUNCH_URL === undefined ? await startPreview() : null;
+const URL = process.env.LAUNCH_URL ?? server.resolvedUrls.local[0];
 const OUT = '.launch';
+const COCORA_SHOTS = process.env.COCORA_SHOTS ?? OUT;
 
 const findings = [];
 let failures = 0;
@@ -370,6 +388,9 @@ check('obstáculos sólidos publicados', scenery.obstacles > 40, `${scenery.obst
 // es el orden del oráculo envuelto desde el id inicial; cada insignia debe
 // igualar la del oráculo para el id actual.
 const trackOracle = await page.evaluate(() => window.__sim.tracks());
+const trailEntry = trackOracle.find((t) => t.id === 'cocora');
+check('Cocora: el mundo no se construye en el arranque',
+  await page.evaluate(() => window.__sim.world().trailGroup === null));
 const oracleIds = trackOracle.map((t) => t.id);
 const oracleBadges = new Map(trackOracle.map((t) => [t.id, t.badge]));
 const rotationStart = await page.evaluate(() => window.__sim.trackId());
@@ -388,6 +409,7 @@ for (let i = 0; i < trackOracle.length; i++) {
     badge: document.getElementById('track-badge')?.textContent ?? '?',
     near: window.__sim.scenery.countNear(
       window.__sim.vehicle.position.x, window.__sim.vehicle.position.z, 45),
+    trailMarkers: window.__sim.world().trailMarkers,
   })));
 }
 const seenIds = seenTracks.map((t) => t.mode).join(',');
@@ -399,9 +421,12 @@ check('cada circuito trae su insignia del oráculo',
   seenTracks.every((t) => t.badge === oracleBadges.get(t.mode)),
   seenTracks.map((t) => t.badge).join(' | '));
 // Ninguna salida en un vacío: el trazado más ralo por diseño marca el mínimo.
-const minNear = Math.min(...seenTracks.map((t) => t.near));
-check('puntos de referencia en cada salida', minNear > 8,
-  seenTracks.map((t) => `${t.mode}=${t.near}`).join(' '));
+const smallSpawns = seenTracks.filter((t) => t.mode !== trailEntry?.id);
+const minNear = Math.min(...smallSpawns.map((t) => t.near));
+check('puntos de referencia en cada salida del mapa pequeño', minNear > 8,
+  smallSpawns.map((t) => `${t.mode}=${t.near}`).join(' '));
+check('Cocora: siete tramos señalizados en el mundo aislado',
+  seenTracks.some((t) => t.mode === trailEntry?.id && t.trailMarkers === 7));
 
 // --- 5g. garage: V cycles through the roster exposed on __sim ---
 // Expectations derive from the live roster + sim state (R8); badge strings
@@ -652,14 +677,14 @@ const hudAids = () => page.evaluate(() => {
   };
 });
 // E2-S8 T14 (R18/R63/R69): Jimny-only controls, read from the real DOM.
-const transferUi = () => page.evaluate(() => {
+const readTransferUi = (ready) => {
   const shown = (key) => {
     const el = document.querySelector(`#params .param[data-key="${key}"]`);
     return el ? el.offsetParent !== null : false;
   };
   const badge = document.getElementById('transfer');
   const notice = document.getElementById('hud-notice');
-  return {
+  const state = {
     car: window.__sim.carId(),
     badge: badge && !badge.hidden && badge.offsetParent !== null ? badge.textContent : null,
     selector: shown('transferMode'),
@@ -671,15 +696,36 @@ const transferUi = () => page.evaluate(() => {
     notice: notice && !notice.hidden ? notice.textContent : null,
     espOff: getComputedStyle(document.getElementById('aid-espoff')).visibility,
   };
-});
-const switchCar = async (id) => {
-  const n = await page.evaluate(() => window.__sim.roster().length);
-  for (let i = 0; i < n && (await page.evaluate(() => window.__sim.carId())) !== id; i++) {
-    await page.keyboard.press('v');
-    await page.waitForTimeout(1500);
+  if (ready?.freshNotice && state.notice === null) return false;
+  if (ready?.mode !== undefined && (state.mode !== ready.mode || state.badge !== ready.badge)) return false;
+  if (ready?.espOff !== undefined && state.espOff !== ready.espOff) return false;
+  if (ready?.selectorValue !== undefined && state.selectorValue !== ready.selectorValue) return false;
+  return state;
+};
+const transferUi = () => page.evaluate(readTransferUi);
+const transferTimeout = 15000;
+const waitForTransferUi = async (ready) => {
+  const snapshot = await page.waitForFunction(readTransferUi, ready, { timeout: transferTimeout });
+  try {
+    return await snapshot.jsonValue();
+  } finally {
+    await snapshot.dispose();
   }
-  await page.waitForFunction((want) => window.__sim.carId() === want, id, { timeout: 15000 }).catch(() => undefined);
-  await page.waitForTimeout(800);
+};
+const switchCar = async (id) => {
+  const roster = await page.evaluate(() => window.__sim.roster());
+  let current = await page.evaluate(() => window.__sim.carId());
+  for (let i = 0; i < roster.length; i++) {
+    // Car ID changes before the async visual swap and its final respawn.
+    await page.waitForFunction((want) => window.__sim.carVisual.carId === want,
+      current, { timeout: transferTimeout });
+    if (current === id) return;
+    const next = roster[(roster.indexOf(current) + 1) % roster.length];
+    await page.keyboard.press('v');
+    await page.waitForFunction((want) => window.__sim.carId() === want, next, { timeout: transferTimeout });
+    current = next;
+  }
+  throw new Error(`Could not select car ${id}`);
 };
 await page.keyboard.press('r');
 for (const id of ['sport', 'offroad']) {
@@ -741,57 +787,74 @@ await switchCar('jimny');
     u.hdc && u.abs && u.tcs && u.esp && !u.driveBias, JSON.stringify(u));
   const on = await page.evaluate(() => ['aidAbs', 'aidTcs', 'aidEsp', 'aidHdc'].map((k) => window.__sim.params.get(k)));
   check('jimny: ABS, TC y ESP activados por defecto; HDC desactivado (R45)', on.join(',') === '1,1,1,0', on.join(','));
-  // Scripted speeds: the request reads the body speed, so set it and press L.
-  const atSpeed = async (kmh) => {
-    await page.evaluate((v) => {
-      const sim = window.__sim;
-      sim.vehicle.reset();
-      const q = sim.vehicle.quaternion;
-      const fx = 2 * (q.x * q.z + q.w * q.y);
-      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
-      sim.vehicle.velocity.set(fx * v, 0, fz * v);
-    }, kmh / 3.6);
+  // Pause physics, not input or rendering: the exact scripted speed then survives
+  // until the frame that consumes L, even under slow software rendering.
+  const setPaused = async (want) => {
+    if ((await page.evaluate(() => window.__sim.paused())) !== want) await page.keyboard.press('p');
+    await page.waitForFunction((paused) => window.__sim.paused() === paused, want, { timeout: transferTimeout });
+  };
+  const wasPaused = await page.evaluate(() => window.__sim.paused());
+  await setPaused(true);
+  const seedSpeed = async (kmh) => {
+    await page.evaluate((v) => window.__sim.vehicle.velocity.set(0, 0, v), kmh / 3.6);
+    await page.waitForFunction((want) => Math.abs(window.__sim.vehicle.velocity.length() * 3.6 - want) < 1e-6,
+      kmh, { timeout: transferTimeout });
+  };
+  const stopped = () => page.waitForFunction(() => window.__sim.vehicle.velocity.length() < 0.2,
+    undefined, { timeout: transferTimeout });
+  const observeShift = async (ready) => {
+    await page.waitForFunction((mode) => window.__sim.vehicle.transferMode === mode,
+      ready.mode, { timeout: transferTimeout });
+    // The HUD gets transfer and aid telemetry from the next physics step.
+    await setPaused(false);
+    return waitForTransferUi(ready);
+  };
+  const shiftWithL = async (ready) => {
     await page.keyboard.press('l');
-    await page.waitForTimeout(250);
-    return transferUi();
+    return observeShift(ready);
   };
-  const stopped = async () => {
-    await page.keyboard.press('r');
-    await page.waitForFunction(() => window.__sim.vehicle.velocity.length() < 0.2, null, { timeout: 8000 })
-      .catch(() => undefined);
+  const rejectL = async (kmh) => {
+    // Read the first freshly visible notice in the polling frame, not after a
+    // fixed delay or from an earlier refusal. Assert its exact text below.
+    await page.locator('#hud-notice').waitFor({ state: 'hidden', timeout: transferTimeout });
+    await seedSpeed(kmh);
+    const [state] = await Promise.all([waitForTransferUi({ freshNotice: true }), page.keyboard.press('l')]);
+    return state;
   };
-  const r15 = await atSpeed(110);
+  const r15 = await rejectL(110);
   check('jimny: 2H→4H a 110 km/h rechazado con el aviso de R15',
     r15.mode === 0 && r15.badge === '2H' && r15.notice === 'Reduce a menos de 100 km/h para cambiar la tracción',
     `modo=${r15.badge} aviso=«${r15.notice}»`);
   await page.screenshot({ path: `${OUT}/09c-jimny-notice.png` });
-  const to4h = await atSpeed(60);
+  await seedSpeed(60);
+  const to4h = await shiftWithL({ mode: 1, badge: '4H' });
   check('jimny: 2H→4H en marcha por debajo de 100 km/h (R15)', to4h.mode === 1 && to4h.badge === '4H',
     `modo=${to4h.badge}`);
-  const r16 = await atSpeed(30);
+  await setPaused(true);
+  const r16 = await rejectL(30);
   check('jimny: 4H→4L en marcha rechazado con el aviso de R16',
     r16.mode === 1 && r16.notice === 'Detén el vehículo para engranar o soltar la reductora (4L)',
     `modo=${r16.badge} aviso=«${r16.notice}»`);
+  await page.keyboard.press('r');
   await stopped();
-  await page.keyboard.press('l');
-  await page.waitForTimeout(400);
-  const low = await transferUi();
+  const low = await shiftWithL({ mode: 2, badge: '4L', selectorValue: '2', espOff: 'visible' });
   check('jimny: 4L parado; selector, indicador y «ESP OFF» lo reflejan (R16/R18/R46)',
     low.mode === 2 && low.badge === '4L' && low.selectorValue === '2' && low.espOff === 'visible', JSON.stringify(low));
+  // Seed a nonzero speed so the stopped predicate proves that R really ran.
+  await setPaused(true);
+  await seedSpeed(30);
   await page.keyboard.press('r');
-  await page.waitForTimeout(400);
+  await stopped();
   const kept = await transferUi();
   check('jimny: reiniciar (R) conserva la tracción (R19)', kept.mode === 2 && kept.badge === '4L', `modo=${kept.badge}`);
   await page.screenshot({ path: `${OUT}/09d-jimny-4l.png` });
   // Panel selector: routed through requestTransfer (back to 2H while stopped).
-  await stopped();
-  await page.selectOption('#params .param[data-key="transferMode"] select', '0').catch(() => undefined);
-  await page.waitForTimeout(300);
-  const viaPanel = await transferUi();
+  await page.selectOption('#params .param[data-key="transferMode"] select', '0', { timeout: transferTimeout });
+  const viaPanel = await observeShift({ mode: 0, badge: '2H', espOff: 'hidden' });
   check('jimny: el selector «Tracción» del panel cambia el modo (R17)',
     viaPanel.mode === 0 && viaPanel.badge === '2H' && viaPanel.espOff === 'hidden', JSON.stringify(viaPanel));
-  await page.keyboard.press('l');
-  await page.waitForTimeout(300);
+  await shiftWithL({ mode: 1, badge: '4H' });
+  await setPaused(wasPaused);
 }
 // E2-S8 T12 (R57): offline spectral probe of each car's synth chain at 3000 rpm.
 {
@@ -820,6 +883,164 @@ await switchCar('jimny');
     `antes=${before} ahora=${back.badge}`);
 }
 
+// E2-S12 T4: exercise the menu, closed/open map, delegates, reset and re-entry.
+{
+  const menuForWorld = async () => {
+    if (!await page.locator('#menu').isVisible()) await page.keyboard.press('m');
+    await page.locator('#menu').waitFor({ state: 'visible' });
+  };
+  const select = async (id) => {
+    await menuForWorld();
+    await page.locator(`#menu [data-track="${id}"]`).click();
+    await page.waitForFunction((expected) => window.__sim.trackId() === expected, id);
+    await page.locator('#btn-drive').click();
+  };
+  const snap = () => page.evaluate(() => {
+    const sim = window.__sim;
+    const p = sim.vehicle.position;
+    return {
+      ...sim.world(), track: sim.trackId(), far: sim.camera.far, mode4wd: sim.vehicle.transferMode,
+      x: p.x, z: p.z, cameraDistance: sim.camera.position.distanceTo(p), openMap: sim.minimap.openRoute,
+      clock: document.getElementById('lap-time').textContent,
+      lapHidden: document.getElementById('lap-hud').hidden, hudHidden: document.getElementById('trial-hud').hidden,
+      warnHidden: document.getElementById('race-warn').hidden, rough: sim.params.get('roughness'),
+    };
+  });
+  await menuForWorld();
+  const oldMenuEntry = await page.locator('#menu [data-track="stadium"]').count();
+  const card = await page.locator('#menu [data-track="cocora"]').innerText();
+  check('Cocora: reemplaza al Estadio y se anuncia como prueba de habilidad',
+    !!trailEntry && !oracleIds.includes('stadium') && oldMenuEntry === 0 && card.includes('Prueba de habilidad')
+    && card.includes('Trocha del Cocora'), card.replaceAll('\n', ' · '));
+  await select('monaco');
+  const smallBefore = await snap();
+  await menuForWorld();
+  const nextRoughness = await page.evaluate(() => {
+    const store = window.__sim.params;
+    const value = store.get('roughness') === 1.35 ? 0.85 : 1.35;
+    store.set('roughness', value);
+    // In one browser task: the pending timer cannot execute before selection.
+    document.querySelector('#menu [data-track="cocora"]').click();
+    return value;
+  });
+  await page.waitForFunction(() => window.__sim.trackId() === 'cocora');
+  await page.locator('#btn-drive').click();
+  await page.waitForFunction((old) => window.__sim.world().smallMesh !== old, smallBefore.smallMesh);
+  const entered = await snap();
+  const initialCalls = await renderedFrame(page);
+  check('Cocora desktop: fog and full quality active with the Jimny', await page.evaluate(() => window.__sim.carVisual.carId) === 'jimny'
+    && entered.trailScenery?.shafts && !entered.trailScenery.reduced && entered.trailScenery.instances > 600
+    && entered.shadows && entered.contours && entered.dpr === smallBefore.dpr && entered.fog > smallBefore.fog && entered.fogColor !== smallBefore.fogColor,
+    `instances=${entered.trailScenery?.instances}; shafts=${entered.trailScenery?.shafts}; shadows=${entered.shadows}; DPR=${entered.dpr}`);
+  check('Cocora: selección atómica; el refresco diferido no muestra terreno ajeno',
+    entered.mode === 'cocora' && entered.visible.join() === 'cocora' && entered.trailSampler && entered.bound === 110
+    && entered.far === 350 && entered.smallMesh !== smallBefore.smallMesh && entered.rough === nextRoughness
+    && Math.abs(entered.x) < 0.08 && Math.abs(entered.z + 92) < 0.08 && entered.cameraDistance < 32,
+    `mundos=${entered.visible} · límite=${entered.bound} · cámara=${entered.far} m · inicio=(${entered.x.toFixed(2)}, ${entered.z.toFixed(2)})`);
+  const shift = async (mode) => {
+    await page.waitForFunction(() => window.__sim.vehicle.velocity.length() < 0.12);
+    await page.keyboard.press('l');
+    await page.waitForFunction((expected) => window.__sim.vehicle.transferMode === expected, mode);
+  };
+  await page.keyboard.down('Space');
+  try {
+    await shift(1);
+    await shift(2);
+  } finally { await page.keyboard.up('Space'); }
+  await page.keyboard.down('w');
+  try {
+    await page.waitForFunction((z) => window.__sim.vehicle.position.z > z + 6, entered.z, { timeout: 18000 });
+  } finally { await page.keyboard.up('w'); }
+  const driven = await snap();
+  const gatePaint = await page.evaluate(() => {
+    const canvas = document.getElementById('minimap');
+    const rgb = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 0; i < rgb.length; i += 4) if (rgb[i] === 255 && rgb[i + 1] === 196 && rgb[i + 2] === 77 && rgb[i + 3] === 255) return true;
+    return false;
+  });
+  check('Cocora: avanza con W en 4L, minimapa abierto con puerta, HUD sin cronómetro',
+    driven.z - entered.z > 6 && driven.mode4wd === 2 && driven.openMap && gatePaint && !driven.hudHidden
+    && driven.lapHidden && driven.warnHidden && driven.clock === entered.clock && driven.trial.resets === 0,
+    `${(driven.z - entered.z).toFixed(2)} m · mapa abierto=${driven.openMap} · puerta=${gatePaint} · cronómetro oculto=${driven.lapHidden}`);
+  const hudOverlap = await page.evaluate(() => {
+    const hud = document.getElementById('trial-hud').getBoundingClientRect();
+    return ['help', 'telemetry-panel', 'panel', 'minimap'].filter((id) => {
+      const r = document.getElementById(id).getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.left < hud.right && r.right > hud.left && r.top < hud.bottom && r.bottom > hud.top;
+    });
+  });
+  check('Cocora: el HUD de la prueba no queda cubierto en escritorio', hudOverlap.length === 0,
+    `solapes=${hudOverlap.length}`);
+  await mkdir(COCORA_SHOTS, { recursive: true });
+  const desktopShot = join(COCORA_SHOTS, 'cocora-desktop.png');
+  await page.screenshot({ path: desktopShot });
+  console.log(`  Captura Cocora: ${desktopShot}`);
+
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.__sim.world().trial?.resets === 1);
+  await page.locator('#btn-reset').click();
+  await page.waitForFunction(() => window.__sim.world().trial?.resets === 2);
+  const reset = await snap();
+  check('Cocora: R y panel reinician una vez cada uno, conservando 4L',
+    reset.mode4wd === 2 && reset.trial.resets === 2 && reset.trial.points === 0 && Math.abs(reset.z + 92) < 0.08,
+    `reinicios=${reset.trial.resets} · z=${reset.z.toFixed(2)}`);
+  await switchCar('sport');
+  const sport = await snap();
+  await switchCar('jimny');
+  const jimny = await snap();
+  check('Cocora: al cambiar de coche vuelve al inicio con prueba nueva y tracción 2H',
+    [sport, jimny].every((s) => s.trial.resets === 0 && Math.abs(s.z + 92) < 0.08 && s.mode4wd === 0));
+  // Fault injection verifies both runtime respawn hooks. It is not a trial replay.
+  await page.evaluate(() => { window.__sim.vehicle.position.y = -300; });
+  await page.waitForFunction(() => window.__sim.world().trial?.resets === 1);
+  await page.evaluate(() => { window.__sim.vehicle.velocity.x = NaN; });
+  await page.waitForFunction(() => window.__sim.world().trial?.resets === 2);
+  check('Cocora: caída y estado no finito cuentan un reinicio cada uno',
+    (await snap()).trial.resets === 2);
+
+  let repeated = true, qualityRestored = true;
+  const revisitCalls = [];
+  let trailGroup = entered.trailGroup;
+  for (let i = 0; i < 2; i++) {
+    await select('nurburgring');
+    const ring = await snap();
+    await select('monaco');
+    const small = await snap();
+    repeated &&= ring.visible.join() === 'ring' && ring.far === 6000 && ring.bound === 3900 && ring.fog === 0.0006
+      && small.visible.join() === 'small' && small.far === 1200 && small.bound === 148 && small.fog === 0.0015
+      && [ring, small].every((s) => !s.trial && !s.trailSampler && !s.openMap && !s.lapHidden && s.hudHidden && s.shadows)
+      && ring.trailQueries === small.trailQueries;
+    await select('cocora');
+    const visit = await snap();
+    repeated &&= visit.visible.join() === 'cocora' && visit.trailGroup === trailGroup && visit.trailMeshes === entered.trailMeshes
+      && visit.trial.resets === 0 && visit.openMap && visit.lapHidden;
+    trailGroup = visit.trailGroup;
+    qualityRestored &&= [ring, small].every((s) => s.dpr === smallBefore.dpr && s.shadows === smallBefore.shadows
+      && s.fogColor === smallBefore.fogColor)
+      && JSON.stringify(visit.trailScenery) === JSON.stringify(entered.trailScenery);
+    revisitCalls.push(await renderedFrame(page));
+  }
+  const views = await reviewCocora(page, check, COCORA_SHOTS);
+  const desktopCounts = [initialCalls, driven.drawCalls, ...revisitCalls, ...views];
+  check('Cocora desktop: Jimny draw calls including shadows stay within 180 on first and repeat visits',
+    desktopCounts.every((calls) => calls > 0 && calls <= 180),
+    `first/drive=${initialCalls}/${driven.drawCalls}; revisits=${revisitCalls.join('/')}; staged views=${views.join('/')}; max=${Math.max(...desktopCounts)}/180`);
+  check('Cocora desktop: normal fog, shadows and DPR restored on ring and small worlds', qualityRestored);
+  const saturated = await reviewCocoraEffects(page, check, COCORA_SHOTS, false);
+  await select('monaco');
+  const off = await snap();
+  await renderedFrame(page);
+  const stillOff = await snap();
+  await select('cocora');
+  const revisit = await snap();
+  check('Cocora desktop: world exit clears marks and detaches mud; the retained world does not tick effects',
+    emptyEffects(off) && off.trailEffects.waterPhase === stillOff.trailEffects.waterPhase
+    && off.trailEffects.frames === stillOff.trailEffects.frames && emptyEffects(revisit, true) && reusedEffects(saturated, revisit));
+  await select('monaco');
+  check('Cocora: pequeño → trocha → anillo → pequeño, dos ciclos sin fugas', repeated,
+    `mismo grupo=${trailGroup === entered.trailGroup} · ${entered.trailMeshes} nodos reutilizados`);
+}
+
 // --- 6. sin errores de consola ni de página ---
 const errors = findings.filter((f) => f.level === 'error');
 check('sin errores de consola ni de página', errors.length === 0,
@@ -846,4 +1067,5 @@ console.log(`Capturas guardadas en ${OUT}/`);
 console.log(failures === 0 ? '✅ LANZAMIENTO VALIDADO' : `❌ ${failures} COMPROBACIÓN(ES) FALLAN`);
 
 await browser.close();
-process.exit(failures === 0 ? 0 : 1);
+await server?.close();
+process.exitCode = failures === 0 ? 0 : 1;

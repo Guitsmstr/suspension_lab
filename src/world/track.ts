@@ -35,15 +35,18 @@
 import * as THREE from 'three';
 import type { Terrain } from './terrain';
 import type { Vehicle } from '../vehicle/vehicle';
+import { COCORA_TRACK, COCORA_TRACK_ID } from './cocora/route';
 import { NURBURGRING_DEF } from './ring/ringDef';
 
-export type TrackId = 'monaco' | 'interlagos' | 'baja' | 'stadium' | 'nurburgring';
+export const SMALL_ROAD_IDS = ['monaco', 'interlagos', 'baja'] as const;
+type ClosedTrackId = typeof SMALL_ROAD_IDS[number] | 'nurburgring';
+export type TrackId = ClosedTrackId | typeof COCORA_TRACK_ID;
 /** Alias histórico: antes solo había dos modos (asfalto/tierra). */
 export type TrackMode = TrackId;
 export type TrackSurface = 'asfalto' | 'tierra';
 
 export interface TrackDef {
-  id: TrackId;
+  id: ClosedTrackId | 'stadium';
   /** Nombre del trazado (se muestra en el HUD y el menú). */
   name: string;
   surface: TrackSurface;
@@ -54,7 +57,7 @@ export interface TrackDef {
   /** Insignia completa para el HUD. */
   badge: string;
   /** Puntos de paso [x, z]; curva cerrada suavizada. */
-  points: Array<[number, number]>;
+  points: ReadonlyArray<readonly [number, number]>;
   /** Ancho de la calzada [m]. */
   width: number;
   /** Longitud exacta [m], si se conoce mejor que la curva (p. ej. el anillo 1:1 horneado). */
@@ -65,7 +68,8 @@ export interface TrackDef {
   edgeLines: boolean;
 }
 
-export const TRACKS: Record<TrackId, TrackDef> = {
+export const TRACKS: Record<ClosedTrackId, TrackDef> & { cocora: typeof COCORA_TRACK } = {
+  cocora: COCORA_TRACK,
   nurburgring: NURBURGRING_DEF,
   monaco: {
     id: 'monaco',
@@ -335,38 +339,37 @@ export const TRACKS: Record<TrackId, TrackDef> = {
     width: 6,
     edgeLines: false,
   },
-  stadium: {
-    id: 'stadium',
-    name: 'Estadio Rallycross',
-    surface: 'tierra',
-    inspiration: 'Rallycross / Stadium Super Trucks',
-    description: 'Técnico centro-oeste: horquilla y esses sin respiro.',
-    badge: '🏜 Estadio Rallycross · tierra',
-    points: [
-      [-15, 22], // salida
-      [15, 26],
-      [31, 46], // esses
-      [21, 70],
-      [-9, 76], // horquilla alta
-      [-39, 66],
-      [-59, 46],
-      [-65, 16], // bajada oeste
-      [-49, -4],
-      [-25, -8], // (a la meta)
-    ],
-    width: 5.5,
-    edgeLines: false,
-  },
 };
 
-export const TRACK_ORDER: TrackId[] = ['monaco', 'interlagos', 'baja', 'stadium'];
+// Preserve the final shared-world footprint, including authoring order. This
+// road is intentionally absent from selection, spawn and visible road meshes.
+const LEGACY_STADIUM: Readonly<TrackDef> = Object.freeze({
+  id: 'stadium',
+  name: 'Estadio Rallycross',
+  surface: 'tierra',
+  inspiration: 'Rallycross / Stadium Super Trucks',
+  description: 'Técnico centro-oeste: horquilla y esses sin respiro.',
+  badge: '🏜 Estadio Rallycross · tierra',
+  points: Object.freeze(([
+    [-15, 22], [15, 26], [31, 46], [21, 70], [-9, 76],
+    [-39, 66], [-59, 46], [-65, 16], [-49, -4], [-25, -8],
+  ] as const).map((p) => Object.freeze(p))),
+  width: 5.5,
+  edgeLines: false,
+});
+const LEGACY_SHARED_ROADS = Object.freeze([...SMALL_ROAD_IDS.map((id) => TRACKS[id]), LEGACY_STADIUM]);
+
+/** Compatibility oracle for overlapping shared-world roads, not selectable tracks. */
+export function legacySharedRoads(): readonly Readonly<TrackDef>[] { return LEGACY_SHARED_ROADS; }
+
+export const TRACK_ORDER: readonly TrackId[] = [...SMALL_ROAD_IDS, COCORA_TRACK_ID];
 /**
  * El Nürburgring 1:1 vive fuera del mundo pequeño (ver `src/world/ring/`):
  * no entra en TRACK_ORDER (esculpido, superficies y decoración del mapa de
  * 320 m no lo tocan) y la tecla T solo rota los cuatro trazados clásicos.
  * Se entra desde su sección del menú.
  */
-export const RING_TRACK_ID: TrackId = 'nurburgring';
+export const RING_TRACK_ID = 'nurburgring';
 
 /** Semiextensión del muro invisible [m]; el terreno mide 320 m de lado. */
 export const TRACK_BOUND = 148;
@@ -441,7 +444,8 @@ export function trackSpawn(def: TrackDef): { x: number; z: number; yaw: number }
 }
 
 /** Longitud del eje del trazado [m] (para la ficha del menú). */
-export function trackLength(def: TrackDef): number {
+export function trackLength(def: TrackDef | typeof COCORA_TRACK): number {
+  if (!('points' in def)) return def.lengthMeters;
   if (def.lengthMeters !== undefined) return def.lengthMeters;
   return trackCurve(def).getLength();
 }
@@ -914,7 +918,7 @@ export interface TrackCarve {
 export function makeTrackCarve(terrain: Terrain): TrackCarve {
   // Se usa la misma `buildRoadGrid` que la malla de la calzada: esculpido y
   // cinta comparten superficie por construcción.
-  const grids = TRACK_ORDER.map((id) => buildRoadGrid(TRACKS[id], terrain, ROAD_LIFT));
+  const grids = LEGACY_SHARED_ROADS.map((def) => buildRoadGrid(def, terrain, ROAD_LIFT));
 
   // Índice de segmentos por celda: cada consulta solo mira las calzadas cercanas.
   const CELL = 4;
@@ -1029,8 +1033,7 @@ export function makeTrackCarve(terrain: Terrain): TrackCarve {
  */
 export function routeKeepOut(): Array<{ x: number; z: number; r: number }> {
   const out: Array<{ x: number; z: number; r: number }> = [];
-  for (const id of TRACK_ORDER) {
-    const def = TRACKS[id];
+  for (const def of LEGACY_SHARED_ROADS) {
     const curve = trackCurve(def);
     const n = Math.min(220, Math.max(60, Math.ceil(curve.getLength() / 6)));
     const pts = curve.getSpacedPoints(n).slice(0, n);
@@ -1060,8 +1063,7 @@ let cachedSamples: TrackSample[] | null = null;
 export function trackSurfaceSamples(): TrackSample[] {
   if (!cachedSamples) {
     cachedSamples = [];
-    for (const id of TRACK_ORDER) {
-      const def = TRACKS[id];
+    for (const def of LEGACY_SHARED_ROADS) {
       const curve = trackCurve(def);
       const n = Math.min(440, Math.max(120, Math.ceil(curve.getLength() / 2)));
       const pts = curve.getSpacedPoints(n).slice(0, n);

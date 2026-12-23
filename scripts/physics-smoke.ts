@@ -19,16 +19,17 @@ import { Terrain } from '../src/world/terrain';
 import { ObstacleField } from '../src/world/obstacles';
 import {
   TRACKS,
-  TRACK_ORDER,
+  SMALL_ROAD_IDS,
   TRACK_BOUND,
   buildTrack,
   enforceTrackBounds,
+  legacySharedRoads,
   makeTrackCarve,
   trackCenterline,
   trackLength,
   trackSpawn,
   trackSurfaceSamples,
-  type TrackId,
+  type TrackDef,
 } from '../src/world/track';
 import { rideMetrics, FRONT_KINEMATICS, REAR_KINEMATICS } from '../src/vehicle/suspension';
 import { LOOP_LENGTH, RING_STEP, ROAD_HALF, curvatureAt, stationPos, tangentAt } from '../src/world/ring/centerline';
@@ -48,6 +49,13 @@ import { ENGINE_LOOPS } from '../src/audio/gameAudio';
 import { runZeroAllocWorkload, runKwidAidsWorkload, runKwidGauntlet, makeKwidVehicle, newKwidCov } from './zero-alloc-workload';
 import { makeJimnyVehicle, newJimnyCoverage, runJimnyGauntlet, runJimnyWorkload } from './zero-alloc-workload';
 import { RaceDirector, tenthKey, fmtTime } from '../src/world/race';
+import { RETAINED_WORLD } from './fixtures/e2s12-retained-world';
+import { runRetainedWorldParity, type D9Workload } from './retained-world-parity';
+import { runCocoraPhysics } from './cocora-physics';
+import { runCocoraTrial } from './cocora-trial';
+import { checkCocoraMesh } from './cocora-mesh';
+import { checkCocoraScenery } from './cocora-scenery';
+import { routePoint } from '../src/world/cocora/route';
 
 // El script se ejecuta con node, fuera del navegador
 declare const process: { exit(code: number): never; cwd(): string; argv: string[] };
@@ -694,7 +702,7 @@ scenario('El mapa está cerrado (muro invisible)', (_p, _t, v) => {
 
 scenario('Las calzadas ciñen el terreno y caben en el mapa', (_p, terrain, _v) => {
   void _v;
-  for (const id of TRACK_ORDER) {
+  for (const id of SMALL_ROAD_IDS) {
     const def = TRACKS[id];
     const handle = buildTrack(def, terrain);
     let verts = 0;
@@ -801,18 +809,18 @@ scenario('El terreno esculpido nunca asoma por las calzadas', (p, terrain, _v) =
     p.set('roughness', r);
     const carve = makeTrackCarve(terrain);
     // Ejes para detectar cruces entre calzadas (no dependen de la rugosidad).
-    const axes = new Map<TrackId, Array<{ x: number; z: number }>>();
-    for (const id of TRACK_ORDER) axes.set(id, trackCenterline(TRACKS[id], 600));
+    const legacyRoads = legacySharedRoads();
+    const axes = new Map(legacyRoads.map((road) => [road.id, trackCenterline(road, 600)]));
     // ¿El punto cae dentro de la cinta de OTRO trazado? Ahí hay carretera
     // sobre carretera (sin puentes en el juego): la malla sirve a la más
     // alta y la garantía de "hierba por debajo" solo aplica a la cinta
     // superior, que sí tapa. Se excluyen esos puntos (+1 m por el paso del
     // muestreo del eje); fuera de los cruces la garantía sigue intacta.
-    const underOtherRoad = (id: TrackId, x: number, z: number): boolean => {
-      for (const id2 of TRACK_ORDER) {
-        if (id2 === id) continue;
-        const hw2 = TRACKS[id2].width / 2 + 1;
-        const cl = axes.get(id2) as Array<{ x: number; z: number }>;
+    const underOtherRoad = (id: TrackDef['id'], x: number, z: number): boolean => {
+      for (const other of legacyRoads) {
+        if (other.id === id) continue;
+        const hw2 = other.width / 2 + 1;
+        const cl = axes.get(other.id)!;
         for (let k = 0; k < cl.length; k += 2) {
           const dx = x - cl[k].x;
           const dz = z - cl[k].z;
@@ -825,8 +833,8 @@ scenario('El terreno esculpido nunca asoma por las calzadas', (p, terrain, _v) =
     let minGapAt = '';
     let maxLipNormal = 0;
     let maxLipWhoops = 0;
-    for (const id of TRACK_ORDER) {
-      const def = TRACKS[id];
+    for (const def of legacyRoads) {
+      const id = def.id;
       const hw = def.width / 2;
       const center = trackCenterline(def, Math.round(trackLength(def) / 2));
       const n = center.length;
@@ -1877,9 +1885,12 @@ console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
   let totalEvals = 0;
   let measured = 0;
   let breaches = 0;
-  const drive = (x: number, z: number, yaw: number, seconds: number, input: Input | ((t: number) => Input)): void => {
+  const drive = (x: number, z: number, yaw: number, seconds: number, input: Input | ((t: number) => Input)): D9Workload => {
     v.setSpawn(x, z, yaw);
     const n = Math.round(seconds / DT);
+    const startEvals = index.evals;
+    const startQueries = index.queries;
+    let peak = 0;
     for (let i = 0; i < n; i++) {
       const e0 = index.evals;
       const q0 = index.queries;
@@ -1894,16 +1905,19 @@ console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
       if (slots > maxQueries) maxQueries = slots;
       if (slots < minQueries) minQueries = slots;
       if (used > budget) breaches++;
+      if (used > peak) peak = used;
     }
+    return { spawn: { x, z, yaw }, steps: n, evals: index.evals - startEvals, queries: index.queries - startQueries, peak };
   };
   const monaco = trackSpawn(TRACKS.monaco);
   const baja = trackSpawn(TRACKS.baja);
   const interlagos = trackSpawn(TRACKS.interlagos);
-  const stadium = trackSpawn(TRACKS.stadium);
+  const want = RETAINED_WORLD.d9;
+  const stadium = want.spawn;
   drive(monaco.x, monaco.z, monaco.yaw, 3, { ...NO_INPUT, throttle: 0.6 });
   drive(baja.x, baja.z, baja.yaw, 3, { ...NO_INPUT, throttle: 0.6 });
   drive(interlagos.x, interlagos.z, interlagos.yaw, 3, (t) => ({ ...NO_INPUT, throttle: 0.5, steer: Math.sin(t * 0.8) * 0.3 }));
-  drive(stadium.x, stadium.z, stadium.yaw, 2, { ...NO_INPUT, throttle: 0.5 });
+  const stadiumD9 = drive(stadium.x, stadium.z, stadium.yaw, 2, { ...NO_INPUT, throttle: 0.5 });
   drive(GRASS_X, GRASS_Z, 0, 3, { ...NO_INPUT, throttle: 0.7 });
   drive(0, 0, 0, 2, { ...NO_INPUT, throttle: 0.5 });
   drive(-34, -16, Math.PI / 2, 2, { ...NO_INPUT, throttle: 0.35 });
@@ -1914,6 +1928,9 @@ console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
     `min=${minQueries} max=${maxQueries} slot queries/substep; 0 means the index is bypassed, 9+ a wiring revert`);
   check('legacy baseline exceeds budget (test has teeth)', before > budget,
     `before=${before} vs budget=${budget}`);
+  check('E2-S12 pinned legacy Stadium D9 workload matches original counters',
+    JSON.stringify(stadiumD9) === JSON.stringify(want),
+    `${stadiumD9.steps} substeps, ${stadiumD9.evals} candidate visits, ${stadiumD9.queries} queries, peak ${stadiumD9.peak}/substep`);
   // R5: a moved car observes the new surface next substep (no stale memo).
   v.setSpawn(monaco.x, monaco.z, monaco.yaw);
   run(v, 1, NO_INPUT);
@@ -4743,6 +4760,28 @@ if (E2S8_CAPTURE !== null && E2S8_CAPTURED_HASHES !== null) {
   check('every K line identical to the snapshot', want.length > 0 && diffs.length === 0,
     `${K_LINES.length}/${want.length} lines${diffs.length > 0 ? `; first diff ${diffs[0]}` : ''}`);
 }
+
+// Run after the legacy heap and timing checks; scenery loading is cold and asynchronous.
+console.log('\n▶ E2-S12: isolated Cocora materials and terrain');
+const cocora = runCocoraPhysics(check);
+console.log('\n▶ E2-S12: fixed-step Cocora trial');
+runCocoraTrial(cocora, check);
+checkCocoraMesh(cocora, check);
+checkCocoraScenery(cocora, check);
+const trailObstacles = new ObstacleField();
+const ford = routePoint(165, 0, { x: 0, z: 0, yaw: 0, halfWidth: 0 });
+console.log('\n▶ E2-S12: retained-world compatibility');
+await runRetainedWorldParity(check, (v, terrain, obstacles) => {
+  terrain.selectCocora(cocora);
+  obstacles.cocora = trailObstacles;
+  v.setSpawn(ford.x, ford.z, ford.yaw);
+  const queries = cocora.queries;
+  for (let i = 0; i < 240; i++) v.step(DT, NO_INPUT);
+  const visited = cocora.queries - queries === 240 * 5 && v.trailWheels.some((w) => w.immersion > 0);
+  terrain.selectCocora(null);
+  obstacles.cocora = undefined;
+  return visited;
+});
 
 console.log(`\n${failures === 0 ? '✅ TODAS LAS PRUEBAS PASAN' : `❌ ${failures} PRUEBA(S) FALLAN`}`);
 process.exit(failures === 0 ? 0 : 1);

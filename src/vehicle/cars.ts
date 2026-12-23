@@ -150,6 +150,8 @@ interface CarVisualBase {
   shellChain: ShellStep[]; // external-asset attempts in order; [] = procedural-only
   /** Recolour the fitted shell's `Roof` material black (two-tone, E2-S8 §16). */
   blackRoof: boolean;
+  /** Ink outline over the shell (stylised cars); false = realistic shading only. */
+  outline: boolean;
 }
 export type CarVisualData = CarVisualBase & (
   | { bodyBuilder: Exclude<BodyBuilder, 'jimny'> }
@@ -220,6 +222,8 @@ export interface TireSpec {
   muLongScale: number;
   /** Per-surface grip multiplier on the surface μ (A/T tyres); null = none (legacy). */
   surfaceGrip: { dirt: number; grass: number } | null;
+  /** Relative mud grip in Cocora only; defaults to 1. */
+  trailMudGrip?: number;
 }
 /** Hill descent control data (E2-S8 design §6.3). */
 export interface HdcSpec {
@@ -789,6 +793,7 @@ export const CARS: Record<CarId, CarSpec> = {
         { loader: 'loadSportBody', attach: 'sport' },
       ],
       blackRoof: false,
+      outline: true,
     },
     engineLoop: null,
     engine: LEGACY_ENGINE,
@@ -861,6 +866,7 @@ export const CARS: Record<CarId, CarSpec> = {
       bodyShiftZ: 0,
       shellChain: [],
       blackRoof: false,
+      outline: true,
     },
     engineLoop: 'engine_offroad_loop',
     engine: LEGACY_ENGINE,
@@ -943,6 +949,7 @@ export const CARS: Record<CarId, CarSpec> = {
         { loader: 'loadKwidProceduralBody', attach: 'sport' },
       ],
       blackRoof: false,
+      outline: true,
     },
     engineLoop: 'engine_kwid_loop',
     engine: KWID_ENGINE,
@@ -1029,13 +1036,14 @@ export const CARS: Record<CarId, CarSpec> = {
         spareWidth: 0.195,
       },
       wheelStyle: 'steel-lugs',
-      paint: 0x475e37, // Jungle Green, the model's `Paint` sRGB (scripts/jimny_build.py, R51)
+      paint: 0x33442b, // Jungle Green, the model's `Paint` sRGB (scripts/jimny_build.py, R51)
       rimColor: 0x3a3f45,
       springLen: 0.44,
       suspHardY: 0.3,
       bodyShiftZ: 0, // the shell's arches already sit on the physical hubs
       shellChain: [{ loader: 'loadJimnyShell', attach: 'fitted' }],
       blackRoof: false, // two-tone roof decided at the functional review (R51)
+      outline: false, // realistic shell (D47)
     },
     engineLoop: 'engine_kwid_loop', // CC0 4-cylinder recording (design §7, D21)
     engine: JIMNY_ENGINE,
@@ -1044,7 +1052,7 @@ export const CARS: Record<CarId, CarSpec> = {
     // A/T (R34). Dirt 1.18 → 1.22 in T15: at vehicle level the RWD, tall Jimny
     // keeps less of its tyre μ on dirt than the Kwid (factor 1.0 would give
     // ×0.93 of the Kwid's dirt ratio), so 1.18 measured ×1.097 < the J16 ×1.10.
-    tire: { muLongScale: 1.1, surfaceGrip: { dirt: 1.22, grass: 1.22 } },
+    tire: { muLongScale: 1.1, surfaceGrip: { dirt: 1.22, grass: 1.22 }, trailMudGrip: 1.60 },
     // Kwid aids for now (own objects); the Jimny block lands in T13.
     aids: {
       abs: { ...KWID_AIDS.abs }, // Kwid R23 behaviour in every mode (R40)

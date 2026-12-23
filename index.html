@@ -566,6 +566,48 @@
         text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85);
       }
 
+      #trial-hud {
+        position: fixed;
+        top: 82px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(300px, calc(100vw - 24px));
+        padding: 10px 12px;
+        border: 1px solid var(--panel-border);
+        border-radius: 12px;
+        background: var(--panel);
+        text-align: center;
+        pointer-events: none;
+        font-variant-numeric: tabular-nums;
+      }
+
+      body:not(.touch) #trial-hud {
+        top: 142px;
+        left: clamp(128px, calc(100vw - 740px), 50%);
+        width: 232px;
+      }
+
+      #trial-section {
+        display: block;
+        font-size: 16px;
+      }
+
+      #trial-hint {
+        display: block;
+        margin: 3px 0 6px;
+        color: var(--muted);
+      }
+
+      .trial-counts {
+        display: flex;
+        justify-content: center;
+        gap: 4px 9px;
+        flex-wrap: wrap;
+        font-size: 12px;
+      }
+
+      .trial-counts span { white-space: nowrap; }
+
       #race-warn {
         position: fixed;
         top: 84px;
@@ -913,6 +955,28 @@
         width: 128px;
       }
 
+      body.touch.cocora #trial-hud {
+        top: 212px;
+        width: min(264px, calc(100vw - 24px));
+        padding: 6px 8px;
+        font-size: 11px;
+      }
+
+      body.touch.cocora #trial-section { font-size: 14px; }
+      body.touch.cocora #trial-hud .trial-counts { font-size: 11px; }
+      body.touch.cocora #panel.collapsed { min-height: 0; width: 155px; }
+      body.touch.cocora #hud-notice { top: 308px; }
+
+      @media (orientation: landscape) {
+        body.touch.cocora #trial-hud { top: 66px; }
+        body.touch.cocora #hud-notice { top: 10px; }
+      }
+
+      @media (orientation: portrait) {
+        body.touch.cocora #track-badge,
+        body.touch.cocora #car-badge { left: 12px; transform: none; }
+      }
+
       /* Panel: solo botones pequeños, sin sliders ni telemetría. */
       body.touch #panel {
         width: min(250px, calc(100vw - 24px));
@@ -1162,11 +1226,24 @@
       <div class="gear">MARCHA <b id="gear">1</b> <span id="transfer" class="transfer" hidden>2H</span> · <span id="rpm">900</span> rpm</div>
       <div class="rpm-bar"><div class="fill" id="rpm-fill"></div><div class="redline" id="rpm-redline"></div></div>
       <div class="aids" id="aids"><span id="aid-abs">ABS</span><span id="aid-tc">TC</span><span id="aid-esp">ESP</span><span id="aid-hdc">HDC</span><span id="aid-espoff">ESP OFF</span></div>
-      <div class="lap"><span id="lap-count">V0</span> · <span id="lap-time">0:00.0</span></div>
-      <div class="lap-sub">última <span id="lap-last">—</span> · mejor <span id="lap-best">—</span></div>
+      <div id="lap-hud">
+        <div class="lap"><span id="lap-count">V0</span> · <span id="lap-time">0:00.0</span></div>
+        <div class="lap-sub">última <span id="lap-last">—</span> · mejor <span id="lap-best">—</span></div>
+      </div>
       <div class="surface" id="surface">🛣 asfalto</div>
     </div>
 
+    <section id="trial-hud" aria-label="Prueba de habilidad" hidden>
+      <strong id="trial-section"></strong>
+      <span id="trial-hint"></span>
+      <div class="trial-counts">
+        <span>Tramos <b id="trial-cleared">0/7</b></span>
+        <span>Limpios <b id="trial-clean">0</b></span>
+        <span>Atascos <b id="trial-stuck">0</b></span>
+        <span>Reinicios <b id="trial-resets">0</b></span>
+        <span>Puntos <b id="trial-points">0</b></span>
+      </div>
+    </section>
     <div id="race-warn" hidden></div>
     <div id="hud-notice" role="status" aria-live="polite" hidden></div>
     <div id="countdown" hidden></div>

@@ -16,6 +16,19 @@ import { trackSurfaceSamples, type TrackSurface } from './track';
 import { sharedSurfaceIndex } from './surfaceIndex';
 
 export type SurfaceKind = 'asphalt' | 'dirt' | 'grass';
+export type TrailKind = 'mud' | 'rock' | 'gravel' | 'shallowWater';
+
+/** Opt-in trail answer. Dry queries also overwrite all fields. */
+export interface TrailSurfaceInfo {
+  kind: TrailKind;
+  mu: number;
+  rolling: number;
+  waterDrag: number;
+  depth: number;
+  groundY: number;
+}
+
+export type TrailSurfaceQuery = (x: number, z: number, out: TrailSurfaceInfo) => void;
 
 /** Factor que multiplica al μ del compuesto según la superficie. */
 export const SURFACE_MU: Record<SurfaceKind, number> = {
@@ -24,10 +37,14 @@ export const SURFACE_MU: Record<SurfaceKind, number> = {
   grass: 0.4,
 };
 
-export const SURFACE_LABEL: Record<SurfaceKind, string> = {
+export const SURFACE_LABEL: Record<SurfaceKind | TrailKind, string> = {
   asphalt: 'asfalto',
   dirt: 'tierra',
   grass: 'hierba',
+  mud: 'barro',
+  rock: 'roca',
+  gravel: 'grava',
+  shallowWater: 'agua somera',
 };
 
 /** Tramo de badenes (coherente con Terrain): tierra compactada. */

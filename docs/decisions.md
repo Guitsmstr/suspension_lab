@@ -198,6 +198,32 @@ The stakeholder asked for clearly readable JB74 side doors and tailgate plus a d
 
 The stakeholder asked for the accessories a Jimny usually carries, and chose all four offered sets: rear ladder + roof rack, snorkel, side steps + mud flaps, and a front bar with tow hooks and auxiliary lamps. The change is visual only (build script and GLB). As with D43, the stakeholder approved the spec `docs/specs/e2-s11-jimny-accessories/spec.md` and waived the design and tasks gates. The accessories must keep the visual approach (≥ 37°), breakover (≥ 28°) and departure (≥ 49°) angles, so they do not visibly clip terrain that the unchanged physics contacts clear.
 
-## D45 — Jimny rear ladder on the right side (stakeholder correction) · 2026-12-09 · accepted
+## D55 — Jimny rear ladder on the right side (stakeholder correction) · 2026-12-09 · superseded
 
 The stakeholder corrected E2-S11 R1: mount the ladder on the fixed right rear quarter (−X when looking forward from behind). Both feet stay forward of the tailgate and the rails return to the right rack perimeter. This keeps the hinges, lamps and spare clear without moving them.
+
+Recorded on `main` as D45 while the Cocora branch used the same number; renumbered at the merge of 2026-12-23. Superseded by D48: the rebuilt body carries the ladder on the right, on the tailgate hinge side.
+
+## D45 — Trocha del Cocora replaces Estadio Rallycross as an isolated trial world · 2026-12-09 · accepted
+
+The stakeholder asked for a trail where the Jimny shines as a crawler and climber, not a racer. Estadio Rallycross is replaced by "Trocha del Cocora", a Colombian coffee-region trial course with its own world. Like the ring, it has its own terrain sampler, surface index, obstacles and bounds, so retained tracks and every car keep bit-exact parity and the trail does not depend on the E2-S9 overlapping-surface bug. Baja Whoops is kept because J18 uses it. The trail has seven sections, each with automated acceptance: mud ramp, cross-axle ruts, rock garden, HDC descent, hairpins, log steps + ditch, and a ford of at most 0.30 m. It adds the surfaces mud, rock, gravel and shallow water. Scoring rewards clean passage, not time. The effects are render-only, bounded and pooled, with a reduced mobile tier. Process (efficiency, stakeholder 2026-12-09): one story with spec, design and tasks approved in a single combined gate, and six sequential tasks by one `pi` worker (`openai/gpt-6.2-sol`, thinking medium). Artifacts: `docs/specs/e2-s12-trocha-cocora/`.
+
+## D46 — Synchronize Jimny launch checks with the simulation · 2026-12-09 · accepted
+
+The launch harness pauses physics while scripting transfer-case speeds, but still sends the real keyboard and panel inputs. It waits for car activation, the observed speed or stop, and the resulting mode or fresh notice. It resumes physics after an accepted shift so the next step can publish HUD telemetry. Fixed delays could sample before the frame that consumed L, and physics could change the scripted speed before that frame. The launch check builds and serves an isolated production preview on an ephemeral loopback port unless `LAUNCH_URL` explicitly selects an existing server. The deterministic gate is unchanged.
+
+## D47 — Realistic Jimny: rebuilt shell and no ink outline · 2026-12-22 · accepted
+
+The stakeholder asked for a realistic Jimny and explicitly waived the approval gates for this change. It is visual only: no physics, contacts or gameplay change, and the provenance rules of D26 still hold (procedural, unbranded, ≤ 1.6 MB). `scripts/jimny_build.py` now cuts real window apertures with tinted alpha-blended glass over a modelled cabin, presses the body side from a cross-section, rakes the windscreen 17° (supersedes the 7° of D42), drops the front door sill line, makes the bonnet flush with the wings, and builds headlamps from a bezel, bowl, projector and clear dome. The round indicators move from the bumper ends to beside the headlamps, as on the JB74 (supersedes that part of E2-S10 R4); the bumper ends carry fog lamps. The front bar is narrower so it does not cover the headlamps. The wheels are gunmetal twin-spoke alloys instead of steel discs. The paint is darkened to #33442B because the scene exposure washed #475E37 out to pastel.
+
+`visual.outline` is new per-car data: the Jimny sets it to false and skips the ink hull and edge lines; the other cars keep them. Rejected: a downloaded or generated model (licence, topology and material zones, D26).
+
+## D48 — Jimny rear ladder on the hinge side · 2026-12-22 · accepted
+
+The stakeholder noticed that the ladder sat on the side where the tailgate opens. Photographs of the JB74 confirm that, seen from behind, the hinges are on the right and the handle on the left, and that ladders bolt next to the right-hand hinges. The ladder moves to the right and becomes the narrow type, so its rails clear the spare. This supersedes "on the left of the tailgate" in E2-S11 R1. The spare moves 8 cm towards the hinges, the gate handle becomes a recessed unit on the free side, and the rear lamps become horizontal, all as on the reference car. Visual only.
+
+## D49 — Jimny profile matched to a JB74 side photograph · 2026-12-22 · accepted
+
+The stakeholder asked for the profile to be compared with a photo. A real JB74 side view and the model were scaled by the wheelbase and overlaid. The rebuilt profile takes from it: a small quarter window between broad body-coloured pillars, wide trapezoidal flares, a 24° windscreen (supersedes the 17° of D47), a longer and lower door, vented cowl corners, the nose and tail set back from low protruding bumpers, a spare 17.5 cm lower, a wing repeater, a fuel flap and five forked-spoke alloys. The exposed front door hinges of E2-S10 R1 are removed, because the real car shows none.
+
+The low rear bumper does not meet the 49° departure limit as this repository measured it, from the contact patch (41.5°). It meets it by the tyre-tangent definition (50.0°), which is the one now used for the E2-S10 R3 and E2-S11 R3 departure limits (supersedes that part of D33). Physics contacts are unchanged, so on steep exits the visual bumper can touch terrain that the physics clears.

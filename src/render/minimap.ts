@@ -5,7 +5,10 @@
  * Sin asignaciones por fotograma (solo números): dibujar 400 segmentos a
  * 60 fps es despreciable frente a la escena 3D.
  */
+import type { TrialGate } from '../world/cocora/trialGeometry';
 import { trackCenterline, type TrackDef } from '../world/track';
+
+type MapPoint = Readonly<{ x: number; z: number }>;
 
 const MAP_W = 320; // resolución interna (ver `<canvas id="minimap">`)
 const MAP_H = 320;
@@ -23,7 +26,10 @@ function mapZ(wz: number, oz: number, s: number): number {
 
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
-  private pts: Array<{ x: number; z: number }> = [];
+  private pts: readonly MapPoint[] = [];
+  private isOpen = false;
+
+  get openRoute(): boolean { return this.isOpen; }
   private minX = 0;
   private maxX = 1;
   private minZ = 0;
@@ -39,7 +45,12 @@ export class Minimap {
   /** Recalcula el encuadre al cambiar de circuito (solo ahí asigna). */
   setTrack(def: TrackDef): void {
     const cl = trackCenterline(def, 400);
-    this.pts = cl.map((p) => ({ x: p.x, z: p.z }));
+    this.setRoute(cl.map((p) => ({ x: p.x, z: p.z })), def.width, false);
+  }
+
+  setRoute(points: readonly MapPoint[], width: number, open = true): void {
+    this.pts = points;
+    this.isOpen = open;
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -55,14 +66,14 @@ export class Minimap {
     this.maxX = maxX + pad;
     this.minZ = minZ - pad;
     this.maxZ = maxZ + pad;
-    this.roadW = def.width;
+    this.roadW = width;
   }
 
   /**
    * Dibuja trazado + coche. `hx,hz` = avance normalizado en el plano.
    * El canvas pone +z hacia abajo (norte arriba si el circuito mira a +z).
    */
-  update(x: number, z: number, hx: number, hz: number): void {
+  update(x: number, z: number, hx: number, hz: number, gate: TrialGate | null = null): void {
     const { ctx } = this;
     ctx.clearRect(0, 0, MAP_W, MAP_H);
     if (this.pts.length < 2) return;
@@ -73,11 +84,11 @@ export class Minimap {
     const ox = FRAME + (MAP_W - 2 * FRAME - bw * s) / 2 - this.minX * s;
     const oz = FRAME + (MAP_H - 2 * FRAME - bh * s) / 2 - this.minZ * s;
 
-    // Cinta del circuito (cerrada).
+    // Legacy circuit ribbons close; the trial never draws a return leg.
     ctx.beginPath();
     ctx.moveTo(mapX(this.pts[0].x, ox, s), mapZ(this.pts[0].z, oz, s));
     for (let i = 1; i < this.pts.length; i++) ctx.lineTo(mapX(this.pts[i].x, ox, s), mapZ(this.pts[i].z, oz, s));
-    ctx.closePath();
+    if (!this.isOpen) ctx.closePath();
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.strokeStyle = 'rgba(215, 224, 234, 0.8)';
@@ -89,6 +100,24 @@ export class Minimap {
     ctx.arc(mapX(this.pts[0].x, ox, s), mapZ(this.pts[0].z, oz, s), 4, 0, Math.PI * 2);
     ctx.fillStyle = '#4dd88a';
     ctx.fill();
+
+    if (this.isOpen) {
+      const finish = this.pts[this.pts.length - 1];
+      ctx.beginPath();
+      ctx.arc(mapX(finish.x, ox, s), mapZ(finish.z, oz, s), 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#f0e2ca';
+      ctx.fill();
+      if (gate) {
+        const wx = gate.tz * gate.halfWidth;
+        const wz = gate.tx * gate.halfWidth;
+        ctx.beginPath();
+        ctx.moveTo(mapX(gate.x - wx, ox, s), mapZ(gate.z + wz, oz, s));
+        ctx.lineTo(mapX(gate.x + wx, ox, s), mapZ(gate.z - wz, oz, s));
+        ctx.strokeStyle = '#ffc44d';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+    }
 
     // Coche: triángulo orientado según el avance.
     ctx.save();

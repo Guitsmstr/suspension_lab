@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import type { Obstacle, ObstacleSampler, TerrainSampler } from '../../vehicle/vehicle';
 import { ObstacleField } from '../obstacles';
+import type { CocoraTerrain } from '../cocora/terrain';
+import type { TrailSurfaceQuery } from '../surface';
 import { RingTerrain } from './ringTerrain';
 import { GroundTiles } from './groundTiles';
 import { buildRingRoad, buildRingEdgeLines, buildRingStartLine } from './roadChunks';
@@ -19,9 +21,17 @@ export class SwitchableTerrain implements TerrainSampler {
   small: TerrainSampler | null = null;
   ring: RingTerrain | null = null;
   useRing = false;
+  private cocora: Pick<CocoraTerrain, 'heightAt' | 'normalAt'> | null = null;
+  trailSurfaceInfoAt?: TrailSurfaceQuery;
+
+  /** Bind on the cold switch, before resetting the vehicle. */
+  selectCocora(terrain: Pick<CocoraTerrain, 'heightAt' | 'normalAt' | 'surfaceInfoAt'> | null): void {
+    this.cocora = terrain;
+    this.trailSurfaceInfoAt = terrain?.surfaceInfoAt.bind(terrain);
+  }
 
   private get active(): TerrainSampler {
-    const t = this.useRing ? this.ring : this.small;
+    const t = this.cocora ?? (this.useRing ? this.ring : this.small);
     if (!t) throw new Error('SwitchableTerrain sin mundo activo');
     return t;
   }
@@ -47,10 +57,12 @@ export class SwitchableTerrain implements TerrainSampler {
 export class SwitchableObstacles implements ObstacleSampler {
   small: ObstacleSampler | undefined;
   ring: ObstacleSampler | undefined;
+  /** Undefined when inactive; an empty field still isolates the trail. */
+  cocora: ObstacleSampler | undefined;
   useRing = false;
 
   near(x: number, z: number, out: Obstacle[]): number {
-    const f = this.useRing ? this.ring : this.small;
+    const f = this.cocora ?? (this.useRing ? this.ring : this.small);
     return f ? f.near(x, z, out) : 0;
   }
 }
