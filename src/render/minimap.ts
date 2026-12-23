@@ -13,6 +13,8 @@ type MapPoint = Readonly<{ x: number; z: number }>;
 const MAP_W = 320; // resolución interna (ver `<canvas id="minimap">`)
 const MAP_H = 320;
 const FRAME = 14; // margen interior [px]
+/** Ground shown across the map that follows the car on a long loop [m], and the side of its overview [px]. */
+const FOLLOW_SPAN = 520, OVERVIEW = 112;
 
 /** Proyección mundo→mapa en X (pura, sin asignaciones). */
 function mapX(wx: number, ox: number, s: number): number {
@@ -31,7 +33,11 @@ export class Minimap {
   /** Car marker size; the PC map is drawn smaller on screen. */
   markerScale = 1;
 
+  /** A long loop: the map follows the car and shows the whole loop small. */
+  private loop: Path2D | null = null;
+
   get openRoute(): boolean { return this.isOpen; }
+  get following(): boolean { return this.loop !== null; }
   private minX = 0;
   private maxX = 1;
   private minZ = 0;
@@ -50,7 +56,15 @@ export class Minimap {
     this.setRoute(cl.map((p) => ({ x: p.x, z: p.z })), def.width, false);
   }
 
+  setLoop(points: readonly MapPoint[]): void {
+    this.setRoute(points, 0, false);
+    const loop = this.loop = new Path2D();
+    for (const p of points) loop.lineTo(p.x, p.z);
+    loop.closePath();
+  }
+
   setRoute(points: readonly MapPoint[], width: number, open = true): void {
+    this.loop = null;
     this.pts = points;
     this.isOpen = open;
     let minX = Infinity;
@@ -79,6 +93,10 @@ export class Minimap {
     const { ctx } = this;
     ctx.clearRect(0, 0, MAP_W, MAP_H);
     if (this.pts.length < 2) return;
+    if (this.loop) {
+      this.follow(this.loop, x, z, hx, hz);
+      return;
+    }
 
     const bw = Math.max(1, this.maxX - this.minX);
     const bh = Math.max(1, this.maxZ - this.minZ);
@@ -111,22 +129,7 @@ export class Minimap {
       ctx.fill();
     }
 
-    // Coche: triángulo orientado según el avance.
-    ctx.save();
-    ctx.translate(mapX(x, ox, s), mapZ(z, oz, s));
-    ctx.rotate(Math.atan2(hx, -hz));
-    ctx.beginPath();
-    const k = this.markerScale;
-    ctx.moveTo(0, -8 * k);
-    ctx.lineTo(5.5 * k, 6 * k);
-    ctx.lineTo(-5.5 * k, 6 * k);
-    ctx.closePath();
-    ctx.fillStyle = '#ffb454';
-    ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
-    ctx.stroke();
-    ctx.restore();
+    this.marker(mapX(x, ox, s), mapZ(z, oz, s), hx, hz, this.markerScale);
 
     // Next gate last: the car marker must not hide it.
     if (this.isOpen && gate) {
@@ -139,5 +142,50 @@ export class Minimap {
       ctx.lineWidth = 4;
       ctx.stroke();
     }
+  }
+
+  /** Coche: triángulo orientado según el avance. */
+  private marker(px: number, py: number, hx: number, hz: number, k: number): void {
+    const { ctx } = this;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(Math.atan2(hx, -hz));
+    ctx.beginPath();
+    ctx.moveTo(0, -8 * k);
+    ctx.lineTo(5.5 * k, 6 * k);
+    ctx.lineTo(-5.5 * k, 6 * k);
+    ctx.closePath();
+    ctx.fillStyle = '#ffb454';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** North up: the trail around the car, and the whole loop in the top left corner. */
+  private follow(loop: Path2D, x: number, z: number, hx: number, hz: number): void {
+    const { ctx } = this;
+    const near = MAP_W / FOLLOW_SPAN;
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(215, 224, 234, 0.85)';
+    ctx.setTransform(near, 0, 0, near, MAP_W / 2 - x * near, MAP_H / 2 - z * near);
+    ctx.lineWidth = 7 / near;
+    ctx.stroke(loop);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.marker(MAP_W / 2, MAP_H / 2, hx, hz, this.markerScale);
+
+    ctx.fillStyle = 'rgba(8, 10, 7, 0.82)';
+    ctx.fillRect(0, 0, OVERVIEW, OVERVIEW);
+    const far = (OVERVIEW - 16) / Math.max(this.maxX - this.minX, this.maxZ - this.minZ);
+    const ox = (OVERVIEW - (this.minX + this.maxX) * far) / 2, oz = (OVERVIEW - (this.minZ + this.maxZ) * far) / 2;
+    ctx.setTransform(far, 0, 0, far, ox, oz);
+    ctx.lineWidth = 2.5 / far;
+    ctx.stroke(loop);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath();
+    ctx.arc(mapX(x, ox, far), mapZ(z, oz, far), 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffb454';
+    ctx.fill();
   }
 }

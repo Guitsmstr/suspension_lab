@@ -2,7 +2,7 @@
  * PC screen flow (E4-S1 R12/R13). Pure state, no DOM: the single owner of
  * which screen is open and whether the simulation is stopped.
  */
-export type ScreenId = 'home' | 'driving' | 'pause' | 'settings' | 'tune';
+export type ScreenId = 'home' | 'driving' | 'pause' | 'settings' | 'tune' | 'chapters';
 
 export class ScreenFlow {
   private stack: ScreenId[] = ['home'];
@@ -45,6 +45,11 @@ export class ScreenFlow {
   /** Settings return to the screen they were opened from. */
   settings(): void {
     if (this.current !== 'settings') this.go([...this.stack, 'settings']);
+  }
+
+  /** The chapter list opens over the pause menu. */
+  chapters(): void {
+    if (this.current === 'pause') this.go([...this.stack, 'chapters']);
   }
 
   /** Tuning is a view of the running car, wherever it was opened from. */
