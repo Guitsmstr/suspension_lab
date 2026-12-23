@@ -1,0 +1,44 @@
+# E2-S15 — Paseo del Cocora: 28 km scenic off-road drive · spec
+
+Status: **work authorised in advance by stakeholder 2026-12-23** ("build your proposal, start working from here, I expect to find you working without a block or with a playable version"). The stakeholder reviews the playable result before it reaches `main`.
+
+## Context
+
+The stakeholder wants a drive almost as long as the Nordschleife track, about 28 km, through Cocora landscapes. No scored tests: the land itself leads the car through deliberate obstacles. The ride is also a visual experience that must not look repeated. Decided 2026-12-22: it replaces the seven-section trial in the menu.
+
+## The drive
+
+A closed loop of 28 km (± 0.5), one direction suggested, in eight chapters. Each has its own landscape, light mood and main obstacle.
+
+| # | Chapter (UI name) | km | Landscape | The land makes you |
+|---|---|---|---|---|
+| 1 | Potrero de las palmas | 0–3 | wide valley floor, wax palms, fences | warm up; ditches, first small ford |
+| 2 | La quebrada | 3–6 | stream, cascades, gallery forest | cross the stream several times |
+| 3 | Subida pedregosa | 6–9.5 | steep pasture and outcrops | climb loose rock, rock steps |
+| 4 | Bosque de niebla | 9.5–13 | closed cloud forest, mist | mud, roots, logs, tight bends |
+| 5 | Filo de los vientos | 13–16.5 | open ridge above the clouds | crossed ruts, side slopes |
+| 6 | Páramo de frailejones | 16.5–19.5 | high moor, frailejones, ponds | soft ground, rock slabs, wheels in the air |
+| 7 | Bajada de barro | 19.5–23.5 | hairpins back to the forest | long muddy descent, washouts |
+| 8 | Río Quindío | 23.5–28 | broad stony river, palms again | wide ford, river stones, back home |
+
+## Requirements
+
+- **R1** THE SYSTEM SHALL offer a closed drivable loop of 27.5–28.5 km whose land is a function of world position and does not visibly repeat.
+- **R2** Obstacles SHALL be part of the land, placed on purpose, varied in size and order: crossed ruts that lift wheels in at least four places, three stony climbs, five mud stretches, six fords, three log or root groups, two side slopes, two rock-step groups. Between them the trail SHALL give time to rest and look.
+- **R3** The land SHALL make the intended line the natural one (banks, boulders, trees, ruts). THE SYSTEM SHALL NOT score, fail or invalidate the run.
+- **R4** The Jimny SHALL be able to complete the whole loop in a sensible mode, proven by a headless driver. No place SHALL trap the car without a way out.
+- **R5** WHEN the player resets, THE SYSTEM SHALL put the car back on the trail near where it was, on safe ground, facing forward.
+- **R6** THE HUD SHALL show the chapter name on entry, distance driven and distance left. The pause menu SHALL let the player start from any chapter. The last chapter reached SHALL be remembered.
+- **R7** Trees, palms and boulders SHALL be solid (E2-S17).
+- **R8** THE SYSTEM SHALL keep 60 fps with display sync on the development PC in Alta and Baja, with no hitch over 33 ms while driving at up to 60 km/h, at most 180 draw calls, and bounded memory.
+- **R9** Physics SHALL stay deterministic and allocation-free, with a query cost that does not grow with the length.
+- **R10** Assets added SHALL weigh 4 MB or less, CC0 or original, loaded only here. Other tracks SHALL NOT change.
+- **R11** Water sound, tyre effects, wind, mist and light of E2-S16 SHALL work along the whole loop.
+
+## Out of scope
+
+Phone (suspended by the stakeholder 2026-12-23), weather and time of day, traffic, animals up close, scoring.
+
+## Open for the stakeholder's return
+
+The old trial stays selectable next to the drive until the stakeholder accepts the drive; then it leaves the menu as decided.
