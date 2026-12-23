@@ -1,33 +1,24 @@
 import { createHash } from 'node:crypto';
 import { Vector3 } from 'three';
-import { CARS } from '../src/vehicle/cars';
-import { ParamStore } from '../src/vehicle/params';
-import { Vehicle } from '../src/vehicle/vehicle';
-import { ObstacleField } from '../src/world/obstacles';
-import { SwitchableObstacles, SwitchableTerrain } from '../src/world/ring/ringWorld';
 import type { TrailSurfaceInfo } from '../src/world/surface';
 import { CHAPTERS, chapterAt } from '../src/world/drive/chapters';
-import type { Biome, Projection, TrailPoint } from '../src/world/drive/contract';
+import type { Biome } from '../src/world/drive/contract';
 import { LAND_BOUND, biomeAt, hillHeight, landHeight } from '../src/world/drive/land';
-import { DRIVE_LENGTH, TRAIL_REACH, drivePoint, fords, nearestDistance, trailGrade, trailHalfWidth, wrapDistance } from '../src/world/drive/route';
+import { DRIVE_LENGTH, TRAIL_REACH, drivePoint, fords, nearestDistance, trailGrade, trailHalfWidth } from '../src/world/drive/route';
 import { DriveTerrain, SHOULDER } from '../src/world/drive/terrain';
 import { streamLevel, streams, waterAt } from '../src/world/drive/water';
+import { driveTrail, place, spot, turn } from './drive-driver';
 
 declare const process: { memoryUsage(): { heapUsed: number } };
 declare const gc: (() => void) | undefined;
 type Report = (name: string, pass: boolean, details: string) => void;
 
-const DT = 1 / 300;
-const HOLD = { throttle: 0, brake: 0.45, steer: 0, handbrake: true };
 /** The land and the bare route as baked; a new bake needs a new value. */
 const LAND_HASH = 'f65d14f50dd6017b';
 /** Chapters whose slopes need hairpins. */
 const TIGHT = ['niebla', 'bajada'];
 
-const place = (): TrailPoint => ({ x: 0, y: 0, z: 0, yaw: 0, halfWidth: 0 });
-const spot = (): Projection => ({ s: 0, o: 0, distanceSq: Infinity, halfWidth: 0, span: -1 });
 const answer = (): TrailSurfaceInfo => ({ kind: 'mud', mu: 0, rolling: 0, waterDrag: 0, depth: 0, groundY: 0 });
-const turn = (a: number, b: number): number => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const pct = (v: number): string => `${(v * 100).toFixed(1)}%`;
 
 interface Shape { /** Metre with the tightest bend, by radius, and with the steepest climb. */ hairpin: number; climb: number }
@@ -221,49 +212,6 @@ function checkRepeats(t: DriveTerrain, report: Report): void {
   report('Drive: the same land and trail on every build', baked === LAND_HASH && a === b, `${baked}, ground ${a === b ? 'equal' : 'differs'} on two builds`);
 }
 
-export interface Trip { /** Reached metre, seconds, largest offset beyond the edge [m]. */ s: number; time: number; out: number; resets: number; mean: number; wet: boolean }
-
-/** Drives the Jimny along the centreline from metre `from` for `length` metres, slower in bends. */
-export function driveTrail(terrain: DriveTerrain, from: number, length: number, pace = 9): Trip {
-  const world = new SwitchableTerrain(), obstacles = new SwitchableObstacles(), params = new ParamStore();
-  world.selectCocora(terrain);
-  obstacles.cocora = new ObstacleField();
-  params.applyPreset(CARS.jimny.preset);
-  const v = new Vehicle(params, world, obstacles, 'jimny'), p = drivePoint(wrapDistance(from), 0, place()), q = spot();
-  v.setSpawn(p.x, p.z, p.yaw);
-  if (v.requestTransfer(1) !== 'ok') throw new Error('Drive: 4H refused');
-  for (let i = 0; i < 300; i++) v.step(DT, HOLD);
-  const input = { throttle: 0, brake: 0, steer: 0, handbrake: false }, trip: Trip = { s: 0, time: 0, out: -Infinity, resets: 0, mean: 0, wet: false };
-  const lock = CARS.jimny.preset.steerLock * Math.PI / 180, patience = length / 1.5 + 10;
-  while (trip.s < length && trip.time < patience) {
-    terrain.project(v.position.x, v.position.z, q);
-    if (q.span < 0) break;
-    const gone = wrapDistance(q.s - from);
-    if (gone < length + 50) trip.s = gone;
-    trip.out = Math.max(trip.out, Math.sqrt(q.distanceSq) - q.halfWidth);
-    const r = v.quaternion, yaw = Math.atan2(2 * (r.w * r.y + r.x * r.z), 1 - 2 * (r.y * r.y + r.x * r.x)), speed = v.velocity.x * Math.sin(yaw) + v.velocity.z * Math.cos(yaw);
-    // The way ahead decides the pace; the near point decides the wheel.
-    let sharp = 0;
-    for (let d = 2; d < 18; d += 4) {
-      const a = drivePoint(wrapDistance(q.s + d), 0, p).yaw;
-      sharp = Math.max(sharp, Math.abs(turn(a, drivePoint(wrapDistance(q.s + d + 4), 0, p).yaw)) / 4);
-    }
-    const target = Math.min(pace, Math.sqrt(2.4 / Math.max(0.01, sharp)));
-    drivePoint(wrapDistance(q.s + 3 + 0.35 * Math.max(0, speed)), 0, p);
-    const dx = p.x - v.position.x, dz = p.z - v.position.z;
-    input.steer = Math.max(-1, Math.min(1, -Math.atan2(2 * v.wheelbase * (dx * Math.cos(yaw) - dz * Math.sin(yaw)), dx * dx + dz * dz) / lock));
-    input.throttle = Math.min(1, Math.max(0, 0.5 * (target - speed)));
-    input.brake = Math.min(0.6, Math.max(0, 0.35 * (speed - target - 0.3)));
-    // Input holds for four steps, near the frame rate of the game.
-    for (let i = 0; i < 4; i++) v.step(DT, input);
-    trip.time += 4 * DT;
-    trip.wet ||= v.trailWheels.some((w) => w.immersion > 0);
-  }
-  trip.resets = v.resetCount;
-  trip.mean = trip.s / trip.time;
-  return trip;
-}
-
 function checkDrive(t: DriveTerrain, shape: Shape, report: Report): void {
   const legs: [string, number, number][] = [...CHAPTERS.map((c): [string, number, number] => [c.id, c.spawns[0], 130]),
     ['steepest climb', shape.climb - 60, 120], ['tightest hairpin', shape.hairpin - 40, 80], ['deepest ford', fords[fords.length - 1].s - 40, 80]];
@@ -274,7 +222,8 @@ function checkDrive(t: DriveTerrain, shape: Shape, report: Report): void {
 
 export function runDriveLand(report: Report): void {
   const terrain = new DriveTerrain(), shape = checkRoute(report);
-  checkGround(terrain, shape, report);
+  // As baked: obstacles have their own smoothness check, and stones bend faster than a centimetre shows.
+  checkGround(new DriveTerrain(false), shape, report);
   checkWater(terrain, report);
   checkSkyline(terrain, report);
   checkFarCover(report);
