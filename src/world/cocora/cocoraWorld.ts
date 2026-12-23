@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { ObstacleField } from '../obstacles';
 import { buildCocoraGround, buildCocoraGroundChunks } from './groundMesh';
 import { buildCocoraScenery } from './scenery';
-import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, ROUTE_LENGTH, routePoint } from './route';
+import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, COCORA_VIEW, ROUTE_LENGTH, routePoint } from './route';
 import { CocoraTerrain } from './terrain';
 import { WheelEffects } from './wheelEffects';
 import { FordWater } from './fordWater';
 import { GrassField } from './grass';
-import { buildCocoraShafts } from './shafts';
+import { buildCocoraSky } from './sky';
 import { buildValley } from './valley';
 
 export class CocoraWorld {
@@ -24,6 +24,7 @@ export class CocoraWorld {
   water!: FordWater;
   grass!: GrassField;
   readonly wind = { value: 0 };
+  readonly haze = new THREE.Color(COCORA_VIEW.fogColor);
   private readonly detail = new THREE.Group();
   private readonly dirt = { value: 0 };
   private framePeak = 0;
@@ -64,8 +65,8 @@ export class CocoraWorld {
     this.effects = new WheelEffects(reduced, this.terrain, this.dirt);
     this.water = new FordWater(reduced);
     this.grass = new GrassField(this.terrain, reduced, this.wind);
-    this.detail.add(buildCocoraScenery(this.terrain, reduced, undefined, this.wind), this.grass.mesh);
-    if (!reduced) this.detail.add(buildCocoraShafts(this.sunDirection));
+    this.detail.add(buildCocoraScenery(this.terrain, reduced, undefined, this.wind), this.grass.mesh, this.water.buildStream(),
+      buildCocoraSky(this.sunDirection, this.haze, this.wind, reduced));
     this.detail.add(this.water.mesh, this.effects.group);
   }
 
