@@ -11,6 +11,8 @@ export const ROCK_SHAPES: readonly (readonly [number, number, number])[] = [
 ];
 /** Share of its size a rock is sunk into the ground. */
 export const ROCK_SINK = 0.12;
+/** Height of a rock above the ground it is sunk into, per unit of size. */
+export const rockStands = (shape: number): number => ROCK_SHAPES[shape][2] * 0.92 - ROCK_SINK;
 /** A rock that stands lower than this is not solid [m]. */
 export const ROCK_MIN_HEIGHT = 0.25;
 /** The cylinder stays a little inside the drawn footprint. */

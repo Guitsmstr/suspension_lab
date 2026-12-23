@@ -3,11 +3,13 @@ import { ParamStore } from '../src/vehicle/params';
 import { Vehicle, type TransferMode } from '../src/vehicle/vehicle';
 import type { Projection, TrailPoint } from '../src/world/drive/contract';
 import { OBSTACLES, obstacleAt, type Obstacle } from '../src/world/drive/features';
+import { CELL, plantCell, plantSolids } from '../src/world/drive/cells';
 import { drivePoint, wrapDistance } from '../src/world/drive/route';
 import { LINE } from '../src/world/drive/shapes';
 import type { DriveTerrain } from '../src/world/drive/terrain';
 import { ObstacleField } from '../src/world/obstacles';
 import { SwitchableObstacles, SwitchableTerrain } from '../src/world/ring/ringWorld';
+import { SolidStore } from '../src/world/solids';
 
 /** A sensible driver for the Paseo del Cocora: follows the trail, slows for bends and obstacles, backs up when stuck. */
 
@@ -27,17 +29,37 @@ export const turn = (a: number, b: number): number => Math.atan2(Math.sin(b - a)
 
 /** One pass over an obstacle. */
 export interface Crossing { obstacle: Obstacle; slowest: number; /** Where it was slowest, as `s` and `o`. */ worst: [number, number]; time: number; /** Most wheels in the air at once, and seconds with any. */ hanging: number; aloft: number; pitch: number; roll: number; /** Seconds with the underbody or an axle on the ground. */ scrape: number }
-export interface Trip { /** Reached metre, seconds, largest offset beyond the edge [m]. */ s: number; time: number; out: number; resets: number; mean: number; wet: boolean; /** Times it had to back up. */ backed: number; /** Vertical acceleration of the body off the obstacles: root mean square and peak [m/s²]. */ shake: number; jolt: number; crossings: Crossing[]; end: number[] }
-export interface Plan { mode?: TransferMode; /** Speed on a clear trail [m/s]. */ pace?: number; /** Which of two lines to take. */ line?: 'easy' | 'hard'; /** Offset to hold instead [m]. */ offset?: number; /** Most throttle it gives, for a driver who does not press on when the car slows. */ effort?: number; /** Whether it may back up; without, it gives up when stuck. */ retry?: boolean }
+export interface Trip { /** Reached metre, seconds, largest offset beyond the edge [m]. */ s: number; time: number; out: number; resets: number; mean: number; wet: boolean; /** Times it had to back up. */ backed: number; /** Vertical acceleration of the body off the obstacles: root mean square and peak [m/s²]. */ shake: number; jolt: number; /** Where it struck something solid, and how fast [m/s]. */ knocks: { s: number; o: number; speed: number }[]; crossings: Crossing[]; end: number[] }
+export interface Plan { mode?: TransferMode; /** Speed on a clear trail [m/s]. */ pace?: number; /** Which of two lines to take. */ line?: 'easy' | 'hard'; /** Offset to hold instead [m]. */ offset?: number; /** Most throttle it gives, for a driver who does not press on when the car slows. */ effort?: number; /** Whether it may back up; without, it gives up when stuck. */ retry?: boolean; /** What stands beside the trail. */ solids?: SolidStore }
 
-/** The Jimny at rest on the trail. */
-export function park(terrain: DriveTerrain, s: number, o: number, mode: TransferMode): Vehicle {
+/** Cells that a car on the trail between two metres may touch. */
+export function cellsAlong(from: number, length: number): readonly (readonly [number, number])[] {
+  const out = new Map<string, readonly [number, number]>(), p = place();
+  for (let d = 0; d <= length; d += CELL / 3) {
+    drivePoint(wrapDistance(from + d), 0, p);
+    for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) {
+      const cell = [Math.floor(p.x / CELL) + i, Math.floor(p.z / CELL) + j] as const;
+      out.set(cell.join(), cell);
+    }
+  }
+  return [...out.values()];
+}
+
+/** Everything solid beside a stretch of the trail. */
+export function solidsAlong(terrain: DriveTerrain, from: number, length: number): SolidStore {
+  const store = new SolidStore();
+  for (const [i, j] of cellsAlong(from, length)) store.add(`${i},${j}`, plantSolids(plantCell(terrain, i, j)));
+  return store;
+}
+
+/** The Jimny at rest on the trail, headed along it or at `aim`. */
+export function park(terrain: DriveTerrain, s: number, o: number, mode: TransferMode, solids: SolidStore | ObstacleField = new ObstacleField(), aim?: { x: number; z: number }): Vehicle {
   const world = new SwitchableTerrain(), obstacles = new SwitchableObstacles(), params = new ParamStore();
   world.selectCocora(terrain);
-  obstacles.cocora = new ObstacleField();
+  obstacles.cocora = solids;
   params.applyPreset(CARS.jimny.preset);
   const v = new Vehicle(params, world, obstacles, 'jimny'), p = drivePoint(wrapDistance(s), o, place());
-  v.setSpawn(p.x, p.z, p.yaw);
+  v.setSpawn(p.x, p.z, aim === undefined ? p.yaw : Math.atan2(aim.x - p.x, aim.z - p.z));
   if (v.requestTransfer(mode) !== 'ok') throw new Error('Drive: transfer refused');
   for (let i = 0; i < 300; i++) v.step(DT, HOLD);
   return v;
@@ -60,9 +82,9 @@ function lineAt(s: number, line: 'easy' | 'hard'): number {
 /** Drives from metre `from` for `length` metres. */
 export function driveTrail(terrain: DriveTerrain, from: number, length: number, plan: Plan = {}): Trip {
   const { mode = 1, pace = 11, line = 'easy', offset, effort, retry = true } = plan;
-  const v = park(terrain, from, offset ?? 0, mode), q = spot(), p = place();
+  const v = park(terrain, from, offset ?? 0, mode, plan.solids), q = spot(), p = place();
   const input = { throttle: 0, brake: 0, steer: 0, handbrake: false };
-  const trip: Trip = { s: 0, time: 0, out: -Infinity, resets: 0, mean: 0, wet: false, backed: 0, shake: 0, jolt: 0, crossings: [], end: [] };
+  const trip: Trip = { s: 0, time: 0, out: -Infinity, resets: 0, mean: 0, wet: false, backed: 0, shake: 0, jolt: 0, knocks: [], crossings: [], end: [] };
   const lock = CARS.jimny.preset.steerLock * Math.PI / 180, patience = length / 0.8 + 30, tick = 4 * DT;
   let rides = 0, push = 0, still = 0, back = 0, dodge = 0, open: Crossing | null = null;
   while (trip.s < length && trip.time < patience) {
@@ -107,6 +129,8 @@ export function driveTrail(terrain: DriveTerrain, from: number, length: number, 
     const rise = v.velocity.y;
     for (let i = 0; i < 4; i++) v.step(DT, input);
     trip.time += tick;
+    const knock = v.takeImpact();
+    if (knock > 0) trip.knocks.push({ s: q.s, o: q.o, speed: knock });
     let hanging = 0;
     for (const w of v.trailWheels) { trip.wet ||= w.immersion > 0; if (w.normalLoad < HANGING) hanging++; }
     const i = obstacleAt(q.s);

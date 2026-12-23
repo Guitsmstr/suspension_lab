@@ -13,3 +13,4 @@ import './water.test.ts';
 import './solids.test.ts';
 import './flora.test.ts';
 import './drive.test.ts';
+import './driveWorld.test.ts';

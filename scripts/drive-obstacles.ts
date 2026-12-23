@@ -13,7 +13,8 @@ const WANTED: readonly (readonly [string, readonly Kind[], number])[] = [
   ['side slopes', ['sideslope'], 2], ['rock steps and slabs', ['ledges', 'slabs'], 2],
 ];
 /** Clear width a car needs beside the centreline [m]: on a single line, and where it may choose between two. */
-const CLEAR = 1.4, CLEAR_TWO = 1.9;
+export const CLEAR = 1.4;
+const CLEAR_TWO = 1.9;
 
 /** Drives over one obstacle from a few metres before it; gives up when stuck. */
 export function cross(terrain: DriveTerrain, ob: Obstacle, plan: Plan): Trip & { passed: boolean } {

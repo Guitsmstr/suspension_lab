@@ -186,7 +186,7 @@ export class DriveWorld {
     if (Math.abs(x - anchor.x) > ANCHOR_STEP || Math.abs(z - anchor.z) > ANCHOR_STEP) anchor.set(Math.round(x / 64) * 64, 0, Math.round(z / 64) * 64);
     this.shade.follow(x, z);
     this.ground.update(dt, x, z, this.frustum);
-    this.trail.update(dt, this.frustum);
+    this.trail.update(dt, x, z, this.frustum);
     CARD_EYE.value.set(x, z);
     this.water.update(x, z);
     this.growth.update(x, z, this.frustum);

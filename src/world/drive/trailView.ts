@@ -17,6 +17,9 @@ const FULL = [14, 22] as const;
 /** The far end of the strip dissolves into the ribbon over this length [m]. */
 const DISSOLVE = 22;
 
+/** Lengths of the ribbon further away than this are thinner than a pixel [m]. */
+const RIBBON_REACH = 1700;
+
 /** Shortest way along the lap from `b` to `a` [m]. */
 export function lapDelta(a: number, b: number): number {
   const d = a - b;
@@ -83,6 +86,7 @@ export class TrailView implements JobOwner {
   private readonly strips: { mesh: THREE.Mesh<THREE.InstancedBufferGeometry>; piece: THREE.InstancedBufferAttribute }[];
   private readonly ribbon: THREE.MeshStandardMaterial;
   private readonly origin = { x: 0, z: 0 };
+  private readonly lengths: THREE.Mesh<THREE.BufferGeometry>[] = [];
 
   constructor(shade: ShadeWindow, private readonly anchor: THREE.Vector3) {
     const pieces = this.pieces = new THREE.DataArrayTexture(this.data, COLUMNS + 1, ROWS + 1, RING);
@@ -172,10 +176,15 @@ export class TrailView implements JobOwner {
     mesh.updateMatrixWorld();
     mesh.receiveShadow = true;
     this.group.add(mesh);
+    this.lengths.push(mesh);
   }
 
-  /** Per frame: the pieces around `s` that have arrived. */
-  update(dt: number, frustum: THREE.Frustum): void {
+  /** Per frame: the pieces around `s` that have arrived; the car is at (x, z). */
+  update(dt: number, x: number, z: number, frustum: THREE.Frustum): void {
+    for (const mesh of this.lengths) {
+      const { center, radius } = mesh.geometry.boundingSphere!, dx = mesh.position.x + center.x - x, dz = mesh.position.z + center.z - z;
+      mesh.visible = Math.sqrt(dx * dx + dz * dz) < RIBBON_REACH + radius;
+    }
     const { anchor, origin, ends, s } = this, here = Math.floor(s / PIECE);
     let first = 0, last = -1;
     const has = (k: number): boolean => { const piece = (here + k + PIECES) % PIECES; return this.held[piece % RING] === piece && this.ready[piece % RING] === 1; };

@@ -49,6 +49,8 @@ export class PlantsView {
   private looks: readonly Look[] = [];
   /** By look, level and part. */
   private batches: Batch[][][] = [];
+  /** The same in one row. */
+  private all: Batch[] = [];
   private readonly missing = { i: 0, j: 0 };
   private readonly here = { x: 0, z: 0 };
 
@@ -82,6 +84,7 @@ export class PlantsView {
       this.group.add(mesh);
       return batch;
     })));
+    this.all = this.batches.flat(2);
     for (const cell of this.cells.values()) cell.groups = this.sort(cell.plants);
   }
 
@@ -162,18 +165,19 @@ export class PlantsView {
     return { look, count, at, far, tint: tints, matrices };
   }
 
-  /** Per frame: fills the batches with what the camera sees, then with what only casts a shadow. */
+  /** Per frame: fills the batches with what the camera sees, then with what only casts a shadow. Counted loops: an iterator per group would be garbage. */
   update(x: number, z: number, frustum: THREE.Frustum): void {
-    const { batches, anchor, looks } = this, { planes } = frustum;
+    const { batches, all, order, anchor, looks } = this, { planes } = frustum;
     PLANT_EYE.value.set(x - anchor.x, z - anchor.z);
-    for (const levels of batches) for (const parts of levels) for (const b of parts) b.seen = b.count = 0;
+    for (let i = 0; i < all.length; i++) all[i].seen = all[i].count = 0;
     this.arrange(x, z);
-    for (let pass = 0; pass < 2; pass++) for (const { box, groups, away: cell } of this.order) {
+    for (let pass = 0; pass < 2; pass++) for (let c = 0; c < order.length; c++) {
+      const { box, groups, away: cell } = order[c];
       if (pass === 1 && cell > SHADOWS) break;
       const inView = frustum.intersectsBox(box);
       if (pass === 0 && !inView) continue;
-      for (const g of groups) {
-        const { lods } = looks[g.look], { at, far } = g;
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i], { lods } = looks[g.look], { at, far } = g;
         for (let k = 0; k < g.count; k++) {
           const px = at[k * 4], py = at[k * 4 + 1], pz = at[k * 4 + 2], r = at[k * 4 + 3], away = Math.sqrt((px - x) * (px - x) + (pz - z) * (pz - z));
           if (away > far[k] || (pass === 1 && away > SHADOWS)) continue;
@@ -194,7 +198,8 @@ export class PlantsView {
         }
       }
     }
-    for (const levels of batches) for (const parts of levels) for (const { mesh, seen, count } of parts) {
+    for (let i = 0; i < all.length; i++) {
+      const { mesh, seen, count } = all[i];
       mesh.count = seen;
       mesh.visible = count > 0;
       if (count === 0) continue;
@@ -229,12 +234,13 @@ export class PlantsView {
 
   /** Frees the shapes; plants and solids stay. */
   dispose(): void {
-    for (const levels of this.batches) for (const parts of levels) for (const { mesh } of parts) {
+    for (const { mesh } of this.all) {
       mesh.dispose();
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
     }
     this.batches = [];
+    this.all = [];
     this.group.clear();
   }
 }

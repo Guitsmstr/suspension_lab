@@ -1,13 +1,14 @@
 import type { SolidSpec } from '../../vehicle/solidContacts';
 import { lattice } from '../cocora/route';
 import type { Occluder } from '../cocora/shadePainter';
-import { ROCK_SHAPES } from '../cocora/solidShapes';
+import { ROCK_SHAPES, rockStands } from '../cocora/solidShapes';
 import { newHit } from './curve';
 import { LOOSE_OBJECTS } from './features';
+import { LOG } from './floraSpecies';
 import { biomeAt, hillHeight } from './land';
-import { drivePoint, trailHalfWidth, trailIndex, WIDEST_HALF, wrapDistance } from './route';
+import { drivePoint, trailHalfWidth, trailIndex, trailLevel, WIDEST_HALF, wrapDistance } from './route';
 import { GRIDS, palmCrownSize, rockShape, SPECIES, speciesIndex, type Grid, type Plant, type Site } from './species';
-import type { DriveTerrain } from './terrain';
+import { trailHeight, type DriveTerrain } from './terrain';
 import { opensView } from './views';
 import { shoreDistance } from './water';
 
@@ -60,15 +61,25 @@ export function plantAt(terrain: DriveTerrain, grid: Grid, i: number, j: number,
   return false;
 }
 
+/** Loose objects stand this high, seen from the trail: a car passes over what is lower than its underside [m]. */
+const STANDS = 0.45;
+/** Least size of a log for that. */
+const STOUT = STANDS / (LOG.radius * 1.75);
+/** Size of a rock of a shape whose footprint has this radius. */
+const rockSize = (radius: number, shape: number): number => radius / Math.sqrt(ROCK_SHAPES[shape][0] * ROCK_SHAPES[shape][1]);
+
 /** Boulders and logs of the obstacles, by cell. */
 const placed = new Map<string, Plant[]>();
 {
-  const boulder = speciesIndex('boulder'), at = { x: 0, y: 0, z: 0, yaw: 0, halfWidth: 0 };
+  const boulder = speciesIndex('boulder'), log = speciesIndex('mossy-log'), at = { x: 0, y: 0, z: 0, yaw: 0, halfWidth: 0 };
   LOOSE_OBJECTS.forEach(({ s, o, size, kind }, k) => {
-    if (kind !== 'boulder') return;
     drivePoint(s, o, at);
-    const u = lattice(k, 5), [hx, hz] = ROCK_SHAPES[Math.floor(u * ROCK_SHAPES.length)];
-    const plant: Plant = { species: boulder, x: at.x, y: NaN, z: at.z, size: size / Math.sqrt(hx * hz), yaw: lattice(k, 6) * 2 * Math.PI, u, v: lattice(k, 7) };
+    const v = lattice(k, 7), wanted = STANDS + Math.max(0, trailLevel(s) - trailHeight(s, o)), top = (shape: number): number => rockSize(size, shape) * rockStands(shape);
+    const shapes = ROCK_SHAPES.map((_, shape) => shape), tallest = Math.max(...shapes.map(top)), high = shapes.filter((shape) => top(shape) >= Math.min(wanted, tallest));
+    const shape = high[Math.floor(lattice(k, 5) * high.length)], u = (shape + 0.5) / ROCK_SHAPES.length;
+    // A log lies along the trail.
+    const plant: Plant = kind === 'log' ? { species: log, x: at.x, y: NaN, z: at.z, size: Math.max(STOUT, size / LOG.length), yaw: at.yaw - Math.PI / 2, u, v }
+      : { species: boulder, x: at.x, y: NaN, z: at.z, size: rockSize(size, shape), yaw: lattice(k, 6) * 2 * Math.PI, u, v };
     const key = `${Math.floor(at.x / CELL)},${Math.floor(at.z / CELL)}`, list = placed.get(key);
     if (list) list.push(plant);
     else placed.set(key, [plant]);

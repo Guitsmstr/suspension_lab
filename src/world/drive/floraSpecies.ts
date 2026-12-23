@@ -2,7 +2,7 @@ import type { SolidKind, SolidSpec } from '../../vehicle/solidContacts';
 import { smooth, valueNoise } from '../cocora/route';
 import { newHit } from './curve';
 import { landHeight } from './land';
-import { drivePoint, trailIndex, trailLevel, WIDEST_HALF } from './route';
+import { drivePoint, trailHalfWidth, trailIndex, trailLevel, WIDEST_HALF } from './route';
 import type { Plant, Site, Species, Tint } from './species';
 
 /**
@@ -34,9 +34,12 @@ export const shapeOf = (p: Readonly<Plant>, pieces: number): number => Math.min(
 /** Shapes of the lower frailejones: rosettes on the ground first, then those with a short column; odd ones flower. */
 export const LOW_FRAILEJONES = 4;
 
-/** Rise of the natural ground along a log [m/m]. */
+/** Rise of the ground along a log [m/m]; right beside the trail it lies along it, on the shoulder. */
 export function logTilt({ x, z, size, yaw }: Readonly<Plant>): number {
-  const half = LOG.length * 0.4 * size, dx = Math.cos(yaw) * half, dz = -Math.sin(yaw) * half;
+  const half = LOG.length * 0.4 * size;
+  beside.nearest(x, z, hit);
+  if (hit.curve >= 0 && hit.distance < trailHalfWidth(hit.s) + SHOULDER_LOG) return (trailLevel(hit.s + half) - trailLevel(hit.s - half)) / (2 * half);
+  const dx = Math.cos(yaw) * half, dz = -Math.sin(yaw) * half;
   return (landHeight(x + dx, z + dz) - landHeight(x - dx, z - dz)) / (2 * half);
 }
 
@@ -55,6 +58,9 @@ const tunnel = ({ x, z, trail }: Readonly<Site>): number => smooth((4.2 - trail)
 /** Bent trees this close to the trail lean by it [m]. */
 const OVER = 9;
 const beside = trailIndex(WIDEST_HALF + OVER, 12), hit = newHit(), middle = { x: 0, y: 0, z: 0, yaw: 0, halfWidth: 0 };
+
+/** Only the loose logs of the obstacles lie this close to the edge of the trail [m]. */
+const SHOULDER_LOG = 1.9;
 
 /** Whether the ground lies level with the trail or above it: from below, a crown would hang in the way of the cars. */
 const above = (x: number, z: number, s: number): boolean => landHeight(x, z) > trailLevel(s) - 0.6;
