@@ -11,4 +11,5 @@ import './synth.test.ts';
 import './ui.test.ts';
 import './water.test.ts';
 import './solids.test.ts';
+import './flora.test.ts';
 import './drive.test.ts';

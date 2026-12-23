@@ -2,6 +2,7 @@ import type { SolidSpec } from '../../vehicle/solidContacts';
 import type { Occluder } from '../cocora/shadePainter';
 import { addRockSolids, palmSolid, ROCK_SHAPES, shrubSolid, treeSolid } from '../cocora/solidShapes';
 import type { Biome } from './contract';
+import { FLORA_SPECIES } from './floraSpecies';
 
 /**
  * What grows and lies along the drive: how much of it, how large, and what the
@@ -86,6 +87,7 @@ const rockSolids = (out: SolidSpec[], p: Readonly<Plant>, ground: number): void 
 const rockTint = (p: Readonly<Plant>, out: Tint): void => grey(1.05 * (0.8 + p.v * 0.4), out);
 
 export const SPECIES: readonly Species[] = [
+  ...FLORA_SPECIES,
   {
     id: 'palm', grid: 'canopy', clear: [2.1, 0], shore: 2, tall: 1, wide: 3.6, shade: 'palm',
     share: ({ biome: b, height }) => 0.21 * b.palms * (1 - 0.8 * b.forest) + (0.012 * b.pasture + 0.035 * b.forest) * smooth((470 - height) / 90),
