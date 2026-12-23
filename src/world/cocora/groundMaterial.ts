@@ -1,98 +1,174 @@
 import * as THREE from 'three';
-import { cocoraTexture } from './textures';
+import { AIR, AIR_GLSL } from './air';
+import { FAR_WOOD_GLSL } from './foliage';
+import { SHADE_GLSL, STILL_GLSL } from './shade';
+import { GROUND_LAYERS, cocoraTexture, groundLayers } from './textures';
 
-export const NOISE_GLSL = /* glsl */`
-float cHash(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
-float cNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-  return mix(mix(cHash(i), cHash(i + vec2(1, 0)), f.x), mix(cHash(i + vec2(0, 1)), cHash(i + 1.), f.x), f.y); }
-// Pasture colour shared by the ground and the grass blades, so they blend.
+/** Pasture colour shared by the ground and the grass, so they blend. Needs `airNoise`. */
+export const PASTURE_GLSL = /* glsl */`
 vec3 pastureTint(vec2 p) {
-  float a = cNoise(p * .021 + 3.), b = cNoise(p * .11 + 7.), c = cNoise(p * .9);
-  vec3 g = mix(vec3(.085, .118, .020), vec3(.235, .245, .042), a * .60 + b * .40);
-  g = mix(g, vec3(.33, .26, .095), smoothstep(.50, .85, b * .6 + c * .4) * .60);
-  return g;
+  vec4 a = textureLod(airNoise, p * .0052 + .37, 0.), b = textureLod(airNoise, p.yx * .031, 0.);
+  vec3 g = mix(vec3(.086, .120, .024), vec3(.205, .226, .050), smoothstep(.28, .72, a.r * .55 + b.g * .45));
+  return mix(g, vec3(.270, .215, .070), smoothstep(.52, .78, a.g * .5 + b.r * .5) * .55);
 }`;
 
+const [CLAY, STONES, PEBBLES, ROCK, PASTURE, CANOPY] = GROUND_LAYERS.map((_, i) => `${i}.`);
+
 const layer = (k: string, w: string, scale: string, tint: string, gain: string): string => /* glsl */`if (${w} > .004) {
-          vec3 c = textureGrad(${k}C, p * ${scale}, dx * ${scale}, dy * ${scale}).rgb, t = textureGrad(${k}N, p * ${scale}, dx * ${scale}, dy * ${scale}).xyz * 2. - 1.;
+          vec3 c = textureGrad(layerC, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).rgb, t = textureGrad(layerN, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).xyz * 2. - 1.;
           float k = ${w} * (.12 + pow(clamp(dot(c, vec3(.33)) * ${gain}, 0., 1.5), 1.6) * smoothstep(1.2, .2, ${w}) + ${w});
-          col += c * ${tint} * k; nrm += t * k; sum += k; }`;
+          col += c * ${tint} * k; nrm += t.xy * k; sum += k; }`;
 
-/** Sky light and scattering for Lambert foliage, which does not read the environment map. */
-export function foliageLight(gain: number): string {
-  return /* glsl */`#include <lights_fragment_end>
-    reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(.62, .70, .74) * ${gain.toFixed(2)};`;
+const LIT = 'const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight';
+const GEO = 'geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight';
+/** Dry ground and grass shade their own gloss, so only wet ground shines and pays for the full model. */
+const DRY_LIGHT = /* glsl */`
+#undef RE_Direct
+#define RE_Direct RE_Direct_Ground
+#undef RE_IndirectSpecular
+#define RE_IndirectSpecular RE_IndirectSpecular_Ground
+void RE_Direct_Ground(const in IncidentLight directLight, ${LIT}) {
+  if (gRough < .93) RE_Direct_Physical(directLight, ${GEO});
+  else reflectedLight.directDiffuse += saturate(dot(geometryNormal, directLight.direction)) * .96 * directLight.color * BRDF_Lambert(material.diffuseContribution);
 }
+void RE_IndirectSpecular_Ground(const in vec3 radiance, const in vec3 irradiance, const in vec3 clearcoatRadiance, ${LIT}) {
+  if (gRough < .93) RE_IndirectSpecular_Physical(radiance, irradiance, clearcoatRadiance, ${GEO});
+}`;
 
-/** Photographic layers blended by vertex weights. One program for near and far ground. */
-export function groundMaterial(): THREE.MeshStandardMaterial {
+/**
+ * Photographic layers blended by vertex weights; one program for near and far
+ * ground. With distance the detail hands over from grass clumps to cattle
+ * terracettes, to eroded slopes and forest canopy, so no scale is left bare.
+ */
+export function groundMaterial(shade: { value: THREE.Texture | null }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95 });
   m.name = 'cocora-ground';
+  const colour = { value: groundLayers('c') }, relief = { value: groundLayers('n') };
   m.onBeforeCompile = (s) => {
-    for (const n of ['grass', 'clay', 'stones', 'pebbles', 'rock']) {
-      s.uniforms[`${n}C`] = { value: cocoraTexture(`${n}_c`) };
-      s.uniforms[`${n}N`] = { value: cocoraTexture(`${n}_n`, false) };
-    }
+    Object.assign(s.uniforms, AIR, { shadeMap: shade });
+    s.uniforms.layerC = colour;
+    s.uniforms.layerN = relief;
     s.uniforms.barkC = { value: cocoraTexture('bark_c') };
+    // Soft relief: sharper filtering would only cost time.
+    const ledges = cocoraTexture('ledges', false), slopes = cocoraTexture('slopes', false);
+    ledges.anisotropy = 2; slopes.anisotropy = 1;
+    s.uniforms.ledges = { value: ledges };
+    s.uniforms.slopes = { value: slopes };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 splat;\nattribute vec4 extra;\nvarying vec4 vSplat;\nvarying vec4 vExtra;\nvarying vec3 vW;\nvarying vec3 vWN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat = splat; vExtra = extra; vW = position; vWN = normal;');
+      .replace('#include <common>', `#include <common>
+        attribute vec4 splat; attribute vec4 extra; varying vec4 vSplat, vExtra, vAir; varying vec3 vW, vWN;\n${AIR_GLSL}`)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat = splat; vExtra = extra; vW = position; vWN = normal; vAir = airAt(position);');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', /* glsl */`#include <common>
-        varying vec4 vSplat; varying vec4 vExtra; varying vec3 vW; varying vec3 vWN;
-        uniform sampler2D grassC, grassN, clayC, clayN, stonesC, stonesN, pebblesC, pebblesN, rockC, rockN, barkC;
-        ${NOISE_GLSL}
-        vec3 gN; float gRough;`)
+        varying vec4 vSplat, vExtra, vAir; varying vec3 vW, vWN;
+        uniform sampler2DArray layerC, layerN; uniform sampler2D barkC, ledges, slopes;
+        ${AIR_GLSL} ${SHADE_GLSL} ${PASTURE_GLSL} ${FAR_WOOD_GLSL}
+        // Turns the second copy of a tile; n * TURN turns its normals back.
+        const mat2 TURN = mat2(.8, .6, -.6, .8);
+        vec3 gN, gShade; float gRough;`)
       .replace('#include <color_fragment>', /* glsl */`
-        vec2 p = vW.xz, dx = dFdx(p), dy = dFdy(p);
-        float dist = length(vViewPosition), near = 1. - smoothstep(25., 110., dist);
-        float n0 = cNoise(p * .35), n1 = cNoise(p * 2.3), steep = 1. - normalize(vWN).y;
-        vec4 w = vSplat; float wet = vExtra.x, forest = vExtra.y, tree = vExtra.z;
-        // Cut banks and cattle steps bare the soil on steep pasture.
-        float bank = smoothstep(.16, .30, steep + (n0 - .5) * .10) * smoothstep(0., .25, 1. - dot(w, vec4(1.))) * (1. - smoothstep(60., 160., dist));
-        w.x += bank * .8;
-        float grass = max(0., 1. - dot(w, vec4(1.))) * step(forest, .995);
-        vec3 col = vec3(0.), nrm = vec3(0.); float sum = 0.; gRough = .96;
-        ${layer('clay', 'w.x', '.42', 'vec3(1.18, .98, .86)', '2.5')}
-        ${layer('stones', 'w.y', '.36', 'vec3(.88, .74, .62)', '1.7')}
-        ${layer('pebbles', 'w.z', '.55', 'vec3(.80)', '2.0')}
-        ${layer('rock', 'w.w', '.38', 'vec3(.95)', '2.6')}
+        vec2 p = vW.xz, dx = dFdx(p), dy = dFdy(p), rise = vec2(dFdx(vW.y), dFdy(vW.y)) / 7.;
+        float dist = length(vViewPosition), near = 1. - smoothstep(25., 110., dist), away = smoothstep(90., 420., dist);
+        vec3 wn = normalize(vWN);
+        float steep = 1. - wn.y;
+        vec4 n0 = texture2D(airNoise, p * .0078), n1 = texture2D(airNoise, p * .071 + .3);
+        vec4 w = vSplat; float wet = vExtra.x, tree = vExtra.z;
+        gShade = shadeAt(p);
+        // Folds and gullies of the hillside, growing with distance from the trail.
+        vec3 fold = away > 0. ? textureGrad(slopes, p / 610., dx / 610., dy / 610.).xyz * 2. - 1. : vec3(0.);
+        vec3 fine = texture2D(slopes, TURN * p / 173.).xyz * 2. - 1.;
+        // The small tile bows out where its repeats would show as a net.
+        float relief = smoothstep(60., 260., dist) * (1. - .85 * smoothstep(500., 1100., dist));
+        vec2 slope = (fold.xy * vec2(.75, -.75) * away + (fine.xy * vec2(.5, -.5)) * TURN * (.25 * near + .75 * relief)) * smoothstep(.01, .10, steep);
+        float gully = (fold.z * away + fine.z * .6 * max(near, relief)) * smoothstep(.01, .08, steep);
+        float forest = smoothstep(.30, .62, vExtra.y + (n1.r - .5) * .35 + gully * .9 * smoothstep(.04, .3, vExtra.y + away * .22) * (1. - .85 * smoothstep(.6, 1., vExtra.y)));
+
+        // Crowns are only seen from afar; close by this is the floor under them.
+        float under = forest * (1. - smoothstep(55., 150., dist)); forest -= under;
+        float bank = smoothstep(.17, .30, steep + (n1.b - .5) * .12) * smoothstep(0., .25, 1. - dot(w, vec4(1.))) * (1. - smoothstep(60., 160., dist));
+        w.x += bank * .55 * (1. - forest);
+        float grass = max(0., 1. - dot(w, vec4(1.)));
+        vec3 col = vec3(0.); vec2 nrm = vec2(0.); float sum = 0.;
+        ${layer(CLAY, 'w.x', '.42', 'vec3(1.05, .98, .92)', '2.5')}
+        ${layer(STONES, 'w.y', '.36', 'vec3(.80, .70, .60)', '1.7')}
+        ${layer(PEBBLES, 'w.z', '.55', 'vec3(.78)', '2.0')}
+        ${layer(ROCK, 'w.w', '.36', 'vec3(.52, .47, .40)', '1.9')}
+        nrm *= near * (1. - .55 * wet) * 1.25;
         if (grass > .004) {
-          vec3 a = textureGrad(grassC, p * .5, dx * .5, dy * .5).rgb;
-          vec2 q = mat2(.8, .6, -.6, .8) * p * .13;
-          vec3 b = texture2D(grassC, q).rgb;
-          vec3 g = pastureTint(p) * (.35 + 2.1 * dot(mix(b, a, .55 * near + .15), vec3(.33)) * 1.5);
-          // Cattle terracettes follow the contour lines of steep pasture.
-          if (steep > .035 && dist < 420.) {
-            float step1 = vW.y * .95 + cNoise(p * .09) * 3.2 + n0 * .8;
-            float ledge = smoothstep(.55, .95, abs(fract(step1) * 2. - 1.)) * smoothstep(.035, .12, steep) * (1. - smoothstep(140., 420., dist));
-            g = mix(g, g * vec3(.70, .60, .52), ledge * smoothstep(.30, .65, cNoise(p * .055 + 21.)) * .7);
+          vec3 g = pastureTint(p); vec2 t = vec2(0.);
+          if (forest < .99) {
+            // Grass clumps at two sizes; the larger one carries on where the first one blurs.
+            vec2 q = TURN * p * .093;
+            vec3 b = texture(layerC, vec3(q, ${PASTURE})).rgb, a = b;
+            if (near > 0.) {
+              a = textureGrad(layerC, vec3(p * .25, ${PASTURE}), dx * .25, dy * .25).rgb;
+              t = (textureGrad(layerN, vec3(p * .25, ${PASTURE}), dx * .25, dy * .25).xy * 2. - 1.) * near;
+            }
+            float lit = mix(dot(b, vec3(13.)), dot(a, vec3(13.)), .70 * near);
+            g = mix(g * (.30 + .70 * lit), (a + b) * 3.2, .22);
+            if (away < 1.) t += (textureGrad(layerN, vec3(q, ${PASTURE}), TURN * dx * .093, TURN * dy * .093).xy * 2. - 1.) * TURN * (1. - away) * .9;
+            if (under > .01) {
+              // Leaf litter and bare earth between the shade grass.
+              float bits = dot(textureGrad(layerC, vec3(TURN * p * .8, ${STONES}), dx * .8, dy * .8).rgb, vec3(.33));
+              g = mix(g * .92, vec3(.170, .112, .052) * (.25 + 3. * bits), under * smoothstep(.38, .66, n1.r * .55 + n1.b * .45) * .72);
+            }
+            // Cattle terracettes run along the contour: tile them by height, seen from the side. The herd leaves
+            // them in patches, worn in one place and grown over in the next.
+            float paths = smoothstep(.022, .095, steep) * smoothstep(.50, .74, n0.g * .7 + n1.g * .45) * (.35 + .65 * smoothstep(.35, .65, n1.r)) * (1. - under) * (1. - smoothstep(260., 620., dist));
+            float strayed = vW.y + (n0.b - .5) * 5. + (n1.g - .5) * 1.7;
+            if (paths > .01) {
+              float side = smoothstep(-.12, .12, abs(wn.z) - abs(wn.x));
+              vec2 l0 = vec2(p.y / 16., strayed / 7.), l1 = vec2(p.x / 16., l0.y);
+              vec3 l = vec3(0.);
+              if (side < 1.) l += textureGrad(ledges, l0, vec2(dx.y / 16., rise.x), vec2(dy.y / 16., rise.y)).rgb * (1. - side);
+              if (side > 0.) l += textureGrad(ledges, l1, vec2(dx.x / 16., rise.x), vec2(dy.x / 16., rise.y)).rgb * side;
+              l *= paths;
+              g = mix(g * (1. - .27 * l.g), vec3(.175, .118, .058), l.r * .26) * (1. + .5 * paths * (l.b / max(paths, .01) - .5));
+              t += normalize(wn.xz + 1e-4) * (l.g * .75 - l.r * .6);
+            }
+            // Gusts lay the pasture over and it shines as they pass.
+            float sheen = smoothstep(15., 60., dist) * (1. - smoothstep(420., 800., dist));
+            if (sheen > 0.) g *= 1. + (gustAt(p) - .35) * .55 * sheen;
+            // Wetter and greener in the drains, worn on the noses.
+            g *= mix(vec3(1.), vec3(.66, .84, .62), clamp(gully * 1.6, 0., 1.)) * (1. - .25 * clamp(-gully, 0., 1.));
           }
-          vec3 t = textureGrad(grassN, p * .5, dx * .5, dy * .5).xyz * 2. - 1.;
+          if (forest > .01) {
+            // Crowns from above; far away a second, larger and softer tile keeps them from blurring into felt.
+            float big = smoothstep(380., 1100., dist);
+            vec3 c = vec3(0.); vec2 f = vec2(0.);
+            if (big < 1.) {
+              c = textureGrad(layerC, vec3(TURN * p / 58., ${CANOPY}), TURN * dx / 58., TURN * dy / 58.).rgb * (1. - big);
+              f = (textureGrad(layerN, vec3(TURN * p / 58., ${CANOPY}), TURN * dx / 58., TURN * dy / 58.).xy * 2. - 1.) * TURN * (1. - big);
+            }
+            if (big > 0.) {
+              float lod = log2(max(length(dx), length(dy)) * ${(1024 / 190).toFixed(2)}) - .4;
+              c += textureLod(layerC, vec3(p.yx / 190., ${CANOPY}), lod).rgb * big;
+              f += (textureLod(layerN, vec3(p.yx / 190., ${CANOPY}), lod).yx * 2. - 1.) * big * .35;
+            }
+            c = mix(c, vec3(.024, .032, .010), .35 + .45 * big) * mix(vec3(1.9, 1.75, 1.5), vec3(3.4, 3.1, 1.9), n0.r) * (1. - .45 * clamp(gully * 1.4, -.4, 1.));
+            c *= farWood(dist);
+            g = mix(g, c, forest); t = mix(t, f * 1.25, forest);
+          }
           float k = grass * (.3 + grass); col += g * k; nrm += t * k; sum += k;
         }
         sum = max(sum, 1e-4); col /= sum; nrm /= sum;
         if (tree > .01) col = mix(col, texture2D(barkC, vec2(p.y * .8, p.x * .55)).rgb * vec3(.42, .30, .20), tree);
-        // Canopy seen from afar: dark clumps with lit crowns.
-        vec2 ruffle = vec2(0.);
-        if (forest > .01) {
-          vec2 cp = mat2(.77, .64, -.64, .77) * p + 5. * vec2(cNoise(p * .07), cNoise(p.yx * .07 + 4.));
-          float f1 = cNoise(cp * .16), f2 = cNoise(p * .047 + 9.), f3 = cNoise(cp * .41);
-          vec3 canopy = mix(vec3(.018, .038, .014), vec3(.075, .110, .030), f1 * .6 + f3 * .4) * (.7 + .6 * f2);
-          canopy = mix(canopy, vec3(.040, .064, .020) * (.75 + .5 * f2), smoothstep(300., 1300., dist) * .8);
-          col = mix(col, canopy, forest);
-          ruffle = forest * (1. - .8 * smoothstep(250., 1500., dist)) * -2.4
-            * vec2(cNoise(cp * .16 + vec2(.4, 0.)) - f1, cNoise(cp * .16 + vec2(0., .4)) - f1);
-        }
-        gRough = mix(.96, .48, smoothstep(.25, .95, wet + (n1 - .5) * .35));
-        col *= mix(1., .58, wet) * (.86 + .28 * n0);
-        diffuseColor.rgb = col;
-        vec3 wn = normalize(vWN);
-        nrm.xy *= near * (1. - .55 * wet) * 1.25;
-        nrm.xy += ruffle;
-        gN = normalize(wn + vec3(nrm.x, 0., nrm.y));`)
+        gRough = mix(.96, .42, smoothstep(.25, .95, wet + (n1.b - .5) * .35));
+        diffuseColor.rgb = col * mix(1., .52, wet) * (.84 + .32 * n1.r);
+        gN = normalize(wn + vec3(nrm.x, 0., nrm.y) + vec3(slope.x, 0., slope.y));`)
+      .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${DRY_LIGHT}`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
-      .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.)).xyz);');
+      .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.)).xyz);')
+      .replace('#include <lights_fragment_begin>', /* glsl */`#include <lights_fragment_begin>
+        float cloud = cloudLight(vW);
+        reflectedLight.directDiffuse *= cloud; reflectedLight.directSpecular *= cloud * smoothstep(.93, .6, gRough);${STILL_GLSL}`)
+      // The environment map only matters where the ground is wet enough to mirror it.
+      .replace('#include <lights_fragment_maps>', /* glsl */`
+        irradiance += skyLight(gN.y);
+        if (gRough < .9) radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness) * smoothstep(.9, .6, gRough);`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.indirectDiffuse *= gShade.y; reflectedLight.indirectSpecular *= gShade.y * smoothstep(.93, .6, gRough);`)
+      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vAir.rgb, vAir.a);');
   };
   return m;
 }

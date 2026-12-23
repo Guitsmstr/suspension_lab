@@ -1,4 +1,4 @@
-"""Bakes the original Cocora alpha textures (palm frond, leaf cluster, cloud). Deterministic; needs Pillow + numpy."""
+"""Bakes the original Cocora alpha textures (palm frond, cloud). Deterministic; needs Pillow + numpy."""
 import math, random, sys
 import numpy as np
 from PIL import Image, ImageDraw
@@ -40,20 +40,6 @@ def frond():
     d.polygon([(cx - 5 * S, H * S), (cx + 5 * S, H * S), (cx + S, 30), (cx - S, 30)], fill=(142, 146, 92, 255))
     finish(im.resize((W, H), Image.LANCZOS), 'frond')
 
-def leaves():
-    R = random.Random(11); N, S = 512, 2; im = Image.new('RGBA', (N * S, N * S)); d = ImageDraw.Draw(im); c = N * S / 2
-    for i in range(16):
-        a = R.uniform(0, math.tau); r = c * R.uniform(.5, .85)
-        d.line([(c, c), (c + math.cos(a) * r, c + math.sin(a) * r)], fill=(70, 58, 40, 255), width=3 * S)
-    for i in range(1150):
-        k = i / 1150; a = R.uniform(0, math.tau); r = c * (.52 + .34 * abs(math.sin(a * 2.5 + 1) * math.cos(a * 1.5))) * R.random() ** .62
-        x, y = c + math.cos(a) * r, c + math.sin(a) * r; b = a + R.gauss(0, .8)
-        L = R.uniform(13, 25) * S; w = L * .22; g = (.45 + .65 * k) * R.uniform(.85, 1.15)
-        col = (int(84 * g), int(104 * g), int(46 * g), 255); ux, uy = math.cos(b), math.sin(b)
-        pts = [(x + ux * L * t - uy * w * s, y + uy * L * t + ux * w * s) for t, s in ((0, 0), (.3, .9), (.62, .8), (1, 0), (.62, -.8), (.3, -.9))]
-        d.polygon(pts, fill=col); d.line([pts[0], pts[3]], fill=(int(120 * g), int(150 * g), int(80 * g), 255), width=S)
-    finish(im.resize((N, N), Image.LANCZOS), 'leaves')
-
 def cloud():
     rs = np.random.RandomState(5); W, H = 512, 256; f = np.zeros((H, W), np.float32); amp = 1
     for o in range(6):
@@ -64,4 +50,4 @@ def cloud():
     l = np.clip(.86 + .16 * f - .10 * y, 0, 1) * 255
     Image.fromarray(np.stack([l, l, l, al * 255], -1).astype(np.uint8), 'RGBA').save(f'{OUT}/cloud.webp', quality=80, method=6)
 
-frond(); leaves(); cloud()
+frond(); cloud()

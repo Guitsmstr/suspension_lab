@@ -93,10 +93,11 @@ export async function reviewCocoraEffects(page, check, shots, mobile) {
   await page.waitForFunction((phase) => window.__sim.world().trailEffects.waterPhase > phase + 0.20, wet.waterPhase);
   const later = (await world(page)).trailEffects;
   await capture('ford-flow');
-  check(`Cocora ${tier}: wheel splash freezes on pause while the ford shader keeps flowing`,
+  check(`Cocora ${tier}: wheel splash rinses the body and freezes on pause while the ford shader keeps flowing`,
     wet.water >= 15 && wet.live > 0 && later.live === wet.live && later.water === wet.water
-    && later.waterPhase > wet.waterPhase && later.dirt === dirt.dirt && later.marks === dirt.marks,
-    `splash emissions=${later.water}; live=${later.live}; water phase advanced; dirt/marks retained`);
+    && later.waterPhase > wet.waterPhase && wet.dirt > 0 && wet.dirt < dirt.dirt && wet.marks >= dirt.marks
+    && later.dirt === wet.dirt && later.marks === wet.marks,
+    `splash emissions=${later.water}; live=${later.live}; water phase advanced; dirt ${dirt.dirt.toFixed(3)} → ${later.dirt.toFixed(3)}, marks retained`);
 
   // Structural stress, not a gameplay or FPS oracle. Feed a bounded sample
   // stream into the existing read-only Vehicle seam in this test tab only.

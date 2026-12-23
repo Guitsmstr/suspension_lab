@@ -231,7 +231,7 @@ export function corridorHeight(s: number, o: number): number {
   return h;
 }
 
-function lattice(ix: number, iz: number): number {
+export function lattice(ix: number, iz: number): number {
   let h = Math.imul(ix, 0x9e3779b1) ^ Math.imul(iz, 0x85ebca77);
   h = Math.imul(h ^ (h >>> 15), 0xc2b2ae3d);
   return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
@@ -249,6 +249,16 @@ const VALLEY_X = 10;
 const FORD_X = 16.8;
 const FORD_Z = 22.6;
 
+/** The rounded pyramid that closes the valley, as Morrogacho does in Cocora. */
+const MORRO = { x: 70, z: 1780, height: 560, reach: 620 } as const;
+
+/** Relief of a worn, forested range, about [0, 1]: broad rounded crests with spurs, no peaks. */
+function oldRange(x: number, z: number): number {
+  const wx = x + 150 * (valueNoise(x / 430 + 3, z / 430) - 0.5), wz = z + 150 * (valueNoise(x / 430, z / 430 + 60) - 0.5);
+  const crest = (n: number): number => 1.13 - Math.sqrt((2 * n - 1) ** 2 + 0.07) * 1.03;
+  return 0.60 * crest(valueNoise(wx / 640 + 2, wz / 640 + 31)) + 0.24 * crest(valueNoise(wx / 250 + 19, wz / 250 + 5)) + 0.09 * valueNoise(wx / 105, wz / 105 + 44);
+}
+
 /** The valley without trail or stream: floor, pasture hills, then mountains. */
 function valleyHeight(x: number, z: number): number {
   const u = x - VALLEY_X - 34 * Math.sin(z / 310);
@@ -257,11 +267,21 @@ function valleyHeight(x: number, z: number): number {
   const roll = (valueNoise(x / 13, z / 13) - 0.5) * 0.7 + (valueNoise(x / 34 + 5, z / 34) - 0.5) * 1.6;
   let h = 0.7 + roll * smooth((Math.abs(u) - 4) / 16);
   h += 74 * (1 - Math.exp(-((a / 105) ** 1.45))) * (0.72 + 0.5 * spur);
-  const far = Math.max(smooth((a - 130) / 900), 0.95 * smooth((Math.abs(z) - 420) / 1500));
+  // The head of the valley stays open, so its last mountain shows between the walls.
+  const far = Math.max(smooth((a - 130) / 900), 0.95 * smooth((Math.abs(z) - 420) / 1500) * (0.42 + 0.58 * smooth(a / 800)));
   if (far > 0) {
     let ridge = 0, amp = 0.55, f = 1 / 560;
     for (let i = 0; i < 5; i++, amp *= 0.48, f *= 2.07) ridge += amp * (1 - Math.abs(2 * valueNoise(x * f + 17 * i, z * f + 31) - 1));
+    const old = smooth((far - 0.02) / 0.16);
+    if (old > 0) ridge += (oldRange(x, z) - ridge) * old;
     h += 780 * far * ridge;
+    if (z > 600) {
+      // Spurs run down from its top, with a ravine between each two.
+      const mx = x - MORRO.x, mz = z - MORRO.z, spurs = valueNoise(Math.atan2(mx, -mz) * 2.6 + 20, Math.hypot(mx, mz) / 420);
+      const r = Math.hypot(mx, mz) * (0.74 + 0.30 * valueNoise(x / 210 + 7, z / 210) + 0.26 * spurs) / MORRO.reach;
+      const over = MORRO.height * Math.exp(-(r ** 1.45)) - h, t = Math.min(1, Math.max(0, 0.5 + over / 160));
+      h += over * t + 80 * t * (1 - t);
+    }
   }
   return h;
 }
@@ -311,4 +331,9 @@ export function forestAt(x: number, z: number): number {
   const d = Math.hypot(x - VALLEY_X, z);
   const patch = valueNoise(x / 95 + 40, z / 95 + 8) * 0.65 + valueNoise(x / 31, z / 31 + 70) * 0.35;
   return smooth((patch - 0.60 + 0.34 * smooth((d - 170) / 500)) / 0.10);
+}
+
+/** The same with the cloud forest, which covers everything above the pasture hills. */
+export function woodAt(x: number, y: number, z: number): number {
+  return Math.max(forestAt(x, z), smooth((y - 110) / 120));
 }

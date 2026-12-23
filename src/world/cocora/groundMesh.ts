@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TrailSurfaceInfo } from '../surface';
-import { COCORA_BOUND, COCORA_MESH, LOGS_AND_DITCH, SHOULDER, STREAM_X, approachDistance, forestAt, smooth, streamDistance, valueNoise } from './route';
+import { COCORA_BOUND, COCORA_MESH, forestAt } from './route';
 import { groundMaterial } from './groundMaterial';
+import { soilAt, type Soil } from './soil';
 import type { CocoraTerrain } from './terrain';
 
 export interface CocoraGroundTile {
@@ -32,13 +33,14 @@ function tileAxes(bands: ReadonlyArray<readonly [number, number]>): number[][] {
 }
 
 /** Tiled heightfield. Shared axes at tile seams, no tier-specific height/LOD. */
-export function buildCocoraGround(terrain: CocoraTerrain): CocoraGroundTile[] {
+export function buildCocoraGround(terrain: CocoraTerrain, shade: { value: THREE.Texture | null } = { value: null }): CocoraGroundTile[] {
   const xTiles = tileAxes(COCORA_MESH.xBands);
   const zTiles = tileAxes(COCORA_MESH.zBands);
   const tiles: CocoraGroundTile[] = [];
-  const material = groundMaterial();
+  const material = groundMaterial(shade);
   const surface: TrailSurfaceInfo = { kind: 'gravel', mu: 0, rolling: 0, waterDrag: 0, depth: 0, groundY: 0 };
   const projection = { s: 0, o: 0, distanceSq: Infinity, halfWidth: 0, span: -1 };
+  const soil: Soil = { clay: 0, stones: 0, pebbles: 0, rock: 0, bark: 0, wet: 0, edge: 0 };
   const normal = new THREE.Vector3();
   for (const zs of zTiles) for (const xs of xTiles) {
     const nx = xs.length, nz = zs.length;
@@ -50,31 +52,10 @@ export function buildCocoraGround(terrain: CocoraTerrain): CocoraGroundTile[] {
       terrain.surfaceInfoAt(x, z, surface);
       terrain.project(x, z, projection);
       terrain.normalAt(x, z, normal);
-      const edge = smooth((projection.halfWidth + SHOULDER * 0.33 + (valueNoise(x * 1.7, z * 1.7) - 0.5) * 0.9 - Math.sqrt(projection.distanceSq)) / (SHOULDER * 0.66));
-      const lead = 1 - smooth((approachDistance(x, z) + 0.5 + valueNoise(x * 1.7, z * 1.7)) / 0.9);
-      // clay, stones, pebbles, rock; grass is what remains. Then wetness, forest, tread, bark.
-      let clay = 0, stones = 0, pebbles = 0, rock = 0, bark = 0, wet: number;
-      const worn = valueNoise(x * 0.5 + 20, z * 0.5);
-      const lane = smooth(1 - Math.abs(Math.abs(projection.o) - 0.72 - 0.10 * Math.sin(z * 0.6)) / 0.52);
-      if (surface.kind === 'mud') { clay = 1; wet = 0.35 + 0.6 * lane; }
-      else if (surface.kind === 'rock') { rock = 0.75; stones = 0.25; wet = 0.12; }
-      else if (projection.s > 159.6 && projection.s < 170.4) { pebbles = 1; wet = surface.depth > 0 ? 0.9 : 0.4; }
-      else { stones = 0.25 + 0.55 * worn; clay = 1 - stones; wet = 0.10 + 0.30 * lane * (1 - worn); }
-      if (projection.s > 137 && projection.s < 152) {
-        for (const [s, span, relief] of LOGS_AND_DITCH) {
-          const m = smooth((span * 0.9 - Math.abs(projection.s - s)) / (span * 0.25)) * smooth((2.0 - Math.abs(projection.o)) / 0.2);
-          if (relief > 0) bark = Math.max(bark, m); else wet = Math.max(wet, 0.8 * m);
-        }
-      }
-      // Grass keeps the crown between the wheel tracks where nothing scrapes it off.
-      const crown = surface.kind === 'gravel' && bark === 0 && Math.abs(projection.s - 165) > 8 ? smooth((0.34 - Math.abs(projection.o)) / 0.22) * smooth((worn - 0.35) * 5) * 0.85 : 0;
-      const trail = Math.max(edge * (1 - crown), lead * (1 - edge));
-      clay *= trail; stones *= trail; pebbles *= trail; rock *= trail; wet *= edge;
-      const stream = x > STREAM_X[0] && x < STREAM_X[1] ? smooth((4.9 - streamDistance(x, z)) / 1.4) * (1 - edge) : 0;
-      if (stream > 0) { pebbles += stream; wet = Math.max(wet, stream * smooth((3.9 - streamDistance(x, z)) / 0.8)); }
+      soilAt(x, z, surface.kind, surface.depth, projection, soil);
       const q = (p / 3) * 4;
-      splat[q] = clay * 255; splat[q + 1] = stones * 255; splat[q + 2] = Math.min(1, pebbles) * 255; splat[q + 3] = rock * 255;
-      extra[q] = wet * 255; extra[q + 1] = forestAt(x, z) * 255 * (1 - edge) * 0.6; extra[q + 2] = bark * 255; extra[q + 3] = 0;
+      splat[q] = soil.clay * 255; splat[q + 1] = soil.stones * 255; splat[q + 2] = soil.pebbles * 255; splat[q + 3] = soil.rock * 255;
+      extra[q] = soil.wet * 255; extra[q + 1] = forestAt(x, z) * 255 * (1 - soil.edge) * 0.8; extra[q + 2] = soil.bark * 255; extra[q + 3] = 0;
       positions[p] = x;
       positions[p + 1] = surface.groundY;
       positions[p + 2] = z;

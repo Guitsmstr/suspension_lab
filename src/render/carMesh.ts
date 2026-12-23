@@ -236,7 +236,7 @@ ${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_
             float flecks = sin(79.*p.x+21.*p.y)*sin(62.*p.z-58.*p.y);
             float mottling = .69+.21*sin(12.*p.z+8.*p.y)*cos(19.*p.y-8.*p.x)+.10*flecks;
             float coating = clamp(cocoraDirt*vCocoraMask.w*mottling*1.65,0.,.95);
-            diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.078,.024,.009),vec3(.235,.088,.034),mottling),coating);`)
+            diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.052,.021,.010),vec3(.150,.066,.031),mottling),coating);`)
             .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
               roughnessFactor = mix(roughnessFactor,.91,coating);`);
         };

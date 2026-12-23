@@ -1,22 +1,12 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { foliageLight } from './groundMaterial';
+import { SUN, breathe } from './air';
+import { buildBillboards, foliage, palmCrown, rng, treeGeometry, trunkGeometry } from './foliage';
+import type { Occluder } from './shade';
+import { CASCADE, cascadeRocks, shoreReach } from './stream';
 import { cocoraTexture } from './textures';
-import { COCORA_BOUND, ROUTE_LENGTH, STREAM_X, forestAt, hillsHeight, routePoint, streamDistance, streamZ, type RoutePoint } from './route';
+import { COCORA_BOUND, ROUTE_LENGTH, STREAM_X, approachDistance, forestAt, hillsHeight, routePoint, streamDistance, streamZ, woodAt, type RoutePoint } from './route';
 import type { CocoraTerrain } from './terrain';
-
-/** Deterministic mulberry32 so placement is identical across visits. */
-function rng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** Cold placement only. Include both ends; the 0.2 m guard below covers
  * the largest centerline and width variation between adjacent samples. */
@@ -37,9 +27,10 @@ function clearance(x: number, z: number, route: RoutePoint[]): number {
 /**
  * Original cloud-forest dressing: Quindío wax palms, mossy rocks and fern
  * clumps, weathered posts and river cobbles. Each repeated shape is batched by
- * material. Purely visual; nothing here feeds the physics sampler.
+ * material. Purely visual; nothing here feeds the physics sampler. What stands
+ * on the ground is reported in `occluders` for its still shade.
  */
-export function buildCocoraScenery(terrain: CocoraTerrain, reduced: boolean, seed = 0xc0c0a, time = { value: 0 }): THREE.Group {
+export function buildCocoraScenery(terrain: CocoraTerrain, reduced: boolean, seed = 0xc0c0a, occluders: Occluder[] = []): THREE.Group {
   const group = new THREE.Group();
   group.name = 'cocora-scenery';
   let rand = rng(seed);
@@ -70,14 +61,14 @@ export function buildCocoraScenery(terrain: CocoraTerrain, reduced: boolean, see
     const grove = (Math.sin(x * 0.045 + 1.3) * Math.cos(z * 0.038) + 1) / 2;
     if (rand() > 0.10 + grove ** 2 || forestAt(x, z) > 0.45) continue;
     if (Math.max(Math.abs(x), Math.abs(z)) < 100 && clearance(x, z, route) < 4.6) continue;
-    if (x > STREAM_X[0] && x < STREAM_X[1] && streamDistance(x, z) < 6) continue;
+    if (x > STREAM_X[0] && x < STREAM_X[1] && streamDistance(x, z) < 6 || hidesCascade(x, z)) continue;
     palms.push([x, hillsHeight(x, z), z, r]);
   }
   // Nearest first, so distant palms can use the light crown.
   palms.sort((a, b) => a[3] - b[3]);
   const split = Math.min(palms.length, reduced ? 16 : 60);
-  const bark = new THREE.MeshStandardMaterial({ map: cocoraTexture('bark_c'), normalMap: cocoraTexture('bark_n', false), color: 0xb9b3a4, roughness: 0.92 });
-  const frondMat = foliage('frond', 0xffffff, time, 0.10);
+  const bark = breathe(new THREE.MeshStandardMaterial({ map: cocoraTexture('bark_c'), normalMap: cocoraTexture('bark_n', false), color: 0xc9cfd0, roughness: 0.92 }));
+  const frondMat = foliage('frond', 0.13);
   const levels: [string, THREE.BufferGeometry, THREE.BufferGeometry, number, number][] = [
     ['near', trunkGeometry(reduced ? 7 : 12, 6), palmCrown(reduced ? 14 : 24, reduced ? 4 : 7, true, seed), 0, split],
     ['far', trunkGeometry(5, 1), palmCrown(reduced ? 9 : 12, 3, false, seed), split, palms.length],
@@ -96,10 +87,12 @@ export function buildCocoraScenery(terrain: CocoraTerrain, reduced: boolean, see
       trunks.setMatrixAt(i - from, stamp.matrix);
       trunks.setColorAt(i - from, tint.setScalar(0.72 + rand() * 0.38));
       stamp.position.copy(new THREE.Vector3(0, 1, 0).applyMatrix4(stamp.matrix));
-      stamp.scale.setScalar(0.85 + rand() * 0.35);
+      const crown = 0.85 + rand() * 0.35;
+      stamp.scale.setScalar(crown);
       stamp.updateMatrix();
+      occluders.push({ x, z, height: h, spread: crown, kind: 'palm' });
       crowns.setMatrixAt(i - from, stamp.matrix);
-      crowns.setColorAt(i - from, tint.setHSL(0.24 + rand() * 0.05, 0.10, 0.72 + rand() * 0.25));
+      crowns.setColorAt(i - from, tint.setHSL(0.17 + rand() * 0.06, 0.16, 0.62 + rand() * 0.25));
     }
     trunks.castShadow = crowns.castShadow = !reduced && name === 'near';
     trunks.receiveShadow = true;
@@ -108,21 +101,22 @@ export function buildCocoraScenery(terrain: CocoraTerrain, reduced: boolean, see
   }
 
   // --- Native trees and shrubs: ravines, stream banks, forest edge. ---
-  const leafMat = foliage('leaves', 0xffffff, time, 0.05);
-  const wood = new THREE.MeshStandardMaterial({ map: cocoraTexture('bark_c'), color: 0x6d5a48, roughness: 1 });
-  const kinds = [treeGeometry(seed, reduced ? 40 : 130, 'round'), treeGeometry(seed + 1, reduced ? 34 : 110, 'tall'), treeGeometry(seed + 2, reduced ? 14 : 40, 'shrub'), treeGeometry(seed + 3, 13, 'round')];
-  const spots: [number, number, number, number, number][][] = [[], [], [], []];
+  const leafMat = foliage('leaves', 0.05);
+  const wood = breathe(new THREE.MeshStandardMaterial({ map: cocoraTexture('bark_c'), color: 0x5d4f41, roughness: 1 }));
+  const kinds = [treeGeometry(seed, reduced ? 160 : 380, 'round'), treeGeometry(seed + 1, reduced ? 120 : 270, 'tall'), treeGeometry(seed + 2, reduced ? 38 : 74, 'shrub')];
+  const spots: [number, number, number, number, number][][] = [[], [], []];
   rand = rng(seed ^ 0x7e1);
-  for (let tries = 0; tries < (reduced ? 9000 : 24000); tries++) {
-    const r = 12 + 900 * rand() ** 1.5, a = rand() * Math.PI * 2, x = 10 + Math.cos(a) * r, z = -20 + Math.sin(a) * r;
+  for (let tries = 0; tries < (reduced ? 4500 : 12000); tries++) {
+    const x = 10 + (rand() * 2 - 1) * TREE_REACH, z = -20 + (rand() * 2 - 1) * TREE_REACH;
     const inside = Math.max(Math.abs(x), Math.abs(z)) < 104;
     const c = inside ? clearance(x, z, route) : 99;
-    const sd = x > STREAM_X[0] - 40 && x < STREAM_X[1] ? streamDistance(x, z) : 99;
-    const want = Math.max(forestAt(x, z) * 0.9, sd > 6.5 && sd < 17 ? 0.75 : 0, 0.012);
+    const sd = x > STREAM_X[0] - 40 && x < STREAM_X[1] + 8 ? streamDistance(x, z) : 99;
+    const want = Math.max(forestAt(x, z) * 0.9, sd > 6.5 && sd < 17 ? 0.75 : 0, 0.016);
+    const roll = rand();
     if (c < 5.5 || sd < 6 || rand() > want) continue;
-    const near = r < 170, roll = rand();
-    const kind = near ? (c < 10 || roll < 0.45 ? 2 : roll < 0.8 ? 0 : 1) : 3;
-    if (spots[kind].length < (reduced ? [40, 20, 90, 380] : [130, 60, 260, 1700])[kind]) spots[kind].push([x, hillsHeight(x, z), z, rand(), rand()]);
+    const kind = c < 10 || roll < 0.45 ? 2 : roll < 0.8 ? 0 : 1;
+    if (approachDistance(x, z) < 2.4 || hidesCascade(x, z) && (kind !== 2 || x < CASCADE.x + 9)) continue;
+    if (spots[kind].length < (reduced ? [40, 20, 90] : [130, 60, 300])[kind]) spots[kind].push([x, hillsHeight(x, z), z, rand(), rand()]);
   }
   kinds.forEach(({ leaf, trunk }, k) => {
     const n = spots[k].length;
@@ -130,32 +124,47 @@ export function buildCocoraScenery(terrain: CocoraTerrain, reduced: boolean, see
     const leaves = new THREE.InstancedMesh(leaf, leafMat, n), stems = trunk ? new THREE.InstancedMesh(trunk, wood, n) : null;
     leaves.name = `trees-${k}`; if (stems) stems.name = `tree-stems-${k}`;
     spots[k].forEach(([x, y, z, u, v], i) => {
-      const s = k === 2 ? 0.7 + u * 0.9 : k === 3 ? 0.9 + u * 1.1 : 0.75 + u * 0.6;
+      const s = k === 2 ? 0.7 + u * 0.9 : 0.75 + u * 0.6;
       stamp.position.set(x, y - 0.15, z); stamp.rotation.set(0, v * 6.28, 0); stamp.scale.set(s, s * (0.85 + v * 0.35), s); stamp.updateMatrix();
       leaves.setMatrixAt(i, stamp.matrix); stems?.setMatrixAt(i, stamp.matrix);
-      leaves.setColorAt(i, tint.setHSL(0.13 + v * 0.10, 0.30, 0.42 + u * 0.36));
+      leaves.setColorAt(i, tint.setHSL(0.13 + v * 0.10, 0.22, 0.52 + u * 0.36));
+      occluders.push(k === 2 ? { x, z, height: 1.4 * s, spread: 1.5 * s, kind: 'bush' } : { x, z, height: (k ? 11 : 9) * s, spread: (k ? 2.6 : 3.9) * s, kind: 'tree' });
     });
-    leaves.castShadow = !reduced && k < 3; leaves.receiveShadow = k < 3;
-    group.add(leaves); if (stems && k < 3) { stems.castShadow = !reduced; group.add(stems); }
+    leaves.castShadow = !reduced; leaves.receiveShadow = true;
+    // A third of the sprigs is enough for a soft shadow.
+    leaves.onBeforeShadow = () => leaf.setDrawRange(0, leaf.userData.shadowCount as number);
+    leaves.onAfterShadow = () => leaf.setDrawRange(0, Infinity);
+    group.add(leaves); if (stems) { stems.castShadow = !reduced; group.add(stems); }
   });
+  group.add(plantForest(reduced, seed));
 
   // --- Scanned boulders and ferns arrive after the first frame. ---
   rand = rng(seed ^ 0xb3d0);
-  const rocks: [number, number, number, number][] = place(reduced ? 36 : 80, 2.2, 40).map(([x, y, z]) => [x, y, z, 0.35 + rand() ** 2 * 1.1]);
+  const rocks: [number, number, number, number][] = place(reduced ? 36 : 80, 2.2, 40)
+    .map(([x, y, z]): [number, number, number, number] => [x, y, z, 0.35 + rand() ** 2 * 1.1]).filter(([x, , z, s]) => approachDistance(x, z) > s * 1.35);
   for (let i = 0; i < (reduced ? 60 : 190); i++) {
     const x = STREAM_X[0] + rand() * (STREAM_X[1] - STREAM_X[0]), side = rand() < 0.5 ? -1 : 1, z = streamZ(x) + side * (rand() < 0.3 ? rand() * 3 : 3 + rand() * 2.6);
     const size = 0.16 + rand() ** 2.2 * 0.95;
     if (clearance(x, z, route) < size * 1.35 + 0.1 || Math.abs(z) > 105) continue;
     rocks.push([x, terrain.heightAt(x, z), z, size]);
   }
+  // Cobbles along both shores and both sides of the ford, where water meets land.
+  for (let i = 0; i < (reduced ? 70 : 260); i++) {
+    const x = i % 3 ? CASCADE.x + 8 + rand() * (STREAM_X[1] - CASCADE.x - 8) : 16.8 + (rand() < 0.5 ? -1 : 1) * (2.1 + rand() ** 2 * 1.4);
+    const z = i % 3 ? streamZ(x) + (rand() < 0.5 ? -1 : 1) * (shoreReach(x, streamZ(x) + 4) - 0.6 + rand() * 1.3) : 15.4 + rand() * 14.5, size = 0.08 + rand() ** 2 * 0.26;
+    if (clearance(x, z, route) < size * 1.35 + 0.1) continue;
+    rocks.push([x, terrain.heightAt(x, z), z, size]);
+  }
+  rocks.push(...cascadeRocks());
   const ferns: [number, number, number, number][] = place(reduced ? 90 : 260, 1.1, 14)
     .filter(([x, , z]) => x < STREAM_X[0] || x > STREAM_X[1] || streamDistance(x, z) > 5.4).map(([x, y, z]) => [x, y, z, 0.7 + rand() * 0.8]);
+  for (const [x, , z, s] of rocks) if (s > 0.2) occluders.push({ x, z, height: s, spread: s, kind: 'rock' });
   scatterScan(group, 'rock_moss_set_02', 'mossy-rocks', 7, rocks, 0.12, 1, 1.05, !reduced);
   scatterScan(group, 'fern_02', 'fern-clumps', 4, ferns, 0.03, 1.1, 0.95, false);
 
   const p: RoutePoint = { x: 0, z: 0, yaw: 0, halfWidth: 0 };
   const fence = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.072, 0.105, 1, 5),
-    new THREE.MeshStandardMaterial({ color: 0x82644e, roughness: 1 }), 52);
+    breathe(new THREE.MeshStandardMaterial({ color: 0x6f5c4b, roughness: 1 })), 52);
   fence.name = 'weathered-fence-posts';
   fence.count = 0;
   const wires: number[] = [];
@@ -189,6 +198,50 @@ export function buildCocoraScenery(terrain: CocoraTerrain, reduced: boolean, see
   return group;
 }
 
+/** Keeps the cascade, its chute and the view of both from the ford open. */
+function hidesCascade(x: number, z: number): boolean {
+  if (x < CASCADE.x) return x > CASCADE.x - 32 && streamDistance(x, z) < 4.5;
+  // A wedge that opens from the cascade to the stretch of trail around the ford.
+  const t = (x - CASCADE.x) / (14 - CASCADE.x);
+  return t < 1 && z > CASCADE.z - 4.5 + (15 - CASCADE.z) * t && z < CASCADE.z + 4.5 + (22 - CASCADE.z) * t;
+}
+
+/** Half side of the area with 3D trees [m]; billboards take over outside it. */
+const TREE_REACH = 118;
+
+/**
+ * Forest over the hills: one jittered spot per cell, so it covers any length.
+ * Dense woods use whole groves; edges and pasture get single trees. A second
+ * ring dresses the mountains with larger groves, only where they face the valley.
+ */
+function plantForest(reduced: boolean, seed: number): THREE.Mesh {
+  const plants: { d: number; at: number[]; look: number[] }[] = [], rand = rng(seed ^ 0xf0e57);
+  const add = (x: number, y: number, z: number, d: number, size: number, card: number): void => {
+    // Slopes that face the sun are lighter, so spurs and ravines read from across the valley.
+    const lit = 0.55 - 1.1 * (hillsHeight(x + SUN.x * 24, z + SUN.z * 24) - y) / 24;
+    plants.push({ d, at: [x, y - size * 0.02, z, size], look: [card, 0.75 * Math.min(1, Math.max(0, lit)) + 0.25 * rand(), rand() < 0.5 ? 1 : -1] });
+  };
+  const cell = reduced ? 17 : 11;
+  for (let j = Math.floor(-1000 / cell); j * cell < 1000; j++) for (let i = Math.floor(-760 / cell); i * cell < 780; i++) {
+    const x = (i + rand()) * cell, z = (j + rand()) * cell, roll = rand(), u = rand(), v = rand();
+    if (Math.abs(x - 10) < TREE_REACH && Math.abs(z + 20) < TREE_REACH) continue;
+    const d = Math.hypot(x - 10, z + 20), y = hillsHeight(x, z), wood = woodAt(x, y, z);
+    if (roll > Math.max(wood * (d > 520 ? 0.55 : 0.9), 0.035)) continue;
+    const grove = wood > 0.55 && v < 0.75;
+    add(x, y, z, d, grove ? 17 + 9 * u : v < 0.35 ? 5 + 3 * u : 9 + 5 * u, grove ? Math.floor(u * 2) : v < 0.35 ? 5 : 2 + Math.floor(u * 3));
+  }
+  const far = reduced ? 40 : 24;
+  for (let z = -1500; z < 2100; z += far) for (let x = -1300; x < 1300; x += far) {
+    if (Math.abs(z) < 990 && Math.abs(x - 10) < 760) continue;
+    const px = x + rand() * far, pz = z + rand() * far, u = rand(), d = Math.hypot(px - 10, pz + 20), y = hillsHeight(px, pz);
+    if (y < 90 || y - hillsHeight(px * (1 - 25 / d), pz * (1 - 25 / d)) < 2) continue;
+    add(px, y, pz, d, (reduced ? 44 : 27) + 12 * u, Math.floor(u * 2));
+  }
+  // Nearest first: the far ones are then mostly hidden before they are shaded.
+  plants.sort((a, b) => a.d - b.d);
+  return buildBillboards(new Float32Array(plants.flatMap((p) => p.at)), new Float32Array(plants.flatMap((p) => p.look)));
+}
+
 const scans = new Map<string, Promise<THREE.Mesh[]>>();
 function loadScan(file: string): Promise<THREE.Mesh[]> {
   let scan = scans.get(file);
@@ -197,7 +250,7 @@ function loadScan(file: string): Promise<THREE.Mesh[]> {
       const meshes: THREE.Mesh[] = [];
       asset.scene.traverse((o) => { if (o instanceof THREE.Mesh) meshes.push(o); });
       for (const { material } of meshes) {
-        const m = material as THREE.MeshStandardMaterial;
+        const m = breathe(material as THREE.MeshStandardMaterial);
         m.metalness = 0;
         m.roughness = 0.9;
         if (file.startsWith('fern')) {
@@ -221,7 +274,7 @@ function scatterScan(group: THREE.Group, file: string, name: string, pieces: num
   sink: number, scale: number, shade: number, shadow: boolean): void {
   const stamp = new THREE.Object3D(), tint = new THREE.Color();
   const sets = Array.from({ length: pieces }, (_, k) => {
-    const mine = items.filter((__, i) => i % pieces === k);
+    const mine = items.filter((__, i) => i % pieces === k).sort((a, b) => b[3] - a[3]);
     const mesh = new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial(), mine.length);
     mesh.name = `${name}-${k}`;
     mesh.visible = false;
@@ -235,6 +288,10 @@ function scatterScan(group: THREE.Group, file: string, name: string, pieces: num
     });
     mesh.castShadow = shadow;
     mesh.receiveShadow = true;
+    // Largest first: cobbles stay out of the shadow pass.
+    const large = mine.filter(([, , , s]) => s > 0.35).length;
+    mesh.onBeforeShadow = () => { mesh.count = large; };
+    mesh.onAfterShadow = () => { mesh.count = mine.length; };
     // Footprint of the largest piece per unit of scale, for the clearance check.
     mesh.userData.footprint = name === 'mossy-rocks' ? 1.35 : 0.68;
     group.add(mesh);
@@ -247,100 +304,4 @@ function scatterScan(group: THREE.Group, file: string, name: string, pieces: num
     mesh.computeBoundingSphere();
     mesh.visible = true;
   })).catch((error: unknown) => console.error(`Cocora: ${file} did not load`, error));
-}
-
-/** Alpha-tested foliage that sways and lets some light through. */
-function foliage(map: string, color: number, time: { value: number }, sway: number): THREE.MeshLambertMaterial {
-  const m = new THREE.MeshLambertMaterial({ map: cocoraTexture(map, true, false), color, side: THREE.DoubleSide, alphaTest: 0.42, vertexColors: true });
-  m.onBeforeCompile = (s) => {
-    s.uniforms.wind = time;
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float wind;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        float ph = instanceMatrix[3].x * .3 + instanceMatrix[3].z * .2;
-        transformed += vec3(sin(wind * 1.3 + ph + position.y), .5 * sin(wind * 2.1 + ph + position.x * 2.), cos(wind * 1.1 + ph)) * ${sway.toFixed(3)} * min(1., length(position.xz) * .4);`);
-    s.fragmentShader = s.fragmentShader
-      // Keep the coverage of thin leaves when mips average their alpha.
-      .replace('#include <map_fragment>', `#include <map_fragment>
-        vec2 tx = fwidth(vMapUv) * vec2(textureSize(map, 0)); diffuseColor.a *= 1. + .28 * max(0., log2(max(tx.x, tx.y)));`)
-      .replace('#include <lights_fragment_end>', foliageLight(0.55))
-      .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
-  };
-  return m;
-}
-
-function trunkGeometry(sides: number, rings: number): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(0.155, 0.235, 1, sides, rings, true).translate(0, 0.5, 0);
-  const uv = g.getAttribute('uv');
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), uv.getY(i) * 16);
-  return g;
-}
-
-/** Pinnate fronds arching from the shaft, plus the skirt of dead ones. */
-function palmCrown(fronds: number, segs: number, folded: boolean, seed: number): THREE.BufferGeometry {
-  const rand = rng(seed ^ 0xf0d);
-  const pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [], index: number[] = [];
-  const dead = Math.round(fronds * 0.3);
-  for (let f = 0; f < fronds + dead; f++) {
-    const old = f >= fronds, k = f / fronds;
-    const a = f * 2.39996 + rand() * 0.3, len = old ? 2.6 + rand() : 3.9 + rand() * 1.1;
-    // Young fronds stand up at the centre, mature ones hang.
-    let pitch = old ? -1.15 - rand() * 0.25 : 1.30 - k * 1.35 + (rand() - 0.5) * 0.2;
-    const droop = old ? 0.25 : 1.25 + 0.75 * k, half = old ? 0.34 : 0.72;
-    const cols = folded ? 3 : 2, o = pos.length / 3;
-    let r = 0.10, y = old ? -0.15 : 0;
-    const g = old ? [1.35, 0.95, 0.62] : [1, 1, 1];
-    for (let i = 0; i <= segs; i++) {
-      const t = i / segs;
-      for (let c = 0; c < cols; c++) {
-        const s = cols === 3 ? c - 1 : c * 2 - 1;
-        const w = s * half, fold = -Math.abs(s) * half * 0.38;
-        pos.push(Math.cos(a) * r - Math.sin(a) * w - Math.cos(a) * Math.sin(pitch) * fold, y + Math.cos(pitch) * fold, Math.sin(a) * r + Math.cos(a) * w - Math.sin(a) * Math.sin(pitch) * fold);
-        const n = new THREE.Vector3(Math.cos(a) * (0.55 - 0.3 * Math.sin(pitch)) - Math.sin(a) * s * 0.35, 0.85, Math.sin(a) * (0.55 - 0.3 * Math.sin(pitch)) + Math.cos(a) * s * 0.35).normalize();
-        nor.push(n.x, n.y, n.z); uv.push((s + 1) / 2, t);
-        const shade = 0.55 + 0.45 * t; col.push(g[0] * shade, g[1] * shade, g[2] * shade);
-      }
-      const d = len / segs;
-      r += Math.cos(pitch) * d; y += Math.sin(pitch) * d;
-      pitch = Math.max(-1.45, pitch - droop / segs * (0.5 + t));
-      if (i < segs) for (let c = 0; c < cols - 1; c++) { const q = o + i * cols + c; index.push(q, q + 1, q + cols, q + 1, q + cols + 1, q + cols); }
-    }
-  }
-  return indexed(pos, nor, uv, col, index);
-}
-
-function indexed(pos: number[], nor: number[], uv: number[], col: number[], index: number[]): THREE.BufferGeometry {
-  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-    .setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)).setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
-    .setAttribute('color', new THREE.Float32BufferAttribute(col, 3)).setIndex(index);
-}
-
-/** Leaf-cluster cards on the hull of a few lobes; normals point outwards so the crown shades as a volume. */
-function treeGeometry(seed: number, cards: number, shape: 'round' | 'tall' | 'shrub'): { leaf: THREE.BufferGeometry; trunk: THREE.BufferGeometry | null } {
-  const rand = rng(seed ^ 0xa11);
-  const pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [], index: number[] = [];
-  const lobes = shape === 'round' ? [[0, 6.2, 0, 2.7], [1.9, 5.1, 0.5, 2.0], [-1.6, 5.3, 1.1, 2.1], [0.2, 5.0, -1.9, 2.0], [-0.4, 7.7, -0.2, 1.7]]
-    : shape === 'tall' ? [[0, 2.7, 0, 1.7], [0.1, 4.9, 0, 1.6], [0, 7.0, 0.1, 1.35], [0, 9.0, 0, 0.95], [0, 10.4, 0, 0.55]]
-      : [[0, 0.7, 0, 0.9], [0.8, 0.55, 0.3, 0.65], [-0.6, 0.6, -0.5, 0.7]];
-  const size = (shape === 'shrub' ? 0.50 : shape === 'tall' ? 0.80 : 1.0) * (cards < 20 ? 2.3 : 1);
-  const x = new THREE.Vector3(), y = new THREE.Vector3(), n = new THREE.Vector3();
-  for (let i = 0; i < cards; i++) {
-    const [cx, cy, cz, r] = lobes[i % lobes.length], up = 1 - 2 * ((i + 0.5) / cards), a = i * 2.39996 + rand();
-    const q = Math.sqrt(1 - up * up);
-    n.set(Math.cos(a) * q, up, Math.sin(a) * q);
-    const rr = r * (0.55 + 0.55 * rand()), px = cx + n.x * rr, py = Math.max(size * 0.3, cy + n.y * rr), pz = cz + n.z * rr;
-    // Cards tilt at random off the hull so none disappears edge-on.
-    x.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).cross(n).normalize(); y.copy(n).cross(x).addScaledVector(n, (rand() - 0.35) * 2.4).normalize();
-    const s = size * (0.8 + rand() * 0.5), o = pos.length / 3, top = lobes[0][1] + lobes[0][3];
-    for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      pos.push(px + (x.x * u + y.x * v) * s, py + (x.y * u + y.y * v) * s, pz + (x.z * u + y.z * v) * s);
-      nor.push(n.x, n.y * 0.8 + 0.35, n.z); uv.push((u + 1) / 2, (v + 1) / 2);
-      const shade = (0.42 + 0.58 * Math.min(1, py / top)) * (0.8 + 0.2 * up + 0.2); col.push(shade, shade, shade);
-    }
-    index.push(o, o + 1, o + 2, o, o + 2, o + 3);
-  }
-  const leaf = indexed(pos, nor, uv, col, index);
-  if (shape === 'shrub') return { leaf, trunk: null };
-  const parts = [new THREE.CylinderGeometry(0.10, 0.26, 5.2, 7, 1, true).translate(0, 2.4, 0)];
-  if (shape === 'round') for (const b of [0.4, 2.3, 4.6]) parts.push(new THREE.CylinderGeometry(0.05, 0.11, 2.6, 5, 1, true).translate(0, 1.3, 0).rotateZ(0.7).rotateY(b).translate(0, 3.2, 0));
-  return { leaf, trunk: mergeGeometries(parts) };
 }
