@@ -60,15 +60,17 @@ const FACES = /* glsl */`
         float face = smoothstep(.15, .25, steep + (n1.g - .5) * .06) * (1. - forest) * (1. - tree) * (1. - bed) * (1. - smoothstep(160., 320., dist)), lift = 0.;
         if (face > .01) {
           float side = smoothstep(-.12, .12, abs(wn.x) - abs(wn.z) + (n1.r - .5) * .25), y = vW.y;
-          vec2 at = vec2(mix(p.x, p.y, side), y);
           vec3 ex = dFdx(vW), ey = dFdy(vW);
           float rocky = smoothstep(.15, .6, w.w + w.z), k = rocky > .5 ? ${ROCK} : ${CLAY}, scale = rocky > .5 ? .30 : .42;
           vec3 c = onFace(layerC, k, scale, side, ex, ey), t = onFace(layerN, k, scale, side, ex, ey) * 2. - 1.;
-          // Layers of the ground, warped and worn; rain has cut rills down through them.
-          float warp = n0.r * 3.4 + n1.b * .7;
-          vec4 bands = textureLod(airNoise, vec2(at.y * .23 + warp * .35, at.x * .011), 1.), rills = texture2D(airNoise, vec2(at.x * .38 + bands.b * .05, at.y * .055));
-          float rill = smoothstep(.52, .74, rills.r), root = smoothstep(.011, .003, abs(rills.g - .5 + (rills.b - .5) * .12)) * smoothstep(.44, .60, n1.g) * (1. - rocky);
-          vec3 tone = mix(mix(vec3(.36, .36, .33), vec3(.80, .86, .78), smoothstep(.30, .70, bands.r)), vec3(.40, .42, .38) * (.75 + .6 * bands.r), rocky);
+          // Layers of the ground, nearly level and worn; rain has cut rills down through them.
+          // Pictures are blended, not places: those lie far apart on a face that looks between the axes.
+          vec4 bands = textureLod(airNoise, vec2(y * .055 + n0.r * .02, n0.g * .1), 2.5), rills = vec4(0.);
+          const vec2 RILLS = vec2(.38, .055);
+          if (side < 1.) rills += textureGrad(airNoise, vec2(p.x, y) * RILLS, vec2(ex.x, ex.y) * RILLS, vec2(ey.x, ey.y) * RILLS) * (1. - side);
+          if (side > 0.) rills += textureGrad(airNoise, vec2(p.y, y) * RILLS, vec2(ex.z, ex.y) * RILLS, vec2(ey.z, ey.y) * RILLS) * side;
+          float rill = smoothstep(.52, .74, rills.r), root = smoothstep(.008, .002, abs(rills.g - .5 + (rills.b - .5) * .12)) * smoothstep(.54, .68, n1.g) * (1. - rocky);
+          vec3 tone = mix(mix(vec3(.46, .46, .42), vec3(.78, .83, .75), smoothstep(.34, .66, bands.r)), vec3(.40, .42, .38) * (.75 + .6 * bands.r), rocky);
           float grit = dot(c, vec3(.8)) - .5;
           c *= tone * (1. - .48 * rill) * mix(1.35, 1., rocky);
           c = mix(c, vec3(.075, .048, .028), root * .8 * near);

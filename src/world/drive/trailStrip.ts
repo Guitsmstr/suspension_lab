@@ -1,7 +1,7 @@
 import { biomeAt } from './land';
 import type { Biome } from './contract';
-import { WORDS, SEAM, VERGE, packNormal, packShares } from './groundGrid';
-import { DRIVE_LENGTH, trail, trailHalfWidth, wrapDistance } from './route';
+import { WORDS, SEAM, VERGE, packNormal, packShares, turf } from './groundGrid';
+import { DRIVE_LENGTH, trail, trailHalfWidth, trailLevel, wrapDistance } from './route';
 import { landSoil, newSoil, trailShare, trailSoil } from './soil';
 import type { DriveTerrain } from './terrain';
 
@@ -48,7 +48,7 @@ const origin = { x: 0, z: 0 };
 export const SPREAD = 24;
 const spread = (v: number): number => Math.round((v / SPREAD * 0.5 + 0.5) * 65535);
 
-/** Vertices of a piece: place from its origin, height, normal with offset, and what the map leaves out: forest and moor. */
+/** Vertices of a piece: place from its origin, height, normal with offset, and what the map leaves out: forest, moor, and turf over the step beside the trail. */
 export function buildPiece(terrain: DriveTerrain, piece: number, out: Uint32Array): void {
   const floats = new Float32Array(out.buffer, out.byteOffset, out.length), n = COLUMNS + 1;
   pieceOrigin(piece, origin);
@@ -64,7 +64,7 @@ export function buildPiece(terrain: DriveTerrain, piece: number, out: Uint32Arra
       out[v + 2] = (packNormal(nx, nz) | Math.round((o / 16 + 0.5) * 65535) << 16) >>> 0;
       biomeAt(x, z, biome);
       landSoil(x, z, biome, soil);
-      out[v + 3] = packShares(soil.wet, soil.forest * (1 - trailShare(s, o, x, z)), 0, soil.moor);
+      out[v + 3] = packShares(soil.wet, soil.forest * (1 - trailShare(s, o, x, z)), turf(trailLevel(s) - floats[v + 1], Math.abs(o) - half), soil.moor);
     }
   }
 }

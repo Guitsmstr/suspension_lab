@@ -51,7 +51,7 @@ if (left < 1. && left < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.0671
 vec4 tg = texture2D(trailGround, vTrail); w = texture2D(trailCover, vTrail);
 vec2 tn = tg.xy * 2. - 1.; wn = vec3(tn.x, sqrt(max(.05, 1. - dot(tn, tn))), tn.y); tree = tg.z; wet = tg.w;
 // Nothing grows on the walls of the holes that wheels dig.
-bed = 1. - smoothstep(1.7, 2.4, abs(vTrail.x - .5) * ${MAP_WIDTH.toFixed(1)});`,
+bed = max(vExtra.z, 1. - smoothstep(1.7, 2.4, abs(vTrail.x - .5) * ${MAP_WIDTH.toFixed(1)}));`,
 };
 
 const LAP: Omit<GroundBody, 'uniforms'> = {

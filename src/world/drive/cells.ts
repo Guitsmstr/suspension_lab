@@ -33,6 +33,10 @@ export function trailDistance(x: number, z: number): number {
   return hit.curve < 0 ? TRAIL_NEAR : hit.distance - trailHalfWidth(wrapDistance(hit.s));
 }
 
+/** Lowest ground around the foot of a tree: on a steep face it would hang in the air on the lower side. */
+const footing = (t: DriveTerrain, x: number, z: number): number => Math.min(t.heightAt(x, z), t.heightAt(x - FOOT, z), t.heightAt(x + FOOT, z), t.heightAt(x, z - FOOT), t.heightAt(x, z + FOOT));
+const FOOT = 0.35;
+
 /** The plant on a site of a lattice; returns whether there is one. */
 export function plantAt(terrain: DriveTerrain, grid: Grid, i: number, j: number, out: Plant): boolean {
   const step = GRIDS[grid], salt = grid === 'canopy' ? 0 : grid === 'shrub' ? 7001 : 13007, draw = (k: number): number => lattice(i * 3 + salt + k * 911, j * 5 - k * 577);
@@ -51,7 +55,7 @@ export function plantAt(terrain: DriveTerrain, grid: Grid, i: number, j: number,
     out.species = index;
     out.x = x;
     out.z = z;
-    out.y = terrain.heightAt(x, z);
+    out.y = s.tall > 2 ? footing(terrain, x, z) : terrain.heightAt(x, z);
     out.size = size;
     out.yaw = draw(5) * 2 * Math.PI;
     out.u = draw(6);
