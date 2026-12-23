@@ -8,7 +8,7 @@ Textures: python3 scripts/cocora_models.py <src> public/assets/cocora
 """
 import sys
 
-MODELS = {'rock_moss_set_02': 0.06, 'fern_02': 1.0}
+MODELS = {'rock_moss_set_02': 0.06, 'fern_02': 0.45}
 TEXTURES = {'leafy_grass': 'grass', 'red_mud_stones': 'clay', 'rocky_trail': 'stones',
             'ganges_river_pebbles': 'pebbles', 'mossy_rock': 'rock', 'palm_tree_bark': 'bark'}
 SRC, OUT = sys.argv[-2:]

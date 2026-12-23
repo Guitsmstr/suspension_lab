@@ -317,7 +317,7 @@ async function boot(): Promise<void> {
     const reducedGraphics = (): boolean =>
       touchDrive ? activeWorld === 'cocora' : settings.get('graphics') === 'low';
     const setPixelRatio = (): void => {
-      const cap = !reducedGraphics() ? 2 : touchDrive ? COCORA_VIEW.mobileDpr : LOW_DPR;
+      const cap = !reducedGraphics() ? (activeWorld === 'cocora' ? COCORA_VIEW.desktopDpr : 2) : touchDrive ? COCORA_VIEW.mobileDpr : LOW_DPR;
       const ratio = Math.min(window.devicePixelRatio, cap);
       if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     };

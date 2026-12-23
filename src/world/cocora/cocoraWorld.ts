@@ -5,6 +5,7 @@ import { buildCocoraScenery } from './scenery';
 import { buildCocoraShafts } from './shafts';
 import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, ROUTE_LENGTH, routePoint } from './route';
 import { CocoraTerrain } from './terrain';
+import { buildValley } from './valley';
 import { WheelEffects } from './wheelEffects';
 import { FordWater } from './fordWater';
 
@@ -30,7 +31,8 @@ export class CocoraWorld {
   constructor(private isReduced: boolean, private readonly sunDirection: THREE.Vector3) {
     this.group.name = 'cocora-world';
     this.group.visible = false;
-    this.group.add(buildCocoraGroundChunks(buildCocoraGround(this.terrain)));
+    const ground = buildCocoraGroundChunks(buildCocoraGround(this.terrain));
+    this.group.add(ground, buildValley((ground.children[0] as THREE.Mesh).material as THREE.Material));
     this.group.add(buildSectionMarkers(this.terrain));
     this.detail.name = 'cocora-detail';
     this.group.add(this.detail);
@@ -91,7 +93,7 @@ function disposeTree(root: THREE.Object3D): void {
     const { geometry, material } = object as THREE.Mesh;
     geometry?.dispose();
     for (const mat of Array.isArray(material) ? material : material ? [material] : []) {
-      for (const value of Object.values(mat)) if (value instanceof THREE.Texture) value.dispose();
+      for (const value of Object.values(mat)) if (value instanceof THREE.Texture && !value.userData.shared) value.dispose();
       mat.dispose();
     }
   });
