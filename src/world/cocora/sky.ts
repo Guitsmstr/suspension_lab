@@ -21,8 +21,8 @@ export function cocoraDome(mirror = false): THREE.Mesh<THREE.SphereGeometry, THR
       void main() {
         vec3 d = normalize(vD); float up = max(d.y, 0.);
         vec2 p = d.xz / (up + .16) * 1.25 - vec2(${WIND.join(', ')}) * airTime * .006;
-        float n = cover(p), thick = smoothstep(.40, .66, n), toSun = max(dot(d, airSun), 0.);
-        float lit = clamp((n - cover(p + normalize(airSun.xz) * .30)) * 3.2 + .5, 0., 1.);
+        float n = cover(p) + airCover.z, thick = smoothstep(.40, .66, n), toSun = max(dot(d, airSun), 0.);
+        float lit = clamp((n - airCover.z - cover(p + normalize(airSun.xz) * .30)) * 3.2 + .5, 0., 1.);
         vec3 blue = mix(vec3(.50, .63, .74), vec3(.17, .32, .52), pow(up, .55));
         vec3 cloud = mix(vec3(.47, .51, .56), vec3(.98, .96, .92), lit * .75 + .25 * (1. - thick));
         // Thin cloud glows around the sun and its edges catch fire.
@@ -30,6 +30,7 @@ export function cocoraDome(mirror = false): THREE.Mesh<THREE.SphereGeometry, THR
         vec3 c = mix(blue, cloud, smoothstep(.36, .54, n) * .95);
         c += vec3(1., .80, .52) * (glow * .34 * (1.15 - thick) + rim * .9 * (1.05 - thick));
         c = mix(c, hazeColor(d), exp(-up * 7.));
+        c = mix(c, mistColor(d), airVeil * (1. - .45 * up * up));
         ${mirror ? /* glsl */`
         c += vec3(1., .82, .58) * pow(toSun, 90.) * 9. * (1.1 - thick);
         float ridge = .13 + .10 * texture2D(airNoise, vec2(atan(d.z, d.x) * .32, .4)).r + .10 * abs(d.x);

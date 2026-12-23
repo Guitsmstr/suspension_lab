@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { TrailWheelSample } from '../../vehicle/vehicle';
 import { AIR, AIR_GLSL, WIND } from './air';
 import type { Projection } from './route';
-import { SHADE_GLSL } from './shade';
+import { SHADE_GLSL, trialShade, type ShadeWindow } from './shade';
 import { soilAt, type Soil } from './soil';
 import { DRY, dripRate, dustEnergy, dustPastTyre, dustRate, dustiness, loadGain, mudRate, rinse, shed, splash, splashRate, stoneRate } from './tyreRules';
 
@@ -154,10 +154,15 @@ export class WheelEffects {
 
   constructor(
     private readonly reduced: boolean,
-    private readonly ground: { heightAt(x: number, z: number): number; project?(x: number, z: number, out: Projection): void },
+    private readonly ground: {
+      heightAt(x: number, z: number): number;
+      project?(x: number, z: number, out: Projection): void;
+      /** Soil under a tyre, where it is not the trial's. */
+      soilAt?(x: number, z: number, out: Soil): void;
+    },
     /** Mud on the car; its materials keep this object, so the owner may share it. */
     readonly dirt = { value: 0 },
-    shade: { value: THREE.Texture | null } = { value: null },
+    shade: ShadeWindow = trialShade(),
   ) {
     this.group.name = 'cocora-wheel-effects';
     this.particleCap = reduced ? 96 : 256;
@@ -179,7 +184,7 @@ export class WheelEffects {
     billboards.setAttribute('drift', this.drift);
     billboards.setAttribute('tint', this.tint);
     this.particles = new THREE.InstancedMesh(billboards, new THREE.ShaderMaterial({
-      uniforms: { ...AIR, shadeMap: shade }, vertexShader: vertex, fragmentShader: fragment, transparent: true, depthWrite: false,
+      uniforms: { ...AIR, ...shade }, vertexShader: vertex, fragmentShader: fragment, transparent: true, depthWrite: false,
     }), this.particleCap);
     this.particles.name = 'cocora-spray';
     this.particles.count = 0;
@@ -294,8 +299,11 @@ export class WheelEffects {
 
   private rollOnDryGround(i: number, w: Readonly<TrailWheelSample>, moved: number, dt: number, tx: number, tz: number, sx: number, sz: number): void {
     const { soil, at } = this;
-    this.ground.project?.(w.x, w.z, at);
-    soilAt(w.x, w.z, w.kind, w.depth, at, soil);
+    if (this.ground.soilAt) this.ground.soilAt(w.x, w.z, soil);
+    else {
+      this.ground.project?.(w.x, w.z, at);
+      soilAt(w.x, w.z, w.kind, w.depth, at, soil);
+    }
     // Puddles in the ditch wet the tyre too.
     this.wet[i] = Math.max(shed(this.wet[i], moved, DRY.water, dt), (soil.wet - 0.5) * 1.5);
     this.muddy[i] = shed(this.muddy[i], moved, DRY.mud, dt);

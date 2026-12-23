@@ -2,12 +2,12 @@
  * Where everything stands in the Cocora valley (E2-S17): one deterministic list,
  * independent of the graphics level, read by the drawing and by the physics.
  */
-import { SUN } from './air';
-import { rng } from './foliage';
+import { rng } from './random';
 import { addCardSolids, addRockSolids, palmSolid, shrubSolid, treeSolid, postSolid } from './solidShapes';
 import { CASCADE, cascadeRocks, shoreReach } from './stream';
 import { COCORA_BOUND, ROUTE_LENGTH, STREAM_X, approachDistance, forestAt, hillsHeight, routePoint, streamDistance, streamZ, woodAt, type RoutePoint } from './route';
 import type { CocoraTerrain } from './terrain';
+import { SUN_WAY } from './weather';
 import type { SolidSpec } from '../../vehicle/solidContacts';
 
 export const COCORA_SEED = 0xc0c0a;
@@ -208,7 +208,7 @@ function plantCards(reduced: boolean, seed: number): Card[] {
   const plants: Card[] = [], rand = rng(seed ^ 0xf0e57);
   const add = (x: number, y: number, z: number, d: number, size: number, card: number): void => {
     // Slopes that face the sun are lighter, so spurs and ravines read from across the valley.
-    const lit = 0.55 - 1.1 * (hillsHeight(x + SUN.x * 24, z + SUN.z * 24) - y) / 24;
+    const lit = 0.55 - 1.1 * (hillsHeight(x + SUN_WAY.x * 24, z + SUN_WAY.z * 24) - y) / 24;
     plants.push({ x, y: y - size * 0.02, z, d, size, card, tint: 0.75 * Math.min(1, Math.max(0, lit)) + 0.25 * rand(), mirror: rand() < 0.5 ? 1 : -1 });
   };
   const cell = reduced ? 17 : 11;

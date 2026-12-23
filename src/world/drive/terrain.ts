@@ -77,6 +77,13 @@ export class DriveTerrain implements DriveGround {
     return this.sample(x, z, this.ground);
   }
 
+  /** Distance beyond the edge of the trail [m], negative on it and Infinity past its shoulder. */
+  beyondEdge(x: number, z: number): number {
+    const hit = this.ground;
+    this.near.nearest(x, z, hit);
+    return hit.curve < 0 ? Infinity : hit.distance - trailHalfWidth(hit.s);
+  }
+
   normalAt(x: number, z: number, out: Vector3): Vector3 {
     const d = NORMAL_SPACING;
     return out.set(this.heightAt(x - d, z) - this.heightAt(x + d, z), 2 * d,

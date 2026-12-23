@@ -48,8 +48,15 @@ export function cocoraTexture(name: string, srgb = true, repeat = true): THREE.T
 /**
  * All ground layers in one array texture, so the shader needs one sampler for
  * colour and one for normals. Shows the mean colours until every file is in.
+ * Built once, on first use, for every world that shows this ground.
  */
 export function groundLayers(kind: 'c' | 'n'): THREE.DataArrayTexture {
+  return layers[kind] ??= loadLayers(kind);
+}
+
+const layers: { c?: THREE.DataArrayTexture; n?: THREE.DataArrayTexture } = {};
+
+function loadLayers(kind: 'c' | 'n'): THREE.DataArrayTexture {
   const count = GROUND_LAYERS.length, srgb = kind === 'c';
   const flat = new Uint8Array(GROUND_LAYERS.flatMap((name) => {
     const color = srgb ? parseInt(MEAN[`${name}_c`].slice(1), 16) : 0x8080ff;
@@ -63,6 +70,7 @@ export function groundLayers(kind: 'c' | 'n'): THREE.DataArrayTexture {
   texture.generateMipmaps = true;
   // Grazing angles show in the colour; in the normals they only cost time.
   texture.anisotropy = srgb ? 4 : 1;
+  texture.userData.shared = true;
   texture.needsUpdate = true;
   if (typeof document === 'undefined') return texture;
   const canvas = document.createElement('canvas');

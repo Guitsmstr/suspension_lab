@@ -1,0 +1,41 @@
+import { buildTile, SIDE, WORDS } from './groundGrid';
+import { DriveTerrain } from './terrain';
+import { buildLength, buildPiece, buildPieceMap, COLUMNS, LENGTH_ROWS, MAP_ACROSS, MAP_ALONG, RIBBON, RIBBON_WORDS, ROWS } from './trailStrip';
+import { buildPlants, buildShade, PLANT_TEXELS, SHADE_TEXELS } from './windowBlocks';
+
+/**
+ * Work that builds a piece of the drive from its number alone, so it can run
+ * on any thread and gives the same bytes everywhere.
+ */
+export const JOBS = {
+  tile: [SIDE * SIDE * WORDS * 4, 8],
+  piece: [(ROWS + 1) * (COLUMNS + 1) * WORDS * 4, MAP_ALONG * MAP_ACROSS * 4, MAP_ALONG * MAP_ACROSS * 4],
+  length: [(LENGTH_ROWS + 1) * RIBBON * RIBBON_WORDS * 4],
+  plants: [PLANT_TEXELS * PLANT_TEXELS * 16],
+  shade: [SHADE_TEXELS * SHADE_TEXELS * 4],
+} as const satisfies Record<string, readonly number[]>;
+export type JobKind = keyof typeof JOBS;
+
+export interface Job {
+  kind: JobKind;
+  a: number;
+  b: number;
+  c: number;
+  /** One buffer for each size in `JOBS`; they travel to the worker and back. */
+  buffers: ArrayBuffer[];
+}
+
+export class JobRunner {
+  private readonly terrain = new DriveTerrain();
+
+  run({ kind, a, b, c, buffers }: Job): void {
+    const { terrain } = this;
+    if (kind === 'tile') buildTile(terrain, a, b, c, new Uint32Array(buffers[0]), new Float32Array(buffers[1]));
+    else if (kind === 'piece') {
+      buildPiece(terrain, a, new Uint32Array(buffers[0]));
+      buildPieceMap(terrain, a, new Uint32Array(buffers[1]), new Uint32Array(buffers[2]));
+    } else if (kind === 'length') buildLength(terrain, a, new Uint32Array(buffers[0]));
+    else if (kind === 'plants') buildPlants(terrain, a, b, new Float32Array(buffers[0]));
+    else buildShade(a, b, new Uint8Array(buffers[0]));
+  }
+}
