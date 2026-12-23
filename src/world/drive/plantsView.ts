@@ -56,6 +56,8 @@ export class PlantsView {
   private batches: Batch[][][] = [];
   /** The same in one row. */
   private all: Batch[] = [];
+  /** The next frame draws every shape once, if only with no plant, so no shader or picture is met for the first time on the road. */
+  private cold = true;
   private readonly missing = { i: 0, j: 0 };
   private readonly here = { x: 0, z: 0 };
 
@@ -90,6 +92,7 @@ export class PlantsView {
       return batch;
     })));
     this.all = this.batches.flat(2);
+    this.cold = true;
     for (const cell of this.cells.values()) cell.groups = this.sort(cell.plants);
   }
 
@@ -206,12 +209,13 @@ export class PlantsView {
     for (let i = 0; i < all.length; i++) {
       const { mesh, seen, count } = all[i];
       mesh.count = seen;
-      mesh.visible = count > 0;
+      mesh.visible = count > 0 || this.cold;
       if (count === 0) continue;
       mesh.position.copy(anchor);
       refresh(mesh.instanceMatrix, count * 16);
       refresh(mesh.instanceColor!, count * 3);
     }
+    this.cold = false;
   }
 
   /** Keeps the cells in order of distance; few change places from one frame to the next. */

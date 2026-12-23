@@ -8,6 +8,7 @@ import { WheelEffects } from '../cocora/wheelEffects';
 import type { Environment, Mood } from '../environment';
 import { SolidStore } from '../solids';
 import { AirView } from './airView';
+import { GPU } from './blockUpload';
 import { CARD_EYE, groveField, singleField, type CardField } from './cardsView';
 import { SIGHT } from './dissolve';
 import { FencesView } from './fencesView';
@@ -37,8 +38,8 @@ interface Streamed {
 export const DRIVE_BOUND = 2900;
 /** The drawing is measured from a point near the car, moved when the car gets this far from it [m]. */
 const ANCHOR_STEP = 256;
-/** Time a frame may spend on taking in finished work [ms]. */
-const INTAKE = 1.6;
+/** Time a frame may spend on taking in finished work [ms], and the most pieces of it: each one is also work for the card. */
+const INTAKE = 1.6, PIECES = 3;
 
 /** Its environment map outlives the visits. */
 let mood: Mood | undefined;
@@ -208,7 +209,7 @@ export class DriveWorld {
     if (!this.ready) return;
     this.locate(x, z);
     const { pool } = this, start = performance.now();
-    while (pool.collect() && performance.now() - start < INTAKE);
+    for (let n = 0; n < PIECES && performance.now() - start < INTAKE && pool.collect(); n++);
     while (pool.room && this.order(x, z));
     this.growth.stream(x, z);
     this.fences.stream(this.trail.s);
@@ -229,7 +230,7 @@ export class DriveWorld {
   }
 
   mood(renderer: THREE.WebGLRenderer): Mood {
-    this.renderer = renderer;
+    this.renderer = GPU.renderer = renderer;
     return mood ??= valleyMood(renderer);
   }
 
@@ -240,6 +241,7 @@ export class DriveWorld {
 
   dispose(): void {
     this.gone = true;
+    GPU.renderer = null;
     this.air.restore();
     this.sky.dispose();
     this.pool.dispose();
