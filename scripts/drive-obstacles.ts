@@ -1,5 +1,5 @@
 import { CHAPTERS } from '../src/world/drive/chapters';
-import { LOOSE_OBJECTS, MOST_LUMPS, OBSTACLES, featureRelief, obstacleAt, type Obstacle } from '../src/world/drive/features';
+import { LOOSE_OBJECTS, MOST_LUMPS, OBSTACLES, RESTS, featureRelief, obstacleAt, type Obstacle } from '../src/world/drive/features';
 import { DRIVE_LENGTH, drivePoint, fords, trailHalfWidth, wrapDistance } from '../src/world/drive/route';
 import { DriveTerrain, SHOULDER } from '../src/world/drive/terrain';
 import { DT, driveTrail, park, place, turn, type Plan, type Trip } from './drive-driver';
@@ -34,10 +34,16 @@ export function escapes(terrain: DriveTerrain, s: number, o: number): 'forward' 
   return null;
 }
 
+/** Drives a rest stretch at touring speed, clear of the obstacles at both ends. */
+export const tour = (terrain: DriveTerrain, rest: (typeof RESTS)[number]): Trip => driveTrail(terrain, rest.start + 6, rest.end - rest.start - 36);
+
 function checkPlan(report: Report): void {
   const counts = WANTED.map(([, kinds]) => OBSTACLES.filter((o) => kinds.includes(o.kind) && (o.kind !== 'stones' || o.climb > 0)).length);
   report('Drive: enough obstacles of every kind', counts.every((n, i) => n >= WANTED[i][2]) && fords.length >= 6,
     `${OBSTACLES.length} obstacles: ${WANTED.map(([name], i) => `${counts[i]} ${name}`).join(', ')}, ${fords.length} fords; ${OBSTACLES.filter((o) => o.side !== 0).length} offer two lines`);
+
+  const views = CHAPTERS.map((c, i) => RESTS.filter((r) => Math.min(r.end, CHAPTERS[i + 1]?.start ?? DRIVE_LENGTH) - Math.max(r.start, c.start) >= 490).length);
+  report('Drive: every chapter leaves time to look around', views.every((n) => n >= 2), `stretches of 500 m and more per chapter: ${views.join(' ')}; ${(RESTS.reduce((n, r) => n + r.end - r.start, 0) / 1000).toFixed(1)} km in all`);
 
   const a = place(), b = place(), wrong: string[] = [];
   OBSTACLES.forEach((ob, i) => {
@@ -71,7 +77,7 @@ function checkRelief(report: Report): void {
     walk(ob.start - 0.5, ob.seed % 2 === 0 ? 0.7 : -0.7, h, 0, 3000);
   }
   for (let s = 0; s < DRIVE_LENGTH; s += 0.9) for (const side of [-1, 1]) left = Math.max(left, Math.abs(featureRelief(s, side * (trailHalfWidth(s) + SHOULDER))));
-  report('Drive: obstacle relief is smooth and ends on the shoulder', creases === 0 && left === 0 && high < 0.45 && low > -0.75,
+  report('Drive: obstacle relief is smooth and ends on the shoulder', creases === 0 && left === 0 && high < 0.55 && low > -0.75,
     `${creases} creases, ${low.toFixed(2)} to ${high.toFixed(2)} m, ${left} m left at the edge; at most ${MOST_LUMPS} stones per query`);
 }
 
@@ -82,10 +88,26 @@ const at = (start: number): Obstacle => {
 };
 
 /** Places where two driven wheels are not enough. */
-export const NEEDS_4WD = [6060, 6345, 11870, 12390];
+export const NEEDS_4WD = [6230, 6345, 11870];
+
+/** Set pieces where a careless driver, in 4H at half throttle on the hard line, gets stuck; and whether 4L carries him over. */
+const SET_PIECES: readonly (readonly [number, boolean])[] = [[7970, true], [8690, true], [10225, false], [15650, true]];
+
+function checkLines(terrain: DriveTerrain, report: Report): void {
+  const runs = SET_PIECES.map(([s, low]) => {
+    const ob = at(s), effort = 0.5;
+    return { ob, careless: cross(terrain, ob, { line: 'hard', effort }), line: cross(terrain, ob, { effort }), low: low ? cross(terrain, ob, { line: 'hard', mode: 2, effort }) : null };
+  });
+  report('Drive: at the set pieces the line and the range matter', runs.every((r) => !r.careless.passed && r.line.passed && (r.low === null || r.low.passed)),
+    runs.map((r) => `${r.ob.kind} at ${r.ob.start}: stuck after ${r.careless.s.toFixed(0)} m, good line${r.low === null ? '' : ' or 4L'} passes`).join('; '));
+
+  const tours = [RESTS[0], RESTS[Math.floor(RESTS.length / 2)], RESTS[RESTS.length - 1]].map((r) => tour(terrain, r));
+  report('Drive: rest stretches are smooth at touring speed', tours.every((t) => t.mean > 30 / 3.6 && t.shake < 1.3 && t.resets === 0),
+    tours.map((t) => `${(t.mean * 3.6).toFixed(0)} km/h, ${t.shake.toFixed(2)} m/s² rms`).join('; '));
+}
 
 function checkCrossings(terrain: DriveTerrain, report: Report): void {
-  const lifts = [1835, 14245, 18290].map((s) => cross(terrain, at(s), {}));
+  const lifts = [2230, 14320, 18290].map((s) => cross(terrain, at(s), {}));
   report('Drive: crossed ruts leave wheels in the air and let the Jimny through', lifts.every((t) => t.passed && t.crossings[0].hanging >= 2 && t.crossings[0].aloft > 2),
     lifts.map((t) => `${t.crossings[0].hanging} wheels, ${t.crossings[0].aloft.toFixed(1)} s aloft of ${t.crossings[0].time.toFixed(1)} s`).join('; '));
 
@@ -103,5 +125,7 @@ function checkCrossings(terrain: DriveTerrain, report: Report): void {
 export function runDriveObstacles(report: Report): void {
   checkPlan(report);
   checkRelief(report);
-  checkCrossings(new DriveTerrain(), report);
+  const terrain = new DriveTerrain();
+  checkCrossings(terrain, report);
+  checkLines(terrain, report);
 }

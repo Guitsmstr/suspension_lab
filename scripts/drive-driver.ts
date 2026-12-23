@@ -27,8 +27,8 @@ export const turn = (a: number, b: number): number => Math.atan2(Math.sin(b - a)
 
 /** One pass over an obstacle. */
 export interface Crossing { obstacle: Obstacle; slowest: number; /** Where it was slowest, as `s` and `o`. */ worst: [number, number]; time: number; /** Most wheels in the air at once, and seconds with any. */ hanging: number; aloft: number; pitch: number; roll: number; /** Seconds with the underbody or an axle on the ground. */ scrape: number }
-export interface Trip { /** Reached metre, seconds, largest offset beyond the edge [m]. */ s: number; time: number; out: number; resets: number; mean: number; wet: boolean; /** Times it had to back up. */ backed: number; crossings: Crossing[]; end: number[] }
-export interface Plan { mode?: TransferMode; pace?: number; /** Which of two lines to take. */ line?: 'easy' | 'hard'; /** Offset to hold instead [m]. */ offset?: number; /** Whether it may back up; without, it gives up when stuck. */ retry?: boolean }
+export interface Trip { /** Reached metre, seconds, largest offset beyond the edge [m]. */ s: number; time: number; out: number; resets: number; mean: number; wet: boolean; /** Times it had to back up. */ backed: number; /** Vertical acceleration of the body off the obstacles: root mean square and peak [m/s²]. */ shake: number; jolt: number; crossings: Crossing[]; end: number[] }
+export interface Plan { mode?: TransferMode; /** Speed on a clear trail [m/s]. */ pace?: number; /** Which of two lines to take. */ line?: 'easy' | 'hard'; /** Offset to hold instead [m]. */ offset?: number; /** Most throttle it gives, for a driver who does not press on when the car slows. */ effort?: number; /** Whether it may back up; without, it gives up when stuck. */ retry?: boolean }
 
 /** The Jimny at rest on the trail. */
 export function park(terrain: DriveTerrain, s: number, o: number, mode: TransferMode): Vehicle {
@@ -59,12 +59,12 @@ function lineAt(s: number, line: 'easy' | 'hard'): number {
 
 /** Drives from metre `from` for `length` metres. */
 export function driveTrail(terrain: DriveTerrain, from: number, length: number, plan: Plan = {}): Trip {
-  const { mode = 1, pace = 8, line = 'easy', offset, retry = true } = plan;
+  const { mode = 1, pace = 11, line = 'easy', offset, effort, retry = true } = plan;
   const v = park(terrain, from, offset ?? 0, mode), q = spot(), p = place();
   const input = { throttle: 0, brake: 0, steer: 0, handbrake: false };
-  const trip: Trip = { s: 0, time: 0, out: -Infinity, resets: 0, mean: 0, wet: false, backed: 0, crossings: [], end: [] };
+  const trip: Trip = { s: 0, time: 0, out: -Infinity, resets: 0, mean: 0, wet: false, backed: 0, shake: 0, jolt: 0, crossings: [], end: [] };
   const lock = CARS.jimny.preset.steerLock * Math.PI / 180, patience = length / 0.8 + 30, tick = 4 * DT;
-  let push = 0, still = 0, back = 0, dodge = 0, open: Crossing | null = null;
+  let rides = 0, push = 0, still = 0, back = 0, dodge = 0, open: Crossing | null = null;
   while (trip.s < length && trip.time < patience) {
     terrain.project(v.position.x, v.position.z, q);
     if (q.span < 0) break;
@@ -92,7 +92,7 @@ export function driveTrail(terrain: DriveTerrain, from: number, length: number, 
       if (back <= 0) { push = 0; still = 0; }
     } else {
       push = Math.max(0, Math.min(0.6, push + 0.25 * (target - speed) * tick));
-      input.throttle = Math.min(still > 1.5 ? 1 : 0.75, Math.max(0, push + 0.4 * (target - speed)));
+      input.throttle = Math.min(effort ?? (still > 1.5 ? 1 : 0.75), Math.max(0, push + 0.4 * (target - speed)));
       input.brake = Math.min(0.6, Math.max(0, 0.4 * (speed - target - 0.25)));
       if (input.brake > 0) push = 0;
       still = speed < 0.25 ? still + tick : 0;
@@ -104,12 +104,20 @@ export function driveTrail(terrain: DriveTerrain, from: number, length: number, 
       } else if (dodge !== 0 && obstacleAt(q.s) < 0) dodge = 0;
     }
     // Input holds for four steps, near the frame rate of the game.
+    const rise = v.velocity.y;
     for (let i = 0; i < 4; i++) v.step(DT, input);
     trip.time += tick;
     let hanging = 0;
     for (const w of v.trailWheels) { trip.wet ||= w.immersion > 0; if (w.normalLoad < HANGING) hanging++; }
     const i = obstacleAt(q.s);
-    if (i < 0) { open = null; continue; }
+    if (i < 0) {
+      open = null;
+      const jolt = Math.abs(v.velocity.y - rise) / tick;
+      trip.shake += jolt * jolt;
+      trip.jolt = Math.max(trip.jolt, jolt);
+      rides++;
+      continue;
+    }
     if (open === null || open.obstacle !== OBSTACLES[i]) trip.crossings.push(open = { obstacle: OBSTACLES[i], slowest: Infinity, worst: [0, 0], time: 0, hanging: 0, aloft: 0, pitch: 0, roll: 0, scrape: 0 });
     open.time += tick;
     if (Math.abs(speed) < open.slowest) { open.slowest = Math.abs(speed); open.worst = [q.s, q.o]; }
@@ -121,6 +129,7 @@ export function driveTrail(terrain: DriveTerrain, from: number, length: number, 
     open.roll = Math.max(open.roll, lean(r.x, r.y, r.z));
     if (touches(terrain, v)) open.scrape += tick;
   }
+  trip.shake = Math.sqrt(trip.shake / Math.max(1, rides));
   trip.resets = v.resetCount;
   trip.mean = trip.s / trip.time;
   trip.end = [...v.position.toArray(), ...v.quaternion.toArray(), ...v.velocity.toArray()];

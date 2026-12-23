@@ -1,13 +1,13 @@
 /**
  * One share of the full-lap proof; `drive-lap.mjs` runs all of them.
- * Arguments: `lap <chapter>` or `audit <share> <shares>`. Prints JSON.
+ * Arguments: `lap <chapter>`, `rest` or `audit <share> <shares>`. Prints JSON.
  */
 import { CHAPTERS } from '../src/world/drive/chapters';
-import { OBSTACLES } from '../src/world/drive/features';
+import { OBSTACLES, RESTS } from '../src/world/drive/features';
 import { DRIVE_LENGTH } from '../src/world/drive/route';
 import { DriveTerrain } from '../src/world/drive/terrain';
 import { driveTrail } from './drive-driver';
-import { cross, escapes } from './drive-obstacles';
+import { cross, escapes, tour } from './drive-obstacles';
 
 declare const process: { argv: string[] };
 const [job, first, second] = process.argv.slice(2), index = Number(first), terrain = new DriveTerrain();
@@ -16,6 +16,8 @@ if (job === 'lap') {
   const from = CHAPTERS[index].start, length = (CHAPTERS[index + 1]?.start ?? DRIVE_LENGTH) - from;
   const [a, b] = [0, 1].map(() => driveTrail(terrain, from, length));
   console.log(JSON.stringify({ name: CHAPTERS[index].name, length, ...a, same: JSON.stringify(a) === JSON.stringify(b) }));
+} else if (job === 'rest') {
+  console.log(JSON.stringify(RESTS.map((r) => { const { mean, shake, jolt } = tour(terrain, r); return { ...r, mean, shake, jolt }; })));
 } else {
   const share = OBSTACLES.filter((_, i) => i % Number(second) === index);
   console.log(JSON.stringify(share.map((ob) => {

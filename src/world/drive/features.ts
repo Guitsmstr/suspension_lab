@@ -1,12 +1,12 @@
 import { MATERIALS } from '../cocora/materials';
 import type { TrailSurfaceInfo } from '../surface';
 import { BARK, Lumps, PIT, STONE } from './lumps';
-import { OBSTACLES, type Obstacle } from './obstacles';
+import { OBSTACLES, RESTS, type Obstacle } from './obstacles';
 import { DRIVE_LENGTH } from './route';
 import { scatter, type LooseObject } from './scatter';
 import { groundShape, groundSoil, tracksLeft, type FeatureSoil } from './shapes';
 
-export { OBSTACLES, type FeatureSoil, type LooseObject, type Obstacle };
+export { OBSTACLES, RESTS, type FeatureSoil, type LooseObject, type Obstacle };
 
 /**
  * Obstacles of the trail, in trail coordinates: `s` metres along the lap and
