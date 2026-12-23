@@ -4,7 +4,7 @@ import { ROUTE_LENGTH, routePoint } from '../src/world/cocora/route';
 import { buildCocoraScenery } from '../src/world/cocora/scenery';
 import type { CocoraTerrain } from '../src/world/cocora/terrain';
 
-const EXPECTED_BATCHES = 22;
+const EXPECTED_BATCHES = 21;
 /** Crowns may arch over the trail above this height [m]. */
 const HEADROOM = 3.5;
 

@@ -34,6 +34,14 @@ const SOURCES = [
   { name: 'impact_heavy', url: 'https://cdn.freesound.org/previews/442/442344_9133009-hq.mp3', ext: 'mp3', kind: 'oneshot', auto: 'peak', peakDur: 0.6, prePeak: 0.08, eq: 'highpass=f=30,lowpass=f=5000', peak: 0.95, desc: 'Pow grave grande — impactos fuertes.', gain: 0.9, credit: 'toddcircle — "Deep thud punch" (mejor golpe)', page: 'https://freesound.org/people/toddcircle/sounds/442344/', license: 'CC0 1.0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' },
   { name: 'impact_extreme', url: 'https://cdn.freesound.org/previews/332/332056_71257-hq.mp3', ext: 'mp3', kind: 'oneshot', trim: true, eq: 'highpass=f=40', peak: 0.95, desc: 'Golpe corto y contundente — impactos extremos.', gain: 0.95, group: 'impacto', credit: 'qubodup — "Fast Collision"', page: 'https://freesound.org/people/qubodup/sounds/332056/', license: 'CC0 1.0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' },
   { name: 'rollover', url: 'https://cdn.freesound.org/previews/810/810174_17437502-hq.mp3', ext: 'mp3', kind: 'oneshot', trim: true, maxDur: 0.8, eq: 'highpass=f=30,lowpass=f=8000', peak: 0.95, desc: 'Vuelco corto (chillido + golpe inicial).', gain: 0.95, group: 'impacto', credit: 'mokasza — "car crash" (recorte inicial)', page: 'https://freesound.org/people/mokasza/sounds/810174/', license: 'CC-BY 4.0', licenseUrl: 'https://creativecommons.org/licenses/by/4.0/' },
+  // --- Water of the Cocora valley. Every loop carries `wrap` seconds of itself at both ends (see `wrapEnds`). ---
+  { name: 'water_brook_loop', url: 'https://upload.wikimedia.org/wikipedia/commons/2/29/2024-07-26_Molln_%28Ober%C3%B6sterreich%29_Bachlauf_pl%C3%A4tschert_%28Krumme_Steyerling_bei_Piesslingerstra%C3%9Fe%29.wav', ext: 'wav', kind: 'loop', dur: 10, auto: 'stable', analyze: 26, eq: 'highpass=f=130,treble=g=-4:f=5000', crest: 14, peak: 0.75, xfade: 1, wrap: 0.1, group: 'agua', gain: 0.5, desc: 'Arroyo tranquilo del valle: gorgoteo cercano. Volumen por distancia al cauce.', credit: 'DrTrumpet — "Bachlauf plätschert (Krumme Steyerling)"', page: 'https://commons.wikimedia.org/wiki/File:2024-07-26_Molln_(Ober%C3%B6sterreich)_Bachlauf_pl%C3%A4tschert_(Krumme_Steyerling_bei_Piesslingerstra%C3%9Fe).wav', license: 'CC0 1.0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' },
+  { name: 'water_rapid_loop', url: 'https://archive.org/download/aporee_69234_80476/12pitoesdasjunias1108250946.mp3', ext: 'mp3', kind: 'loop', dur: 7, ss: 101, t: 14, eq: 'highpass=f=110,treble=g=6:f=3500', crest: 14, peak: 0.75, xfade: 1, wrap: 0.1, group: 'agua', gain: 0.6, desc: 'Agua rápida entre piedras: la quebrada empinada del oeste.', credit: 'Tiago CarvE — "Mountain Stream: Water Between Stones"', page: 'https://archive.org/details/aporee_69234_80476', license: 'Dominio público (PDM 1.0)', licenseUrl: 'https://creativecommons.org/publicdomain/mark/1.0/' },
+  { name: 'water_slosh_loop', url: 'https://archive.org/download/aporee_69458_80861/03fozrivercross1408251538.mp3', ext: 'mp3', kind: 'loop', dur: 7, ss: 165, analyze: 50, auto: 'grains', grain: [0.5, 0.9], rate: 5, seed: 11, eq: 'highpass=f=180', crest: 14, peak: 0.75, wrap: 0.1, group: 'agua', gain: 0.6, desc: 'Chapoteo lento de las ruedas en el vado (granos de pasos en un río).', credit: 'Tiago CarvE — "Neiva River: Crossing at Low Tide"', page: 'https://archive.org/details/aporee_69458_80861', license: 'Dominio público (PDM 1.0)', licenseUrl: 'https://creativecommons.org/publicdomain/mark/1.0/' },
+  { name: 'water_wash_loop', url: 'https://archive.org/download/aporee_69458_80861/03fozrivercross1408251538.mp3', ext: 'mp3', kind: 'loop', dur: 5, ss: 10, analyze: 36, auto: 'grains', grain: [0.14, 0.32], rate: 22, seed: 12, eq: 'highpass=f=130,treble=g=4:f=3000', crest: 13, peak: 0.75, wrap: 0.1, group: 'agua', gain: 0.6, desc: 'Agua barrida por las ruedas a velocidad (granos densos de la misma grabación).', credit: 'Tiago CarvE — "Neiva River: Crossing at Low Tide"', page: 'https://archive.org/details/aporee_69458_80861', license: 'Dominio público (PDM 1.0)', licenseUrl: 'https://creativecommons.org/publicdomain/mark/1.0/' },
+  { name: 'water_stones_loop', url: 'https://archive.org/download/soundica-fs-610726-running-stream-with-rocks-splashing-rubbing-grav/610726.mp3', ext: 'mp3', kind: 'loop', dur: 5, ss: 195, analyze: 50, auto: 'grains', grain: [0.15, 0.4], rate: 16, seed: 13, eq: 'highpass=f=450,highpass=f=450', crest: 18, peak: 0.75, wrap: 0.1, group: 'agua', gain: 0.5, desc: 'Piedras mojadas que rozan y crujen bajo las ruedas.', credit: 'EverydayEldritch — "Running Stream with rocks splashing, rubbing, gravel, walking"', page: 'https://archive.org/details/soundica-fs-610726-running-stream-with-rocks-splashing-rubbing-grav', license: 'CC0 1.0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' },
+  { name: 'water_splash', url: 'https://upload.wikimedia.org/wikipedia/commons/8/83/Bathtub_water_splashes.ogg', ext: 'ogg', kind: 'sprite', cuts: [17.33, 21.29, 25.53, 30.72, 37.97, 42.5], slot: 0.8, attack: 0.012, release: 0.45, eq: 'highpass=f=110', crest: 13, peak: 0.8, group: 'agua', gain: 0.6, desc: 'Entrada de una rueda en el agua: 6 variantes, una cada 0,8 s.', credit: 'gradha — "Bathtub water splashes"', page: 'https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg', license: 'Dominio público', licenseUrl: 'https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg#Licensing' },
+  { name: 'water_knock', url: 'https://archive.org/download/soundica-fs-610726-running-stream-with-rocks-splashing-rubbing-grav/610726.mp3', ext: 'mp3', kind: 'sprite', cuts: [137.638, 142.232, 173.06, 225.536, 237.86, 239.456, 241.448, 309.84], slot: 0.25, attack: 0.002, release: 1, eq: 'highpass=f=350,highpass=f=350', crest: 20, peak: 0.8, group: 'agua', gain: 0.5, desc: 'Golpe de piedra con piedra bajo el agua: 8 variantes, una cada 0,25 s.', credit: 'EverydayEldritch — "Running Stream with rocks splashing, rubbing, gravel, walking"', page: 'https://archive.org/details/soundica-fs-610726-running-stream-with-rocks-splashing-rubbing-grav', license: 'CC0 1.0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' },
 ];
 
 function readWavMono(path) {
@@ -147,15 +155,90 @@ function pickPeakWindow(samples, sr, durSec, preSec) {
 }
 
 /** Crossfade circular: funde los últimos xf samples con la cabeza (bucle sin click). */
-function seamlessLoop(samples, sr, xfadeSec) {
+function seamlessLoop(samples, sr, xfadeSec, equalPower = false) {
   const xf = Math.min(samples.length >> 2, Math.floor(xfadeSec * sr));
   const out = samples.slice();
   for (let i = 0; i < xf; i++) {
     const t = i / xf; // 0→1
     const a = 0.5 - 0.5 * Math.cos(Math.PI * t); // raised-cosine
-    out[i] = samples[i] * a + samples[samples.length - xf + i] * (1 - a);
+    // Uncorrelated water keeps its level only with an equal-power fade.
+    const head = equalPower ? Math.sqrt(a) : a, tail = equalPower ? Math.sqrt(1 - a) : 1 - a;
+    out[i] = samples[i] * head + samples[samples.length - xf + i] * tail;
   }
   return out.slice(0, out.length - xf);
+}
+
+/** Small seeded generator: the same sources always give the same masters. */
+function seeded(seed) {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) | 0;
+    return (state >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Circular granular texture: overlapping raised-cosine grains cut from the
+ * livelier half of the recording. It loses the rhythm of the steps that made
+ * the sound, and it is seamless because the grains wrap around the end.
+ */
+function grainLoop(samples, sr, { dur, grain: [min, max], rate, seed }) {
+  const random = seeded(seed);
+  const n = Math.floor(dur * sr), hop = Math.floor(0.05 * sr), window = Math.floor(max * sr);
+  const starts = [];
+  for (let start = 0; start + window <= samples.length; start += hop) {
+    let energy = 0;
+    for (let i = start; i < start + window; i++) energy += samples[i] * samples[i];
+    starts.push({ start, energy });
+  }
+  starts.sort((a, b) => b.energy - a.energy);
+  const lively = starts.slice(Math.floor(starts.length * 0.03), Math.floor(starts.length * 0.5));
+  const out = new Float32Array(n), count = Math.round(dur * rate);
+  for (let g = 0; g < count; g++) {
+    const { start } = lively[Math.floor(random() * lively.length)];
+    const at = Math.floor(((g + 0.6 * random()) / count) * n), length = Math.floor((min + (max - min) * random()) * sr);
+    const level = 0.6 + 0.4 * random();
+    for (let i = 0; i < length; i++) {
+      out[(at + i) % n] += level * Math.sin((Math.PI * i) / length) ** 2 * samples[start + i];
+    }
+  }
+  return out;
+}
+
+/**
+ * Repeats the end of the loop before it and its start after it. The file is
+ * then periodic everywhere, so the game can loop [wrap, wrap + dur) and the
+ * padding a codec adds at the ends never reaches the seam.
+ */
+function wrapEnds(samples, sr, seconds) {
+  const pad = Math.floor(seconds * sr), n = samples.length;
+  const out = new Float32Array(n + 2 * pad);
+  for (let i = 0; i < out.length; i++) out[i] = samples[(i - pad + n) % n];
+  return out;
+}
+
+/** Rounds off rare peaks above `crest` dB over the average, so a texture can sit loud without clipping the mix. */
+function soften(samples, crest) {
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  const limit = Math.sqrt(sum / samples.length) * 10 ** (crest / 20);
+  for (let i = 0; i < samples.length; i++) samples[i] = limit * Math.tanh(samples[i] / limit);
+  return samples;
+}
+
+/** One cut per slot, all at the same peak, with room for codec delay before the next one. */
+function sprite(samples, sr, { cuts, slot, attack, release, crest, peak }) {
+  const size = Math.floor(slot * sr), length = size - Math.floor(0.06 * sr);
+  const out = new Float32Array(size * cuts.length);
+  cuts.forEach((cut, c) => {
+    const from = Math.floor(cut * sr);
+    const one = normalize(soften(samples.slice(from, from + length), crest), peak);
+    for (let i = 0; i < length; i++) {
+      const fadeIn = Math.min(1, i / (attack * sr)), fadeOut = Math.min(1, (length - i) / (length * release));
+      out[c * size + i] = one[i] * fadeIn * fadeOut * fadeOut;
+    }
+  });
+  return out;
 }
 
 function trimSilence(samples, sr, maxDur) {
@@ -181,7 +264,7 @@ async function download(url, dest, tries = 5) {
   }
   let last = null;
   for (let a = 0; a < tries; a++) {
-    const res = await fetch(url, { headers: { 'User-Agent': 'SuspensionLab/1.0 (juego web; contacto repo)' } });
+    const res = await fetch(url, { headers: { 'User-Agent': 'audio-asset-fetch/1.0' } });
     if (res.ok) {
       const buf = Buffer.from(await res.arrayBuffer());
       writeFileSync(dest, buf);
@@ -222,6 +305,8 @@ async function main() {
       const { start, score } = pickStableWindow(samples, sr, s.dur, s.analyze);
       console.log(`  ventana estable @${(start / sr).toFixed(1)}s (score ${score.toFixed(3)})`);
       samples = samples.slice(start, start + Math.floor(s.dur * sr));
+    } else if (s.auto === 'grains') {
+      samples = grainLoop(samples, sr, s);
     } else if (s.auto === 'bright') {
       const { start, score } = pickBrightWindow(samples, sr, s.dur, s.analyze);
       console.log(`  ventana brillante @${(start / sr).toFixed(1)}s (score ${score.toFixed(3)})`);
@@ -233,18 +318,22 @@ async function main() {
       // fundido de entrada de 4 ms: la ventana corta en plena señal y sin esto chasquea
       const fi = Math.min(samples.length, Math.floor(0.004 * sr));
       for (let i = 0; i < fi; i++) samples[i] *= i / fi;
+    } else if (s.kind === 'sprite') {
+      samples = sprite(samples, sr, s);
     } else if (s.kind === 'loop') {
       const want = Math.floor((s.dur + s.xfade) * sr);
       if (samples.length > want) samples = samples.slice(0, want);
     }
     if (s.kind === 'loop') {
-      samples = seamlessLoop(samples, sr, s.xfade);
+      if (s.xfade) samples = seamlessLoop(samples, sr, s.xfade, s.wrap !== undefined);
       // chequeo de costura: discontinuidad del wrap vs salto máx interno
       let maxStep = 0;
       for (let i = 1; i < samples.length; i++) maxStep = Math.max(maxStep, Math.abs(samples[i] - samples[i - 1]));
       const wrap = Math.abs(samples[0] - samples[samples.length - 1]);
       console.log(`  loop ${(samples.length / sr).toFixed(2)}s wrapΔ=${wrap.toFixed(4)} saltoMáx=${maxStep.toFixed(4)}`);
-    } else {
+      if (s.crest) soften(samples, s.crest);
+      if (s.wrap) samples = wrapEnds(samples, sr, s.wrap);
+    } else if (s.kind === 'oneshot') {
       samples = trimSilence(samples, sr, s.maxDur);
     }
     normalize(samples, s.peak);

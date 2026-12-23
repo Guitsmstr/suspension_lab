@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { ObstacleField } from '../obstacles';
 import { buildCocoraGround, buildCocoraGroundChunks } from './groundMesh';
 import { buildCocoraScenery } from './scenery';
-import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, COCORA_VIEW, ROUTE_LENGTH, routePoint } from './route';
+import { AIR } from './air';
+import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, ROUTE_LENGTH, routePoint } from './route';
+import { ShadeMap, type Occluder } from './shade';
+import { buildSpray, buildStream } from './stream';
 import { CocoraTerrain } from './terrain';
 import { WheelEffects } from './wheelEffects';
 import { FordWater } from './fordWater';
@@ -23,8 +26,8 @@ export class CocoraWorld {
   effects!: WheelEffects;
   water!: FordWater;
   grass!: GrassField;
-  readonly wind = { value: 0 };
-  readonly haze = new THREE.Color(COCORA_VIEW.fogColor);
+  /** Still shade of the current scenery, read by the ground and the grass. */
+  private readonly shade: { value: THREE.Texture | null } = { value: null };
   private readonly detail = new THREE.Group();
   private readonly dirt = { value: 0 };
   private framePeak = 0;
@@ -32,10 +35,10 @@ export class CocoraWorld {
   private frames = 0;
   private saturatedFrames = 0;
 
-  constructor(private isReduced: boolean, private readonly sunDirection: THREE.Vector3) {
+  constructor(private isReduced: boolean) {
     this.group.name = 'cocora-world';
     this.group.visible = false;
-    const ground = buildCocoraGroundChunks(buildCocoraGround(this.terrain));
+    const ground = buildCocoraGroundChunks(buildCocoraGround(this.terrain, this.shade));
     this.group.add(ground, buildValley((ground.children[0] as THREE.Mesh).material as THREE.Material));
     this.group.add(buildSectionMarkers(this.terrain));
     this.detail.name = 'cocora-detail';
@@ -62,19 +65,22 @@ export class CocoraWorld {
 
   private buildDetail(): void {
     const reduced = this.isReduced;
-    this.effects = new WheelEffects(reduced, this.terrain, this.dirt);
+    this.effects = new WheelEffects(reduced, this.terrain, this.dirt, this.shade);
     this.water = new FordWater(reduced);
-    this.grass = new GrassField(this.terrain, reduced, this.wind);
-    this.detail.add(buildCocoraScenery(this.terrain, reduced, undefined, this.wind), this.grass.mesh, this.water.buildStream(),
-      buildCocoraSky(this.sunDirection, this.haze, this.wind, reduced));
+    this.grass = new GrassField(this.terrain, reduced, this.shade);
+    const occluders: Occluder[] = [];
+    this.detail.add(buildCocoraScenery(this.terrain, reduced, undefined, occluders), this.grass.group, buildStream(this.water.mesh.material, reduced, occluders, (x, z) => this.terrain.heightAt(x, z)),
+      buildSpray(reduced), buildCocoraSky(reduced));
     this.detail.add(this.water.mesh, this.effects.group);
+    this.shade.value?.dispose();
+    this.shade.value = new ShadeMap(occluders).texture;
   }
 
   /** Per frame: only uniforms change; the blades follow the car. */
   animate(dt: number, x: number, z: number, wheels: Parameters<FordWater['animate']>[1]): void {
     this.water.animate(dt, wheels);
-    this.wind.value += dt;
-    this.grass.centre.value.set(x, z);
+    AIR.airTime.value += dt;
+    this.grass.follow(x, z, wheels ?? []);
   }
 
   clearVisit(): void {

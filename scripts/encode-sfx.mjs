@@ -11,7 +11,7 @@
 //
 // Basenames are derived from the `*.wav` files on disk at runtime — the
 // source of truth is `src/audio/gameAudio.ts` (`ALL_LOOPS` +
-// `ALL_ONESHOTS`, 22 layers). Loop vs one-shot is decided by the `_loop`
+// `ALL_ONESHOTS`, 22 layers) and `src/audio/water.ts` (`WATER_LAYERS`, 7). Loop vs one-shot is decided by the `_loop`
 // infix, which holds for every name in those lists. No basename is
 // hardcoded here.
 //

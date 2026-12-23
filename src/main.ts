@@ -8,7 +8,7 @@ import { ParamStore } from './vehicle/params';
 import { CARS, CAR_ORDER, type CarId } from './vehicle/cars';
 import { Vehicle, type TransferMode } from './vehicle/vehicle';
 import { Terrain } from './world/terrain';
-import { buildEnvironment, followSun } from './world/environment';
+import { applyMood, buildEnvironment, followSun, type Mood } from './world/environment';
 import { buildScenery, type SceneryHandle } from './world/scenery';
 import {
   TRACKS,
@@ -29,6 +29,7 @@ import {
 } from './world/track';
 import { RING_BOUND, RingWorld, SwitchableObstacles, SwitchableTerrain } from './world/ring/ringWorld';
 import { CocoraWorld } from './world/cocora/cocoraWorld';
+import { valleyMood } from './world/cocora/light';
 import { COCORA_TRACK_ID, COCORA_VIEW } from './world/cocora/route';
 import { TrialDirector } from './world/cocora/trial';
 import { ringSpawn } from './world/ring/ringDef';
@@ -274,6 +275,7 @@ async function boot(): Promise<void> {
     let activeWorld: WorldId = 'small';
     let activeBound = TRACK_BOUND;
     let cocora: CocoraWorld | null = null;
+    let cocoraMood: Mood | null = null;
     let trackGen = 0;
     let touchDrive = false;
     let roadTimer = 0;
@@ -535,7 +537,8 @@ async function boot(): Promise<void> {
       const isTrail = id === COCORA_TRACK_ID;
       if (isTrail && !cocora) {
         activeWorld = 'cocora';
-        cocora = new CocoraWorld(reducedGraphics(), env.sunDirection);
+        cocora = new CocoraWorld(reducedGraphics());
+        cocoraMood = valleyMood(renderer);
         scene.add(cocora.group);
       }
       const trail = isTrail ? cocora : null;
@@ -562,6 +565,7 @@ async function boot(): Promise<void> {
       fog.density = isTrail ? COCORA_VIEW.fogDensity : isRing ? 0.0006 : 0.0015;
       if (isTrail) fog.color.setHex(COCORA_VIEW.fogColor);
       else fog.color.copy(retainedFogColor);
+      applyMood(env, scene, renderer, (isTrail && cocoraMood) || env.base);
       applyGraphics();
       const def = TRACKS[id];
       // La Barranquilla va casi lisa por defecto; el usuario puede retocarla
@@ -571,6 +575,7 @@ async function boot(): Promise<void> {
       if (trackBadge) trackBadge.textContent = def.badge;
       panel.setTrackLabel(def.name);
       trialHud.select(isTrail);
+      audio.setWater(isTrail);
       if (id === COCORA_TRACK_ID) minimap.setRoute(cocora!.route, TRACKS.cocora.width);
       else {
         race.setTrack(TRACKS[id]);
@@ -847,13 +852,12 @@ async function boot(): Promise<void> {
     };
 
     const stepTrailEffects = (): void => {
-      const v = vehicle.velocity;
-      const speed = Math.hypot(v.x, v.z);
-      if (speed > 0.12) cocora!.effects.step(PHYSICS_DT, vehicle.trailWheels, v.x / speed, v.z / speed);
-      else {
-        const q = vehicle.quaternion;
-        cocora!.effects.step(PHYSICS_DT, vehicle.trailWheels, 2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y));
-      }
+      const q = vehicle.quaternion;
+      cocora!.effects.step(PHYSICS_DT, vehicle.trailWheels, 2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y), vehicle.cornerStates);
+    };
+    const updateWaterSound = (dt: number, paused: boolean): void => {
+      const q = camera.quaternion;
+      audio.updateWater(dt, vehicle.trailWheels, camera.position, 1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.z - q.w * q.y), paused);
     };
     const renderTrailEffects = (dt: number): void => {
       cocora!.animate(dt, vehicle.position.x, vehicle.position.z, vehicle.trailWheels);
@@ -1068,7 +1072,10 @@ async function boot(): Promise<void> {
         desktop?.update(dt, !paused, vehicle.telemetry.speedKph);
         audio.update(dt, vehicle, { paused });
 
-        if (inTrial) renderTrailEffects(dt);
+        if (inTrial) {
+          updateWaterSound(dt, paused);
+          renderTrailEffects(dt);
+        }
         renderer.render(scene, camera);
         if (inTrial) cocora!.countFrame(renderer.info.render.calls);
 

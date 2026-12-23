@@ -6,9 +6,30 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 
+/** Everything that sets the light of a world; `applyMood` swaps it whole. */
+export interface Mood {
+  sunDirection: THREE.Vector3;
+  sunColor: number;
+  sunIntensity: number;
+  skyColor: number;
+  groundColor: number;
+  hemiIntensity: number;
+  environment: THREE.Texture | null;
+  environmentIntensity: number;
+  exposure: number;
+  shadowRadius: number;
+  shadowIntensity: number;
+  /** Whether the physical sky is drawn; a world with its own dome hides it. */
+  sky: boolean;
+}
+
 export interface Environment {
   sun: THREE.DirectionalLight;
   sunDirection: THREE.Vector3;
+  hemi: THREE.HemisphereLight;
+  sky: THREE.Object3D;
+  /** The light every world shares unless it brings its own. */
+  readonly base: Readonly<Mood>;
 }
 
 export function buildEnvironment(
@@ -71,7 +92,29 @@ export function buildEnvironment(
   // ---- Niebla ----
   scene.fog = new THREE.FogExp2(0xbcd2e8, 0.0015);
 
-  return { sun, sunDirection };
+  const base: Mood = {
+    sunDirection: sunDirection.clone(), sunColor: 0xfff2e0, sunIntensity: sun.intensity,
+    skyColor: 0x9fc4ff, groundColor: 0x3e4a3a, hemiIntensity: hemi.intensity,
+    environment: envTarget.texture, environmentIntensity: scene.environmentIntensity, exposure: renderer.toneMappingExposure,
+    shadowRadius: sun.shadow.radius, shadowIntensity: sun.shadow.intensity, sky: true,
+  };
+  return { sun, sunDirection, hemi, sky, base };
+}
+
+/** Cold: applies a whole light setup, so leaving a world restores `env.base` exactly. */
+export function applyMood(env: Environment, scene: THREE.Scene, renderer: THREE.WebGLRenderer, mood: Readonly<Mood>): void {
+  env.sunDirection.copy(mood.sunDirection);
+  env.sun.color.setHex(mood.sunColor);
+  env.sun.intensity = mood.sunIntensity;
+  env.sun.shadow.radius = mood.shadowRadius;
+  env.sun.shadow.intensity = mood.shadowIntensity;
+  env.hemi.color.setHex(mood.skyColor);
+  env.hemi.groundColor.setHex(mood.groundColor);
+  env.hemi.intensity = mood.hemiIntensity;
+  env.sky.visible = mood.sky;
+  scene.environment = mood.environment;
+  scene.environmentIntensity = mood.environmentIntensity;
+  renderer.toneMappingExposure = mood.exposure;
 }
 
 /**

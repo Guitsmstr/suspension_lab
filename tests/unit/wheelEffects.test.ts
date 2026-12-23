@@ -15,8 +15,8 @@ function run(effects: WheelEffects, wheels: TrailWheelSample[], ticks: number) {
 }
 
 test('Cocora wheel emissions respond independently to speed, slip, contact and immersion', () => {
-  for (const kind of ['mud', 'shallowWater', 'rock', 'gravel'] as const) {
-    const name = kind === 'mud' ? 'mud' : kind === 'shallowWater' ? 'water' : 'dust';
+  for (const kind of ['mud', 'shallowWater'] as const) {
+    const name = kind === 'mud' ? 'mud' : 'water';
     const w = wheel({ kind, immersion: name === 'water' ? 0.2 : 0, depth: 0.22 });
     const fx = new WheelEffects(false, ground);
     const count = (speed: number, slipSpeed: number) => {
@@ -32,7 +32,7 @@ test('Cocora wheel emissions respond independently to speed, slip, contact and i
     if (name === 'water') assert.ok(run(fx, [{ ...w, speed: 4, normalLoad: 0 }], 300).water > 0);
   }
   const fx = new WheelEffects(false, ground);
-  const samples = [wheel({ x: -9, speed: 7 }), wheel({ x: 4, speed: 7, kind: 'rock' }), wheel({ x: 10, speed: 7,
+  const samples = [wheel({ x: -9, speed: 7 }), wheel({ x: 4, speed: 7, kind: 'gravel' }), wheel({ x: 10, speed: 7,
     kind: 'shallowWater', depth: 0.22, immersion: 0.22 }), wheel({ x: 30 })];
   samples.forEach(Object.freeze);
   const result = run(fx, samples, 100);
@@ -48,6 +48,65 @@ test('Cocora wheel emissions respond independently to speed, slip, contact and i
   fx.clear(true);
   run(fx, samples, 100);
   assert.deepEqual(centers.slice(0, result.live * 16), positions, 'same seed and wheel samples');
+});
+
+test('Cocora dust follows speed, slip and load, and never comes from a crawl', () => {
+  const fx = new WheelEffects(false, ground);
+  const dust = (over: Partial<TrailWheelSample>) => {
+    fx.clear(true);
+    return run(fx, [wheel({ kind: 'gravel', ...over })], 300).dust;
+  };
+  assert.equal(dust({ speed: 2 }), 0);
+  assert.ok(dust({ speed: 6 }) > 0 && dust({ speed: 10 }) > dust({ speed: 6 }));
+  assert.ok(dust({ slipSpeed: 4 }) > 0 && dust({ slipSpeed: 4, normalLoad: 900 }) < dust({ slipSpeed: 4 }));
+  assert.equal(dust({ speed: 9, slipSpeed: 9, normalLoad: 0 }), 0);
+  assert.ok(dust({ kind: 'rock', speed: 8 }) < 0.5 * dust({ speed: 8 }));
+  fx.clear(true);
+  assert.equal(run(fx, [wheel({ kind: 'gravel', slipSpeed: 0.8 })], 300).stones, 0);
+  assert.ok(run(fx, [wheel({ kind: 'gravel', slipSpeed: 6 })], 300).stones > 0);
+});
+
+test('Cocora wheels throw mud back when they spin and forward when they drag', () => {
+  const fx = new WheelEffects(false, ground);
+  const centre = (kappa: number) => {
+    fx.clear(true);
+    for (let i = 0; i < 90; i++) fx.step(dt, [wheel({ slipSpeed: 6 })], 0, 1, [{ kappa }]);
+    fx.render();
+    let z = 0;
+    for (let i = 0; i < fx.particles.count; i++) z += fx.particles.instanceMatrix.array[i * 16 + 14] / fx.particles.count;
+    return z;
+  };
+  assert.ok(centre(1) < -0.3 && centre(-1) > 0);
+});
+
+test('Cocora wet tyres leave fading prints and no dust until they have rolled dry; the ford rinses the body', () => {
+  const fx = new WheelEffects(false, ground);
+  const sample = wheel({ kind: 'mud', speed: 6 }), roll = (metres: number) => {
+    for (let left = metres; left > 0; left -= 6 * dt) { sample.z += 6 * dt; fx.step(dt, [sample], 0, 1); }
+    fx.render();
+    return fx.snapshot();
+  };
+  roll(3);
+  const muddy = fx.dirt.value;
+  Object.assign(sample, { kind: 'shallowWater', immersion: 0.2, depth: 0.2 });
+  const ford = roll(6);
+  assert.ok(ford.water > 0 && fx.dirt.value < muddy && fx.dirt.value > 0.3 * muddy);
+  Object.assign(sample, { kind: 'gravel', immersion: 0, depth: 0 });
+  const out = roll(4);
+  assert.equal(out.dust, ford.dust, 'no dust yet');
+  assert.ok(out.marks > ford.marks && out.water > ford.water, 'wet prints and drops');
+  const print = fx.marks.geometry.getAttribute('mark');
+  assert.ok(print.getZ((ford.marks + 1) * 4) < print.getZ((out.marks - 1) * 4) && print.getZ((out.marks - 1) * 4) < 0, 'water prints fade');
+  assert.ok(roll(20).dust > out.dust, 'dust is back once dry');
+});
+
+test('Cocora wheels puff when they land from a hang, but not when the car is placed on the ground', () => {
+  const fx = new WheelEffects(false, ground);
+  const land = () => run(fx, [wheel({ kind: 'gravel' })], 2).dust;
+  run(fx, [wheel({ kind: 'gravel', normalLoad: 0 })], 100);
+  assert.equal(land(), 0);
+  run(fx, [wheel({ kind: 'gravel', normalLoad: 0 })], 100);
+  assert.equal(land(), 3);
 });
 
 for (const reduced of [false, true]) {
@@ -84,7 +143,7 @@ for (const reduced of [false, true]) {
     for (let i = 0; i < original.length; i += 3) {
       assert.ok(Math.abs(original[i + 1] - (ground.heightAt(original[i], original[i + 2]) + 0.023)) < 1e-6);
     }
-    assert.equal(run(fx, [wheel({ kind: 'gravel' })], 18001).marks, 3);
+    assert.equal(run(fx, [wheel({ kind: 'gravel', x: 40 })], 18001).marks, 3);
     assert.deepEqual(strips.slice(0, 36), original);
     assert.equal(fx.dirt.value, dirt);
     assert.equal(run(fx, [wheel({ slipSpeed: 15 })], 300).marks, 3, 'spin without translation never lays track');

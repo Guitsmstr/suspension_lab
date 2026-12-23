@@ -230,5 +230,82 @@ window.SFX_MANIFEST = [
     "credit": "qubodup — \"Fast Collision\"",
     "license": "CC0 1.0",
     "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  {
+    "name": "water_brook_loop.wav",
+    "kind": "loop",
+    "group": "agua",
+    "desc": "Arroyo tranquilo del valle: gorgoteo cercano. Volumen por distancia al cauce.",
+    "gain": 0.5,
+    "src": "https://commons.wikimedia.org/wiki/File:2024-07-26_Molln_(Ober%C3%B6sterreich)_Bachlauf_pl%C3%A4tschert_(Krumme_Steyerling_bei_Piesslingerstra%C3%9Fe).wav",
+    "credit": "DrTrumpet — \"Bachlauf plätschert (Krumme Steyerling)\"",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  {
+    "name": "water_rapid_loop.wav",
+    "kind": "loop",
+    "group": "agua",
+    "desc": "Agua rápida entre piedras: la quebrada empinada del oeste.",
+    "gain": 0.6,
+    "src": "https://archive.org/details/aporee_69234_80476",
+    "credit": "Tiago CarvE — \"Mountain Stream: Water Between Stones\"",
+    "license": "Dominio público (PDM 1.0)",
+    "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/"
+  },
+  {
+    "name": "water_slosh_loop.wav",
+    "kind": "loop",
+    "group": "agua",
+    "desc": "Chapoteo lento de las ruedas en el vado (granos de pasos en un río).",
+    "gain": 0.6,
+    "src": "https://archive.org/details/aporee_69458_80861",
+    "credit": "Tiago CarvE — \"Neiva River: Crossing at Low Tide\"",
+    "license": "Dominio público (PDM 1.0)",
+    "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/"
+  },
+  {
+    "name": "water_wash_loop.wav",
+    "kind": "loop",
+    "group": "agua",
+    "desc": "Agua barrida por las ruedas a velocidad (granos densos de la misma grabación).",
+    "gain": 0.6,
+    "src": "https://archive.org/details/aporee_69458_80861",
+    "credit": "Tiago CarvE — \"Neiva River: Crossing at Low Tide\"",
+    "license": "Dominio público (PDM 1.0)",
+    "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/"
+  },
+  {
+    "name": "water_stones_loop.wav",
+    "kind": "loop",
+    "group": "agua",
+    "desc": "Piedras mojadas que rozan y crujen bajo las ruedas.",
+    "gain": 0.5,
+    "src": "https://archive.org/details/soundica-fs-610726-running-stream-with-rocks-splashing-rubbing-grav",
+    "credit": "EverydayEldritch — \"Running Stream with rocks splashing, rubbing, gravel, walking\"",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  {
+    "name": "water_splash.wav",
+    "kind": "sprite",
+    "group": "agua",
+    "desc": "Entrada de una rueda en el agua: 6 variantes, una cada 0,8 s.",
+    "gain": 0.6,
+    "src": "https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg",
+    "credit": "gradha — \"Bathtub water splashes\"",
+    "license": "Dominio público",
+    "licenseUrl": "https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg#Licensing"
+  },
+  {
+    "name": "water_knock.wav",
+    "kind": "sprite",
+    "group": "agua",
+    "desc": "Golpe de piedra con piedra bajo el agua: 8 variantes, una cada 0,25 s.",
+    "gain": 0.5,
+    "src": "https://archive.org/details/soundica-fs-610726-running-stream-with-rocks-splashing-rubbing-grav",
+    "credit": "EverydayEldritch — \"Running Stream with rocks splashing, rubbing, gravel, walking\"",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
   }
 ];

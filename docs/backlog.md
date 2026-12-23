@@ -61,7 +61,7 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 - [x] **E2-S11 · Jimny off-road accessories** · `done` (2026-12-09; stakeholder approved from renders)
   - 2026-12-09: stakeholder asked for the usual Jimny accessories: rear ladder + roof rack, snorkel, side steps + mud flaps, front bar with tow hooks and auxiliary lamps. Visual only. Spec approved, design/tasks waived (D44). Branch `feat/e2-s11-jimny-accessories`. Artifacts: `docs/specs/e2-s11-jimny-accessories/`.
   - Shipped `479df3b`: rear ladder + roof rack, right snorkel, side steps, four mud flaps, tubular front bar with red tow hooks (`RedHook` zone) and auxiliary lamps. Visual angles approach 37.93°, breakover 28.89°, departure 49.35°; height 1.84 m; GLBs 833,328 B. `pnpm check:launch` green (coordinator re-run); the worker saw transfer-mode check failures against the dev server, not reproduced on the production preview.
-- [ ] **E2-S12 · Trocha del Cocora (Jimny trial trail)** · `in progress`
+- [x] **E2-S12 · Trocha del Cocora (Jimny trial trail)** · `done` (merged 2026-12-23 at the stakeholder's request; independent validation not run; phone fps not measured)
   - 2026-12-09: replaces Estadio Rallycross with an isolated trial world in the Colombian coffee region (D45). Spec/design/tasks approved in one combined gate. Branch `feat/e2-s12-trocha-cocora`. Artifacts: `docs/specs/e2-s12-trocha-cocora/`.
   - 2026-12-22: T1–T6 implemented. Pending: phone hardware fps, independent validator review, stakeholder functional approval on desktop and phone.
 - [ ] **E2-S9 · Surface lookup scans all tracks' roads (all cars)** · `draft`
@@ -70,18 +70,22 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
   - Questions: which fixtures/scenarios move; stakeholder sign-off on the handling change.
   - Next story after E2-S8: E2-S6 Kwid rear visual polish (stakeholder chose repaint + new materials over retopology).
 
-- [ ] **E2-S13 · Driving realism: traction, launch and water** · `in progress` (T1–T5 done; pending: independent validation and stakeholder review)
+- [x] **E2-S13 · Driving realism: traction, launch and water** · `done` (merged 2026-12-23 at the stakeholder's request; independent validation not run)
   - Launch clutch, road-speed shifting, traction control that keeps the engine pulling, realistic Cocora ford. Spec, design and tasks approved 2026-12-22 (D51). Artifacts: `docs/specs/e2-s13-driving-realism/`. Branch stacked on E4-S1.
 
-- [ ] **E2-S14 · Realistic Valle de Cocora** · `in progress` (T1–T6 done; pending: independent validation and stakeholder review)
+- [x] **E2-S14 · Realistic Valle de Cocora** · `done` (merged 2026-12-23 at the stakeholder's request; independent validation not run)
   - Valley, photographic ground, wax palms, grass, forest, stream and clouds. Artifacts: `docs/specs/e2-s14-cocora-realism/`. Branch stacked on E2-S13.
+
+- [x] **E2-S16 · Cocora living valley, water sound and tyre effects** · `done` (merged 2026-12-23 at the stakeholder's request; independent validation not run)
+  - Flowing stream and cascade, distant forest and ridges, own light, recorded water sound, dust and spray that follow logic (D54). Artifacts: `docs/specs/e2-s16-cocora-living-valley/`.
+  - Open: water sound and mix not yet judged by ear in review; phone fps; straight gravel bands at the ford rim; sparse trees in Baja.
 
 - [ ] **E2-S15 · Long scenic off-road drive through Cocora** · `draft`
   - Stakeholder idea (2026-12-22): a drive almost as long as the 28 km Nordschleife, without scored tests. The land itself leads the car through obstacles (crossed ruts several times, a stony climb, fords, mud), and the ride is also a visual experience that never looks repeated. Decided 2026-12-22: it replaces the scored seven-section trial in the menu. Depends on E2-S14.
 
 ## E4 — Interface
 
-- [ ] **E4-S1 · PC interface** · `in progress` (T1–T7 done; pending: independent validation and stakeholder review)
+- [x] **E4-S1 · PC interface** · `done` (merged 2026-12-23 at the stakeholder's request; independent validation not run)
   - Start screen, clean driving HUD, pause and settings, manual Alta/Baja graphics, tuning drawer. PC only. Spec, design and tasks approved 2026-12-22 (D50). Artifacts: `docs/specs/e4-s1-pc-interface/`. Branch stacked on E2-S12, which must merge first.
 
 ## E3 — Technical debt (from the 2026-10-14 technical diagnosis · prioritized)
