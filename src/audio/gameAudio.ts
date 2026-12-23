@@ -70,6 +70,8 @@ const MIX = {
   wheelspin: 0.35,
   scrape: 0.4,
   wind: 0.5,
+  /** Shrubs against the body, on the grass rolling loop. */
+  brush: 0.55,
   master: 0.9,
 };
 
@@ -757,6 +759,12 @@ export class GameAudio {
           this.setLoop('roll_grass_loop', rollMaster + MIX.roll * 0.6 * scrub, rate);
         }
       }
+    }
+
+    // Foliage brushing the body (E2-S17): the grass loop, faster and louder.
+    if (!paused && vehicle.brush > 0) {
+      const brush = vehicle.brush * smoothstep(0.3, 5, speed);
+      this.setLoop('roll_grass_loop', rollMaster * (surface === 'grass' ? 1 : 0.06) + MIX.brush * brush, 1.35);
     }
 
     // ---- Scrape de bajos: rodado extremo ----
