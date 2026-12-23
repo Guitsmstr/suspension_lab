@@ -29,6 +29,16 @@ const watch = (target) => {
   });
 };
 watch(page);
+// Live GL objects, counted at the driver calls.
+await page.addInitScript(() => {
+  const live = window.__liveGl = { Buffer: 0, Texture: 0, VertexArray: 0, Framebuffer: 0 };
+  const gl = WebGL2RenderingContext.prototype;
+  for (const kind of Object.keys(live)) {
+    const make = gl[`create${kind}`], drop = gl[`delete${kind}`];
+    gl[`create${kind}`] = function () { live[kind]++; return make.call(this); };
+    gl[`delete${kind}`] = function (object) { if (object) live[kind]--; return drop.call(this, object); };
+  }
+});
 /** Files of the lazy chunk (dev server or build), to prove it is not fetched at boot. */
 const driveFiles = [];
 page.on('request', (r) => {
@@ -208,11 +218,12 @@ for (let visit = 0; visit < 4; visit++) {
   await select();
   await page.locator('#btn-drive').click();
   await page.waitForTimeout(1500);
-  const d = await drive();
-  counts.push(`${d.geometries}/${d.textures}`);
   await leave('monaco');
+  await page.waitForTimeout(700);
+  // Counted outside: how much of the streamed world was drawn inside depends on timing.
+  counts.push(await sim(() => Object.values(window.__liveGl).join('/')));
 }
-check('salir y volver no acumula geometrías ni texturas', counts[2] === counts[3], counts.join(' → '));
+check('salir y volver no acumula objetos en la GPU', counts.every((c) => c === counts[0]), counts.join(' → '));
 const road = await sim(() => ({ ...window.__sim.world(), drive: window.__sim.drive(), far: window.__sim.camera.far,
   body: document.body.className, lap: document.getElementById('lap-hud').hidden, map: window.__sim.minimap.following }));
 check('el circuito de asfalto vuelve como antes', road.mode === 'small' && road.visible.join() === 'small' && road.drive === null
