@@ -76,7 +76,7 @@ export function reachYaw({ x, z, yaw }: Readonly<Plant>): number {
 
 export const FLORA_SPECIES: readonly Species[] = [
   {
-    id: 'frailejon-old', grid: 'canopy', clear: [0.4, 0.75], shore: 0.5, tall: 3.4, wide: 0.6, shade: 'bush',
+    id: 'frailejon-old', grid: 'canopy', clear: [0.4, 0.75], shore: 0.5, tall: 3.7, wide: 0.7, shade: 'bush',
     share: (s) => 0.40 * company(s), size: (u) => 0.72 + 0.46 * u, tint: pale(0.80, 0.05), solids: trunk(0.20, 2.2),
   },
   {
@@ -84,11 +84,11 @@ export const FLORA_SPECIES: readonly Species[] = [
     share: (s) => 0.48 * company(s), size: (u) => 0.80 + 0.42 * u, tint: pale(0.80, 0.05), solids: trunk(0.19, 1.0),
   },
   {
-    id: 'encenillo', grid: 'canopy', clear: [1.0, 0.5], shore: 0.6, tall: 8.2, wide: 3.6, shade: 'tree',
+    id: 'encenillo', grid: 'canopy', clear: [1.0, 0.5], shore: 0.6, tall: 8.8, wide: 4.8, shade: 'tree',
     share: (s) => (overhangs(s) ? 0.44 * cloud(s) : 0), size: (u) => 0.85 + 0.40 * u, tint: pale(0.72, 0.10), solids: trunk(0.27, 3.4),
   },
   {
-    id: 'laurel', grid: 'canopy', clear: [1.1, 0.6], shore: 0.6, tall: 10.4, wide: 4.2, shade: 'tree',
+    id: 'laurel', grid: 'canopy', clear: [1.1, 0.6], shore: 0.6, tall: 11, wide: 5, shade: 'tree',
     share: (s) => (overhangs(s) ? 0.27 * cloud(s) : 0), size: (u) => 0.80 + 0.40 * u, tint: pale(0.72, 0.10), solids: trunk(0.33, 4.4),
   },
   {
@@ -105,7 +105,7 @@ export const FLORA_SPECIES: readonly Species[] = [
     solids: (out, p, ground) => (shapeOf(p, LOW_FRAILEJONES) < 2 ? trunk(0.40, 0.45, 'brush') : trunk(0.19, 1.0))(out, p, ground),
   },
   {
-    id: 'arch', grid: 'shrub', clear: [1.0, 0.2], shore: 0.8, tall: 7.4, wide: 4.6, shade: 'tree',
+    id: 'arch', grid: 'shrub', clear: [1.0, 0.2], shore: 0.8, tall: 10.4, wide: 5.2, shade: 'tree',
     share: (s) => (s.trail < 4.2 && s.biome.forest > 0 && overhangs(s) ? 0.42 * cloud(s) * tunnel(s) : 0), size: (u) => 0.88 + 0.30 * u, tint: pale(0.72, 0.10), solids: trunk(0.22, 2.8),
   },
   {
@@ -113,7 +113,7 @@ export const FLORA_SPECIES: readonly Species[] = [
     share: ({ biome }) => 0.10 * biome.moor, size: (u) => 0.65 + 0.70 * u, tint: pale(0.76, 0.12), solids: trunk(0.55, 1.1, 'brush'),
   },
   {
-    id: 'cushion', grid: 'shrub', clear: [0.1, 0.6], shore: 0, tall: 0.3, wide: 0.6, shade: null,
+    id: 'cushion', grid: 'shrub', clear: [0.1, 0.6], shore: 0, tall: 0.3, wide: 0.72, shade: null,
     share: ({ biome }) => 0.09 * biome.moor, size: (u) => 0.55 + 1.0 * u, tint: pale(0.72, 0.12),
   },
   {

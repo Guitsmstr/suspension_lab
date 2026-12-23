@@ -61,6 +61,17 @@ describe('plants of the páramo and the cloud forest', () => {
     }
   });
 
+  it('fits every shape in the ball that decides whether it is in view', () => {
+    for (const look of full) {
+      const { id, tall, wide, grid } = row(look), pos = shape(look, 0).getAttribute('position'), middle = tall / 2, ball = Math.hypot(middle, wide) * 1.25;
+      // Trees also differ in height for the same width.
+      for (const k of grid === 'canopy' || id === 'arch' ? [0.85, 1.2] : [1]) for (let i = 0; i < pos.count; i++) {
+        const far = Math.hypot(pos.getX(i), Math.max(0, pos.getY(i) * k) - middle, pos.getZ(i));
+        assert.ok(far <= ball, `${id}: ${far.toFixed(2)} m from the middle, seen to ${ball.toFixed(2)} m`);
+      }
+    }
+  });
+
   it('packs the atlas without overlaps', () => {
     const all = Object.values(cells);
     all.forEach(([x, y, w, h], i) => {
