@@ -27,10 +27,18 @@ void main() {
   float edge = vSpray.x == 1. ? .55 : vSpray.x == 2. ? .05 : .12;
   float alpha = (1.-smoothstep(edge,1.,r)) * vSpray.y;
   if (vSpray.x == 2.) {
-    // Break each sheet of spray into fine droplets; spray.z offsets the pattern per slot.
-    vec2 q = vUv * 5.5 + vSpray.z * vec2(17., 29.);
-    float drops = sin(q.x + 1.7 * sin(q.y * 1.3)) * sin(q.y * 1.9 + 1.3 * sin(q.x * 1.6));
-    alpha *= .22 + .78 * smoothstep(-.05, .5, drops);
+    // One in four is a soft veil of mist; the rest are clusters of round drops.
+    if (vSpray.z < .25) alpha = pow(max(0., 1. - length(vUv)), 1.6) * vSpray.y * .22;
+    else {
+      float drops = 0.;
+      for (int i = 0; i < 6; i++) {
+        vec2 c = fract(sin(vec2(float(i) + vSpray.z * 61., float(i) * 1.7 + vSpray.z * 23.) * 12.9898) * 43758.5453) * 1.5 - .75;
+        float size = .07 + .11 * fract(c.x * 7.3);
+        drops = max(drops, 1. - smoothstep(size * .45, size, length((vUv - c) * vec2(1., .62))));
+      }
+      alpha = drops * vSpray.y * .8;
+    }
+    color = mix(vec3(.50,.58,.55), vec3(.93,.96,.94), .5 + .5 * vUv.y);
   }
   gl_FragColor = vec4(color, alpha);
   #include <tonemapping_fragment>
@@ -243,7 +251,7 @@ export class WheelEffects {
       const p = i * 3;
       const y = this.position[p + 1] + this.velocity[p + 1] * age - (kind === DUST ? 0 : 3.2 * age * age);
       const opacity = Math.min(1, left * 5) * (kind === DUST ? 0.26 : kind === WATER ? 0.80 : 0.88);
-      const size = kind === DUST ? 0.19 + age * 0.80 : kind === WATER ? (0.10 + age * 0.42) * (0.65 + 0.7 * variant) : 0.076 + age * 0.045;
+      const size = kind === DUST ? 0.19 + age * 0.80 : kind === WATER ? (variant < 0.25 ? 0.22 + age * 0.95 : 0.13 + age * 0.34) : 0.076 + age * 0.045;
       this.stamp.makeTranslation(this.position[p] + this.velocity[p] * age, y, this.position[p + 2] + this.velocity[p + 2] * age);
       this.particles.setMatrixAt(live, this.stamp);
       this.spray.setXYZW(live, kind, opacity, variant, size);

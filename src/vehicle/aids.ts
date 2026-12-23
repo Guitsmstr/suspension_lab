@@ -55,6 +55,11 @@ const ESP_REF_MIN = 0.02;
  * (airborne / rough-road suppression).
  */
 const ESP_SETTLE = 0.3;
+/** Speed a braked free wheel may keep over its peer [rad/s] (≈ 0.4 km/h): the lock needs some slip to work on. */
+const LOCK_SPEED = 0.3;
+/** Share of the speed error the lock removes per substep; higher values ring (E2-S13 sweep). */
+const LOCK_GAIN = 0.05;
+
 /** Driver pedal (throttle or brake) above which HDC stands down (override, R44). */
 const HDC_PEDAL = 0.05;
 
@@ -69,11 +74,16 @@ export class DriverAids {
   readonly loadPrev = new Float64Array(4);
   /** TCS brake torque per wheel [N·m] (driven wheels only). */
   readonly tcsBrake = new Float64Array(4);
+  /** Built-up part of the brake-LSD torque per wheel [N·m]. */
+  readonly tcsHold = new Float64Array(4);
   /** ESP brake torque per wheel [N·m]. */
   readonly espBrake = new Float64Array(4);
   /** Drive-torque factors [0..1] of TCS and ESP (1 = no reduction). */
   tcsTorque = 1;
   espTorque = 1;
+  /** Drive-torque factor at which the tyres last let go (1 = unknown). */
+  tcsGripTorque = 1;
+  private tcsOver = false;
   /** min(tcsTorque, espTorque): applied to the drive torque by the vehicle. */
   torqueFactor = 1;
   /** Body slip angle |β| [rad] of the previous substep (growth detector). */
@@ -127,6 +137,7 @@ export class DriverAids {
     private readonly wheelRadius: number,
     private readonly wheelbase: number,
     cornerX: readonly number[],
+    private readonly wheelInertia = Infinity,
   ) {
     for (let i = 0; i < 4; i++) this.side[i] = cornerX[i] > 0 ? 1 : -1;
     this.hdcSpec = spec.hdc;
@@ -142,13 +153,15 @@ export class DriverAids {
       this.alphaPrev[i] = 0;
       this.loadPrev[i] = 0;
       this.tcsBrake[i] = 0;
+      this.tcsHold[i] = 0;
       this.espBrake[i] = 0;
       this.hdcPressure[i] = 1;
     }
     this.hdcPedal = 0;
     this.hdcInteg = 0;
     this.hdcIdle = Infinity;
-    this.tcsTorque = 1;
+    this.tcsTorque = this.tcsGripTorque = 1;
+    this.tcsOver = false;
     this.espTorque = 1;
     this.torqueFactor = 1;
     this.betaPrev = 0;
@@ -243,7 +256,7 @@ export class DriverAids {
 
     // In reverse the raw brake pedal is the accelerator, not a TCS override.
     const serviceBrake = this.brakeLsd && driveTorque < 0 ? 0 : brake;
-    this.tractionControl(dt, P, serviceBrake, driveTorque, fwdSpeed, frontShare);
+    this.tractionControl(dt, P, serviceBrake, driveTorque, fwdSpeed, frontShare, muSurf * P.tireMu);
     this.stability(dt, P, speed, fwdSpeed, sigma, yawRate, steerAngle, muSurf);
     if (this.hdcSpec !== null) this.descentControl(dt, P, this.hdcSpec, speed, throttle, brake, sinPath);
     this.torqueFactor = this.tcsTorque < this.espTorque ? this.tcsTorque : this.espTorque;
@@ -260,37 +273,67 @@ export class DriverAids {
    * `brakeGain·(κ − slip − 0.03)` N·m, capped at `brakeMax`. Off in
    * reverse for legacy TCS, while the driver brakes, and when `P.aidTcs` is 0.
    * Brake LSD uses directional drive slip in either gear direction and
-   * requires excess slip over the peer on the same axle.
+   * requires excess slip over the peer on the same axle; its pressure
+   * tracks the torque that keeps the free wheel turning with its peer. With `gripFloor` the engine cut stops
+   * at a share of the estimated tyre grip (Σ load·μ·R), so a car never chokes.
    */
-  private tractionControl(dt: number, P: ParamValues, brake: number, driveTorque: number, fwdSpeed: number, frontShare: number): void {
+  private tractionControl(dt: number, P: ParamValues, brake: number, driveTorque: number, fwdSpeed: number, frontShare: number, mu: number): void {
     const tcs = this.spec.tcs;
     let active = false;
     const lsd = this.brakeLsd;
     if (P.aidTcs < 0.5 || (!lsd && (driveTorque < 0 || fwdSpeed < -0.5)) || brake > TCS_BRAKE_PEDAL) {
       this.tcsTorque = 1;
-      for (let i = 0; i < 4; i++) this.tcsBrake[i] = 0;
+      for (let i = 0; i < 4; i++) this.tcsBrake[i] = this.tcsHold[i] = 0;
     } else {
       let kMax = 0;
+      let grip = 0;
+      // Explicit slip brake on a wheel that carries only its own inertia:
+      // keep the per-step loop gain below 1 or it rings at crawl speed.
+      const vRef = Math.max(Math.abs(fwdSpeed), 1.2);
+      const gain = Math.min(tcs.brakeGain, (this.wheelInertia * vRef) / (dt * this.wheelRadius));
       const direction = driveTorque < 0 || (driveTorque === 0 && fwdSpeed < 0) ? -1 : 1;
       for (let i = 0; i < 4; i++) {
         const driven = i < 2 ? frontShare > 0.02 : frontShare < 0.98;
         const k = driven ? (lsd ? direction * this.slipPrev[i] : this.slipPrev[i]) : 0;
-        if (k > kMax) kMax = k;
+        // The brakes handle one spinning wheel per axle; only an axle that
+        // spins on both sides asks for less engine.
+        const common = lsd ? Math.min(k, direction * this.slipPrev[i ^ 1]) : k;
+        if (common > kMax) kMax = common;
         const brakeSlip = lsd && driven ? k - Math.max(0, direction * this.slipPrev[i ^ 1]) : k;
-        let b = driven ? tcs.brakeGain * (brakeSlip - tcs.slip - TCS_BRAKE_MARGIN) : 0;
+        let b = driven ? gain * (brakeSlip - tcs.slip - TCS_BRAKE_MARGIN) : 0;
         if (b < 0) b = 0;
-        else if (b > tcs.brakeMax) b = tcs.brakeMax;
+        if (driven && tcs.brakeRate !== undefined) {
+          // Electronic diff lock: pressure tracks whatever torque keeps the
+          // free wheel turning with its peer, and lets go once it grips.
+          const excess = (brakeSlip * vRef) / this.wheelRadius - LOCK_SPEED;
+          const want = (LOCK_GAIN * this.wheelInertia * excess) / dt;
+          const most = tcs.brakeRate * dt;
+          const hold = this.tcsHold[i] + (want > most ? most : want < -3 * most ? -3 * most : want);
+          this.tcsHold[i] = hold < 0 ? 0 : hold > tcs.brakeMax ? tcs.brakeMax : hold;
+          b += this.tcsHold[i];
+        }
+        if (b > tcs.brakeMax) b = tcs.brakeMax;
         this.tcsBrake[i] = b;
         if (b > 0) active = true;
+        if (driven) grip += this.loadPrev[i] * mu * this.wheelRadius;
       }
       // Integrating torque path: pulls down while the slip is past the
       // threshold (rate grows with the excess, saturating at torqueDownRate),
       // restores slowly once it is back under it.
       const over = kMax - tcs.slip;
+      // Never cut below what the tyres can still take.
+      const floor = driveTorque === 0 ? 0 : Math.min(1, ((tcs.gripFloor ?? 0) * (1 - 0.5 * Math.min(1, Math.max(0, over))) * grip) / Math.abs(driveTorque));
       let tq = this.tcsTorque;
+      if (over > 0 && !this.tcsOver) this.tcsGripTorque = tq;
+      this.tcsOver = over > 0;
       if (over > 0) tq -= tcs.torqueDownRate * Math.min(1, tcs.torqueGain * over) * dt;
-      else tq += tcs.torqueUpRate * dt;
-      this.tcsTorque = tq < 0 ? 0 : tq > 1 ? 1 : tq;
+      else {
+        // Back to just under the torque that broke traction, then feel for
+        // more; low slip means grip to spare, so nothing holds the engine back.
+        const feeling = tcs.gripFloor !== undefined && over > -0.5 * tcs.slip && tq > 0.85 * this.tcsGripTorque;
+        tq += (feeling ? 0.12 : 1) * tcs.torqueUpRate * dt;
+      }
+      this.tcsTorque = tq < floor ? floor : tq > 1 ? 1 : tq;
       // Low range without the torque cut (E2-S8 §6.1): brake-only, keeps momentum.
       if (this.transferMode === 2 && !this.tcsTorqueCutInLow) this.tcsTorque = 1;
       if (this.tcsTorque < TORQUE_ACTIVE) active = true;

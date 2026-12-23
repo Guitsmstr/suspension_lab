@@ -29,14 +29,16 @@ export async function reviewCocora(page, check, shots, mobile = false) {
       const range = v.requestTransfer(2);
       for (let i = 0; i < 600; i++) v.step(1 / 300, hold);
       if (view === 'cross-axle') {
-        for (let i = 0; i < 4500 && v.position.z < -58.80; i++) v.step(1 / 300, crawl);
+        // Stop in the trap at the moment the diagonal pair hangs free.
+        const free = () => v.position.z > -59.2 && Math.max(v.trailWheels[1].normalLoad, v.trailWheels[2].normalLoad) <= 150;
+        for (let i = 0; i < 4500 && v.position.z < -58.4 && !free(); i++) v.step(1 / 300, crawl);
       }
       cameraRig.setView(azimuth, polar, distance);
       cameraRig.snapAtNextFrame();
       return { range, z: v.position.z, diagonal: Math.max(v.trailWheels[1].normalLoad, v.trailWheels[2].normalLoad) };
     }, { x, z, azimuth, polar, distance, view });
     if (!mobile && view === 'cross-axle') check('Cocora review: Jimny is on the unloaded diagonal',
-      pose.range === 'ok' && Math.abs(pose.z + 58.80) < 0.05 && pose.diagonal <= 150,
+      pose.range === 'ok' && pose.z > -59.2 && pose.z < -58.4 && pose.diagonal <= 150,
       `z=${pose.z.toFixed(3)} m; larger unloaded-wheel load=${pose.diagonal.toFixed(1)} N`);
     counts.push(await renderedFrame(page));
     if (!mobile || view === 'valley-ramp') {

@@ -738,7 +738,7 @@ export class Vehicle {
     for (const cfg of this.cornerTireCfg) cfg.muLongScale = spec.tire.muLongScale;
     const defs: Array<Omit<Corner, 'vAttachPrev'>> = buildCornerDefs(spec, this.frontAxleZ, this.rearAxleZ);
     this.aids = spec.aids !== null
-      ? new DriverAids(spec.aids, spec.mass, spec.wheelRadius, spec.wheelbase, defs.map((d) => d.x))
+      ? new DriverAids(spec.aids, spec.mass, spec.wheelRadius, spec.wheelbase, defs.map((d) => d.x), Math.min(spec.wheelInertiaFront, spec.wheelInertiaRear))
       : null;
     if (this.aids !== null && spec.transfer !== null) {
       // Transfer-aware aids (E2-S8 §6.1–6.2): cold flags; the mode follows requestTransfer.
@@ -1015,6 +1015,7 @@ export class Vehicle {
     this.drivetrainCfg.frontTorqueShare = frontShare;
     this.drivetrainCfg.powerScale = P.enginePower;
     this.drivetrainCfg.reverse = this.reversing;
+    this.drivetrainCfg.groundOmega = Math.abs(fwdSpeed) / this.wheelRadius;
     // In R the brake pedal is the throttle: never a declutch request there.
     this.drivetrainCfg.brake = this.reversing ? 0 : input.brake;
     // Path grade from the velocity (the body pitch carries squat/dive too).
