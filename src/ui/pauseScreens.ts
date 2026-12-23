@@ -4,6 +4,7 @@
  */
 import type { Settings, SettingsStore } from './settings';
 import { element } from './desktopHud';
+import { onboardLabel } from './onboardView';
 
 export type SettingsTab = 'graphics' | 'sound' | 'view' | 'keys';
 
@@ -200,6 +201,7 @@ export class SettingsScreen {
   }
 
   private refresh(): void {
+    this.root.querySelector('[data-value="hood"] b')!.textContent = onboardLabel(this.store.get('car'));
     for (const button of this.root.querySelectorAll<HTMLElement>('[data-set]')) {
       button.setAttribute('aria-pressed', String(this.store.get(button.dataset.set as keyof Settings) === button.dataset.value));
     }

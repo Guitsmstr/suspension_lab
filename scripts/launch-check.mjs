@@ -114,7 +114,7 @@ const CAR_MODEL_URLS = {
   sport: ['/assets/cars/tesla.glb', '/assets/cars/sport.glb'],
   offroad: [],
   kwid: ['/assets/cars/kwid_body.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
-  jimny: ['/assets/cars/jimny_body.glb', '/assets/cars/jimny_wheels.glb'],
+  jimny: ['/assets/cars/jimny_body.glb', '/assets/cars/jimny_wheels.glb', '/assets/cars/jimny_cabin.glb'],
 };
 
 // --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---
@@ -965,6 +965,58 @@ await switchCar('jimny');
 
 await page.keyboard.press('o');
 await screenIs('driving');
+// --- 5e2. E2-S18: driver's view of the Jimny ---
+{
+  const seat = () => page.evaluate(() => {
+    const { cabin, camera, cameraRig, vehicle, carVisual } = window.__sim;
+    const c = cabin();
+    const shell = [];
+    carVisual.bodyGroup.traverse((o) => { if (['Interior', 'Seat', 'Glass'].includes(o.material?.name)) shell.push(o.visible); });
+    return { mode: cameraRig.mode, shown: c?.visible ?? null, near: camera.near, far: camera.far, fov: camera.fov, shell,
+      wheel: c?.steeringWheel.rotation.z, tach: c?.gauges.tach.rotation.z, speedo: c?.gauges.speedo.rotation.z,
+      steer: vehicle.cornerStates[0].steer, option: document.querySelector('#settings [data-value="hood"] b').textContent };
+  });
+  const reach = (test, arg) => page.waitForFunction(test, arg, { timeout: 20000 }).then(() => true, () => false);
+  /** Presses C until the chase camera is back, one mode at a time. */
+  const chase = async () => {
+    for (;;) {
+      const mode = await page.evaluate(() => window.__sim.cameraRig.mode);
+      if (mode === 'chase') return;
+      await page.keyboard.press('c');
+      await reach((was) => window.__sim.cameraRig.mode !== was, mode);
+    }
+  };
+  await reach(() => window.__sim.cabin() !== null);
+  await chase();
+  await renderedFrame(page);
+  const outside = await seat();
+  await page.keyboard.press('c');
+  const entered = await reach(() => window.__sim.cabin()?.visible);
+  const inside = await seat();
+  check("jimny: C enters the driver's view, with the cabin in place of the plain boxes (E2-S18 R1/R2)",
+    entered && inside.mode === 'hood' && inside.option === 'Conductor' && inside.near < outside.near && inside.far === outside.far
+    && outside.shown === false && outside.shell.length >= 3 && outside.shell.every(Boolean) && !inside.shell.some(Boolean), JSON.stringify(inside));
+  await page.keyboard.down('d');
+  await page.keyboard.down('w');
+  const moving = await reach(() => window.__sim.cabin().steeringWheel.rotation.z > 0.5 && window.__sim.vehicle.telemetry.speedKph > 12);
+  await renderedFrame(page);
+  const driven = await seat();
+  await page.screenshot({ path: `${OUT}/09e-jimny-driver.png` });
+  await page.keyboard.up('w');
+  await page.keyboard.up('d');
+  check('jimny: steering wheel and both needles follow the car (E2-S18 R4)',
+    moving && driven.steer < 0 && driven.tach < inside.tach - 0.1 && driven.speedo < inside.speedo - 0.05, JSON.stringify(driven));
+  await page.keyboard.press('c');
+  await reach(() => !window.__sim.cabin().visible);
+  const left = await seat();
+  check('jimny: leaving the seat restores the camera planes and the shell (E2-S18 R6)',
+    left.near === outside.near && left.far === outside.far && left.fov === outside.fov && left.shell.every(Boolean), JSON.stringify(left));
+  await switchCar('sport');
+  const other = await seat();
+  check('sport: no cabin, and the view on board is still «Capó» (E2-S18 R1/R6)', other.shown === null && other.option === 'Capó', JSON.stringify(other));
+  await switchCar('jimny');
+  await chase();
+}
 // E2-S12 T4: exercise the menu, closed/open map, delegates, reset and re-entry.
 {
   const menuForWorld = async () => {
