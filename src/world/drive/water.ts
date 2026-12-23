@@ -112,3 +112,16 @@ export function stonesAt(x: number, z: number): number {
   const s = streams[hit.curve], reach = s.curve.value(s.half, hit.s) + s.curve.value(s.stones, hit.s);
   return smooth((reach + 0.8 + (valueNoise(x * 0.7, z * 0.7) - 0.5) * 1.6 - hit.distance) / 1.4);
 }
+
+/** Distance beyond the stones of the nearest stream or the shore of a pond [m], negative inside; at least `BANK` when far. */
+export function shoreDistance(x: number, z: number): number {
+  let d = BANK;
+  for (let i = 0; i < ponds.length; i++) {
+    const p = ponds[i], far = p.radius * 1.3 + BANK;
+    if (Math.abs(x - p.x) < far && Math.abs(z - p.z) < far) d = Math.min(d, pondShore(p, x, z));
+  }
+  index.nearest(x, z, hit);
+  if (hit.curve < 0) return d;
+  const s = streams[hit.curve];
+  return Math.min(d, hit.distance - s.curve.value(s.half, hit.s) - s.curve.value(s.stones, hit.s));
+}

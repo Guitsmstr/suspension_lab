@@ -464,7 +464,7 @@ check('cada circuito trae su insignia del oráculo',
   seenTracks.every((t) => t.badge === oracleBadges.get(t.mode)),
   seenTracks.map((t) => t.badge).join(' | '));
 // Ninguna salida en un vacío: el trazado más ralo por diseño marca el mínimo.
-const smallSpawns = seenTracks.filter((t) => t.mode !== trailEntry?.id);
+const smallSpawns = seenTracks.filter((t) => t.mode !== trailEntry?.id && t.mode !== 'paseo');
 const minNear = Math.min(...smallSpawns.map((t) => t.near));
 check('puntos de referencia en cada salida del mapa pequeño', minNear > 8,
   smallSpawns.map((t) => `${t.mode}=${t.near}`).join(' '));
@@ -618,10 +618,11 @@ check('M cierra el menú', menuClosed);
 // Se deja el coche siguiente en el circuito inicial para el resto de comprobaciones
 await page.keyboard.press('v');
 await page.waitForTimeout(300);
-await page.keyboard.press('t');
-await page.waitForTimeout(300);
-await page.keyboard.press('t');
-await page.waitForTimeout(300);
+// Baja, Trocha, Paseo (still loading is fine) and back to Barranquilla.
+for (let i = 0; i < 3; i++) {
+  await page.keyboard.press('t');
+  await page.waitForTimeout(300);
+}
 
 // --- 5f. E4-S1 R20: tuning drawer with O, closed at start, car still running ---
 const drawer = () => page.evaluate(() => ({
@@ -666,7 +667,7 @@ check('O cierra la puesta a punto', await screenIs('driving') && !(await drawer(
   const p0 = await live();
   await page.waitForTimeout(600);
   const p1 = await live();
-  const items = await page.locator('#pause button').allInnerTexts();
+  const items = await page.locator('#pause button:visible').allInnerTexts();
   check('PC: Esc pauses; car and clock stand still; the menu has its six entries (R11)',
     paused && p0.x === p1.x && p0.z === p1.z && p0.clock === p1.clock
     && ['Continuar', 'Reiniciar', 'Cambiar coche o pista', 'Puesta a punto', 'Ajustes', 'Controles'].every((t, i) => items[i]?.startsWith(t)),

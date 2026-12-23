@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng } from '../../cocora/foliage';
+import { rng } from '../../cocora/random';
 import { GOLDEN, Weave, aim, dim, type Detail, type Rgb, type Ring } from './weave';
 import { bromeliadOn, fernOn } from './undergrowth';
 

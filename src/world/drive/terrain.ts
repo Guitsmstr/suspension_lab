@@ -4,7 +4,7 @@ import { NORMAL_SPACING, smooth, valueNoise } from '../cocora/route';
 import type { TrailSurfaceInfo } from '../surface';
 import type { Biome, DriveGround, Projection } from './contract';
 import { newHit, type CurveHit } from './curve';
-import { featureRelief, featureSurface } from './features';
+import { featureRelief, featureSurface, featureTracks } from './features';
 import { biomeAt, landHeight } from './land';
 import { ROUTE_STEP } from './routeFormat';
 import { TRAIL_REACH, WIDEST_HALF, drivePoint, fords, trail, trailBank, trailHalfWidth, trailIndex, trailLevel } from './route';
@@ -37,17 +37,17 @@ const ford = new Float64Array(trail.x.length), damp = new Float64Array(trail.x.l
   }
 }
 
-/** Bed of the trail with its wheel tracks and obstacles, `o` metres left of the centreline. */
-export function trailHeight(s: number, o: number): number {
+/** Bed of the trail with its wheel tracks, before obstacles, `o` metres left of the centreline; `tracks` is the share left of them. */
+export function trailHeight(s: number, o: number, tracks = 1): number {
   const wet = trail.value(ford, s), side = o < 0 ? -o : o;
   // Tracks wander, deepen where the clay is damp, and are washed out at fords.
   const wander = (valueNoise(s / 9, 3.5) - 0.5) * 0.16, d = side - TRACK - (o < 0 ? -wander : wander);
   const worn = (0.55 + 0.9 * valueNoise(s / 23, o < 0 ? 7.5 : 8.5)) * (0.7 + 0.6 * trail.value(damp, s)) * (1 - 0.85 * wet);
-  const rut = DEPTH * worn * smooth((FLOOR + WALL - (d < 0 ? -d : d)) / WALL);
+  const rut = tracks * DEPTH * worn * smooth((FLOOR + WALL - (d < 0 ? -d : d)) / WALL);
   // Small lumps everywhere, longer waves that rock the car, stones under water; both turned, so no row runs across.
-  const lumps = (valueNoise((0.8 * s + 0.6 * o) / 1.3, (0.8 * o - 0.6 * s) / 1.3 + 40) - 0.5) * (0.030 + 0.05 * wet)
+  const lumps = (valueNoise((0.8 * s + 0.6 * o) / 1.3, (0.8 * o - 0.6 * s) / 1.3 + 40) - 0.5) * (0.014 + 0.066 * wet)
     + (valueNoise((0.94 * s - 0.34 * o) / 5.5, (0.94 * o + 0.34 * s) / 5.5 + 60) - 0.5) * 0.085 * (1 - wet);
-  return trailLevel(s) + trailBank(s) * o - rut + lumps + featureRelief(s, o);
+  return trailLevel(s) + trailBank(s) * o - rut + lumps;
 }
 
 /** The ground of the Paseo del Cocora: land, trail and fords as one height. */
@@ -61,17 +61,27 @@ export class DriveTerrain implements DriveGround {
   /** Most knots one ground query compares. */
   readonly maxCandidates = this.near.most;
 
+  /** Without obstacles it is the land and trail as baked. */
+  constructor(private readonly obstacles = true) {}
+
   private sample(x: number, z: number, hit: CurveHit): number {
     this.near.nearest(x, z, hit);
     if (hit.curve < 0) return landHeight(x, z);
     const e = hit.distance - trailHalfWidth(hit.s);
     if (e >= SHOULDER) return landHeight(x, z);
-    const bed = trailHeight(hit.s, hit.o);
+    const bed = this.obstacles ? trailHeight(hit.s, hit.o, featureTracks(hit.s)) + featureRelief(hit.s, hit.o) : trailHeight(hit.s, hit.o);
     return e <= 0 ? bed : bed + (landHeight(x, z) - bed) * smooth(e / SHOULDER);
   }
 
   heightAt(x: number, z: number): number {
     return this.sample(x, z, this.ground);
+  }
+
+  /** Distance beyond the edge of the trail [m], negative on it and Infinity past its shoulder. */
+  beyondEdge(x: number, z: number): number {
+    const hit = this.ground;
+    this.near.nearest(x, z, hit);
+    return hit.curve < 0 ? Infinity : hit.distance - trailHalfWidth(hit.s);
   }
 
   normalAt(x: number, z: number, out: Vector3): Vector3 {
@@ -104,7 +114,7 @@ export class DriveTerrain implements DriveGround {
       out.mu = 0.5 * (rock.mu + gravel.mu);
       out.rolling = gravel.rolling;
     }
-    if (off < 1) featureSurface(hit.s, hit.o, out);
+    if (off < 1 && this.obstacles) featureSurface(hit.s, hit.o, out);
     const depth = waterAt(x, z) - y;
     if (depth > 0) {
       out.kind = 'shallowWater';

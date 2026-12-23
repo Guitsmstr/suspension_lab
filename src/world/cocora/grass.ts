@@ -3,15 +3,22 @@ import type { TrailWheelSample } from '../../vehicle/vehicle';
 import type { TrailSurfaceInfo } from '../surface';
 import { WIND, addAir } from './air';
 import { leafLight } from './foliage';
-import { PASTURE_GLSL } from './groundMaterial';
-import { SHADE_GLSL, STILL_GLSL } from './shade';
+import { MOOR_GLSL, PASTURE_GLSL } from './groundMaterial';
+import { SHADE_GLSL, STILL_GLSL, type ShadeWindow } from './shade';
 import { COCORA_BOUND, approachDistance, forestAt, smooth, streamDistance, STREAM_X, valueNoise } from './route';
 import { shoreReach } from './stream';
 import type { CocoraTerrain } from './terrain';
 import { cocoraTexture } from './textures';
 
-/** Side of the plant map [m]: the driving area plus the reach of the far ring. */
+/** Side of the trial's plant map [m]: the driving area plus the reach of the far ring. */
 const SIZE = (COCORA_BOUND + 75) * 2;
+
+/**
+ * Where the plants of a world get their ground: a map with height, density,
+ * tallness and shade of the forest (below zero: tussock of the high moor).
+ * It repeats every `size` metres and only has to hold the car's surroundings.
+ */
+export interface PlantMap { readonly texture: THREE.Texture; readonly size: number }
 const HASH = /* glsl */`
 float cHash(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }`;
 
@@ -21,7 +28,8 @@ const PLANT = /* glsl */`
   vec2 id = base + mod(cell - base, gSide);
   float h1 = cHash(id * 1.7), h2 = cHash(id * 2.3 + 11.), h3 = cHash(id * .9 + 5.);
   vec2 at = (id + vec2(h1, h2)) * gCell;
-  vec4 g = texture2D(gMap, at / ${SIZE.toFixed(1)} + .5);
+  vec4 g = texture2D(gMap, at / gSize + .5);
+  float moor = max(-g.w, 0.);
   // Less grows in the shade of the forest.
   float open = 1. - .30 * smoothstep(.30, .75, g.w); g.y *= open;
   float R = gSide * gCell * .5, d = distance(at, gCentre), gust = gustAt(at);
@@ -40,10 +48,8 @@ export class GrassField {
   /** Plants drawn around the car. */
   readonly blades: number;
   private readonly wheels = { value: Array.from({ length: 4 }, () => new THREE.Vector2(1e4, 1e4)) };
-  private readonly map: THREE.DataTexture;
 
-  constructor(terrain: CocoraTerrain, reduced: boolean, private readonly shade: { value: THREE.Texture | null }) {
-    this.map = plantMap(terrain);
+  constructor(private readonly map: PlantMap, reduced: boolean, private readonly shade: ShadeWindow) {
     const near = this.ring('cocora-grass', bladeGeometry(reduced ? 5 : 7), reduced ? 0.40 : 0.245, reduced ? 72 : 156, false);
     const far = this.ring('cocora-tufts', tuftGeometry(), reduced ? 1.7 : 0.78, reduced ? 53 : 190, true);
     this.group.name = 'cocora-pasture';
@@ -67,13 +73,13 @@ export class GrassField {
       addAir(s);
       s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>${STILL_GLSL}`);
       leafLight(s, tufts ? 0.35 : 0.8);
-      Object.assign(s.uniforms, { gMap: { value: this.map }, gCentre: this.centre, gWheels: this.wheels, gCell: { value: cell }, gSide: { value: side }, shadeMap: this.shade });
+      Object.assign(s.uniforms, this.shade, { gMap: { value: this.map.texture }, gSize: { value: this.map.size }, gCentre: this.centre, gWheels: this.wheels, gCell: { value: cell }, gSide: { value: side } });
       if (tufts) s.uniforms.tuftC = { value: cocoraTexture('tufts', true, false) };
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\nattribute vec2 cell, blade; uniform sampler2D gMap; uniform vec2 gCentre, gWheels[4]; uniform float gCell, gSide; varying vec3 vG, gShade; varying vec2 vCard;`)
+        .replace('#include <common>', `#include <common>\nattribute vec2 cell, blade; uniform sampler2D gMap; uniform vec2 gCentre, gWheels[4]; uniform float gCell, gSide, gSize; varying vec3 vG, gShade; varying vec2 vCard;`)
         .replace('#include <begin_vertex>', `${PLANT}${tufts ? TUFT : BLADE}
           gShade = shadeAt(at); vG *= (gShade.y * .5 + .5) * (.35 + .65 * open);`)
-        .replace('void main() {', `${HASH}${SHADE_GLSL}${PASTURE_GLSL}\nvoid main() {`);
+        .replace('void main() {', `${HASH}${SHADE_GLSL}${PASTURE_GLSL}${MOOR_GLSL}\nvoid main() {`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vG, gShade; varying vec2 vCard;${tufts ? ' uniform sampler2D tuftC;' : ''}`)
         .replace('#include <color_fragment>', tufts ? /* glsl */`
@@ -88,7 +94,6 @@ export class GrassField {
     mesh.name = name;
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
-    if (!tufts) material.addEventListener('dispose', () => this.map.dispose());
     return mesh;
   }
 }
@@ -108,7 +113,7 @@ const BLADE = /* glsl */`
   transformed.xz = (transformed.xz + push * bend * .85) * keep;
   transformed.y = position.y * tall * (1. - .28 * min(dot(push, push), 1.6) * blade.x) - .02;
   transformed += vec3(at.x, g.x, at.y);
-  vG = pastureTint(at) * mix(.34, 1.26, blade.x) * (.72 + .5 * cHash(id + blade.y * 9.)) * (1. + .34 * gust * blade.x);
+  vG = mix(pastureTint(at), moorTint(at), moor) * mix(.34, 1.26, blade.x) * (.72 + .5 * cHash(id + blade.y * 9.)) * (1. + .34 * gust * blade.x);
   vG = mix(vG, vec3(.36, .29, .12), step(.80, cHash(id * 3.1 + blade.y * 5.)) * blade.x * .75);
   vCard = vec2(0.);`;
 
@@ -121,7 +126,7 @@ const TUFT = /* glsl */`
   eye = mat2(ct, st, -st, ct) * eye;
   vec3 transformed = vec3(at.x + eye.y * position.x * wide, g.x - .03 + position.y * high, at.y - eye.x * position.x * wide);
   transformed.xz += push * position.y * high * .55;
-  vG = pastureTint(at) * mix(.62, 1.02, position.y) * (.80 + .3 * h2) * (1. + .26 * gust * position.y);
+  vG = mix(pastureTint(at), moorTint(at), moor) * mix(.62, 1.02, position.y) * (.80 + .3 * h2) * (1. + .26 * gust * position.y);
   float kind = floor(h1 * 4.);
   vCard = (vec2(mod(kind, 2.), floor(kind * .5)) + vec2(position.x + .5, position.y * .98 + .01)) * .5;`;
 
@@ -154,8 +159,8 @@ function upright(geo: THREE.InstancedBufferGeometry, pos: number[], blade: numbe
   return geo;
 }
 
-/** Ground height, density, tallness and forest over the driving area. */
-function plantMap(terrain: CocoraTerrain): THREE.DataTexture {
+/** Ground height, density, tallness and forest over the trial's driving area. */
+export function trialPlants(terrain: CocoraTerrain): PlantMap {
   const N = 800, data = new Uint16Array(N * N * 4);
   const surface: TrailSurfaceInfo = { kind: 'gravel', mu: 0, rolling: 0, waterDrag: 0, depth: 0, groundY: 0 };
   const pr = { s: 0, o: 0, distanceSq: Infinity, halfWidth: 0, span: -1 };
@@ -177,5 +182,5 @@ function plantMap(terrain: CocoraTerrain): THREE.DataTexture {
   const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
   map.minFilter = map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  return map;
+  return { texture: map, size: SIZE };
 }

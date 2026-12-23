@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TrailSurfaceInfo } from '../surface';
 import { COCORA_BOUND, COCORA_MESH, forestAt } from './route';
 import { groundMaterial } from './groundMaterial';
+import { trialShade, type ShadeWindow } from './shade';
 import { soilAt, type Soil } from './soil';
 import type { CocoraTerrain } from './terrain';
 
@@ -33,7 +34,7 @@ function tileAxes(bands: ReadonlyArray<readonly [number, number]>): number[][] {
 }
 
 /** Tiled heightfield. Shared axes at tile seams, no tier-specific height/LOD. */
-export function buildCocoraGround(terrain: CocoraTerrain, shade: { value: THREE.Texture | null } = { value: null }): CocoraGroundTile[] {
+export function buildCocoraGround(terrain: CocoraTerrain, shade: ShadeWindow = trialShade()): CocoraGroundTile[] {
   const xTiles = tileAxes(COCORA_MESH.xBands);
   const zTiles = tileAxes(COCORA_MESH.zBands);
   const tiles: CocoraGroundTile[] = [];

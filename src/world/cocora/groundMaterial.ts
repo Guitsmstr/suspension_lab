@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AIR, AIR_GLSL } from './air';
 import { FAR_WOOD_GLSL } from './foliage';
-import { SHADE_GLSL, STILL_GLSL } from './shade';
+import { SHADE_GLSL, STILL_GLSL, type ShadeWindow } from './shade';
 import { GROUND_LAYERS, cocoraTexture, groundLayers } from './textures';
 
 /** Pasture colour shared by the ground and the grass, so they blend. Needs `airNoise`. */
@@ -11,6 +11,34 @@ vec3 pastureTint(vec2 p) {
   vec3 g = mix(vec3(.086, .120, .024), vec3(.205, .226, .050), smoothstep(.28, .72, a.r * .55 + b.g * .45));
   return mix(g, vec3(.270, .215, .070), smoothstep(.52, .78, a.g * .5 + b.r * .5) * .55);
 }`;
+
+/** Tussock and peat of the high moor: straw over olive, with darker hollows. */
+export const MOOR_GLSL = /* glsl */`
+vec3 moorTint(vec2 p) {
+  vec4 a = textureLod(airNoise, p * .0061 + .13, 0.), b = textureLod(airNoise, p.yx * .027 + .6, 0.);
+  vec3 g = mix(vec3(.108, .100, .036), vec3(.285, .232, .098), smoothstep(.30, .70, a.r * .5 + b.r * .5));
+  return mix(g, vec3(.150, .062, .032), smoothstep(.60, .80, b.g) * .45);
+}`;
+
+/** How a mesh hands its ground to the shader; the default reads plain vertex data in world space. */
+export interface GroundBody {
+  /** Tells the programs apart. */
+  readonly key: string;
+  readonly uniforms: Record<string, THREE.IUniform>;
+  /** Vertex stage: declarations, and statements that set `gAt`, `gUp`, `vSplat` and `vExtra`. */
+  readonly head: string;
+  readonly place: string;
+  /** Fragment stage: declarations, and statements that may refine `wn`, `w`, `wet` and `tree`. */
+  readonly fragmentHead?: string;
+  readonly refine?: string;
+  /** Vertex stage: statements that may move `gl_Position.z`. */
+  readonly depth?: string;
+  /** The high moor grows here: its share comes in `vExtra.w`. */
+  readonly moor?: boolean;
+}
+const PLAIN: GroundBody = {
+  key: 'plain', uniforms: {}, head: 'attribute vec4 splat, extra;', place: 'vec3 gAt = position, gUp = normal; vSplat = splat; vExtra = extra;',
+};
 
 const [CLAY, STONES, PEBBLES, ROCK, PASTURE, CANOPY] = GROUND_LAYERS.map((_, i) => `${i}.`);
 
@@ -39,13 +67,15 @@ void RE_IndirectSpecular_Ground(const in vec3 radiance, const in vec3 irradiance
  * Photographic layers blended by vertex weights; one program for near and far
  * ground. With distance the detail hands over from grass clumps to cattle
  * terracettes, to eroded slopes and forest canopy, so no scale is left bare.
+ * Vertices are relative to the mesh, so the far ends of a long drive stay sharp.
  */
-export function groundMaterial(shade: { value: THREE.Texture | null }): THREE.MeshStandardMaterial {
+export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95 });
   m.name = 'cocora-ground';
   const colour = { value: groundLayers('c') }, relief = { value: groundLayers('n') };
+  m.customProgramCacheKey = () => `cocora-ground-${body.key}`;
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, AIR, { shadeMap: shade });
+    Object.assign(s.uniforms, AIR, shade, body.uniforms);
     s.uniforms.layerC = colour;
     s.uniforms.layerN = relief;
     s.uniforms.barkC = { value: cocoraTexture('bark_c') };
@@ -56,23 +86,26 @@ export function groundMaterial(shade: { value: THREE.Texture | null }): THREE.Me
     s.uniforms.slopes = { value: slopes };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec4 splat; attribute vec4 extra; varying vec4 vSplat, vExtra, vAir; varying vec3 vW, vWN;\n${AIR_GLSL}`)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat = splat; vExtra = extra; vW = position; vWN = normal; vAir = airAt(position);');
+        ${body.head} flat varying vec3 groundAnchor; varying vec4 vSplat, vExtra, vAir; varying vec3 vW, vWN;\n${AIR_GLSL}`)
+      .replace('#include <beginnormal_vertex>', `${body.place}\nvec3 objectNormal = gUp;`)
+      .replace('#include <begin_vertex>', 'vec3 transformed = gAt; vW = gAt; vWN = gUp; groundAnchor = modelMatrix[3].xyz; vAir = airAt(gAt + groundAnchor);')
+      .replace('#include <project_vertex>', `#include <project_vertex>\n${body.depth ?? ''}`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', /* glsl */`#include <common>
         varying vec4 vSplat, vExtra, vAir; varying vec3 vW, vWN;
-        uniform sampler2DArray layerC, layerN; uniform sampler2D barkC, ledges, slopes;
-        ${AIR_GLSL} ${SHADE_GLSL} ${PASTURE_GLSL} ${FAR_WOOD_GLSL}
+        uniform sampler2DArray layerC, layerN; uniform sampler2D barkC, ledges, slopes; flat varying vec3 groundAnchor; ${body.fragmentHead ?? ''}
+        ${AIR_GLSL} ${SHADE_GLSL} ${PASTURE_GLSL} ${body.moor ? MOOR_GLSL : ''} ${FAR_WOOD_GLSL}
         // Turns the second copy of a tile; n * TURN turns its normals back.
         const mat2 TURN = mat2(.8, .6, -.6, .8);
         vec3 gN, gShade; float gRough;`)
       .replace('#include <color_fragment>', /* glsl */`
-        vec2 p = vW.xz, dx = dFdx(p), dy = dFdy(p), rise = vec2(dFdx(vW.y), dFdy(vW.y)) / 7.;
+        vec2 p = vW.xz + groundAnchor.xz, dx = dFdx(vW.xz), dy = dFdy(vW.xz), rise = vec2(dFdx(vW.y), dFdy(vW.y)) / 7.;
         float dist = length(vViewPosition), near = 1. - smoothstep(25., 110., dist), away = smoothstep(90., 420., dist);
         vec3 wn = normalize(vWN);
+        vec4 w = vSplat; float wet = vExtra.x, tree = vExtra.z;
+        ${body.refine ?? ''}
         float steep = 1. - wn.y;
         vec4 n0 = texture2D(airNoise, p * .0078), n1 = texture2D(airNoise, p * .071 + .3);
-        vec4 w = vSplat; float wet = vExtra.x, tree = vExtra.z;
         gShade = shadeAt(p);
         // Folds and gullies of the hillside, growing with distance from the trail.
         vec3 fold = away > 0. ? textureGrad(slopes, p / 610., dx / 610., dy / 610.).xyz * 2. - 1. : vec3(0.);
@@ -95,7 +128,7 @@ export function groundMaterial(shade: { value: THREE.Texture | null }): THREE.Me
         ${layer(ROCK, 'w.w', '.36', 'vec3(.52, .47, .40)', '1.9')}
         nrm *= near * (1. - .55 * wet) * 1.25;
         if (grass > .004) {
-          vec3 g = pastureTint(p); vec2 t = vec2(0.);
+          vec3 g = ${body.moor ? 'vExtra.w > .01 ? mix(pastureTint(p), moorTint(p), vExtra.w) : pastureTint(p)' : 'pastureTint(p)'}; vec2 t = vec2(0.);
           if (forest < .99) {
             // Grass clumps at two sizes; the larger one carries on where the first one blurs.
             vec2 q = TURN * p * .093;
@@ -160,7 +193,7 @@ export function groundMaterial(shade: { value: THREE.Texture | null }): THREE.Me
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.)).xyz);')
       .replace('#include <lights_fragment_begin>', /* glsl */`#include <lights_fragment_begin>
-        float cloud = cloudLight(vW);
+        float cloud = cloudLight(vW + groundAnchor);
         reflectedLight.directDiffuse *= cloud; reflectedLight.directSpecular *= cloud * smoothstep(.93, .6, gRough);${STILL_GLSL}`)
       // The environment map only matters where the ground is wet enough to mirror it.
       .replace('#include <lights_fragment_maps>', /* glsl */`

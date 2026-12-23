@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng } from '../../cocora/foliage';
+import { rng } from '../../cocora/random';
 import { GOLDEN, Weave, aim, dim, type Detail, type Rgb } from './weave';
 
 /** Plants of the cloud-forest floor and of its trunks: bromeliads, ferns, tree ferns, yarumos and mossy logs. */

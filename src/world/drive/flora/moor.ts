@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng } from '../../cocora/foliage';
+import { rng } from '../../cocora/random';
 import { cellUv } from './atlas';
 import { GOLDEN, Weave, aim, dim, type Detail, type Rgb } from './weave';
 

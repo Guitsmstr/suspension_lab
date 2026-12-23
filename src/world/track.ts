@@ -37,10 +37,11 @@ import type { Terrain } from './terrain';
 import type { Vehicle } from '../vehicle/vehicle';
 import { COCORA_TRACK, COCORA_TRACK_ID } from './cocora/route';
 import { NURBURGRING_DEF } from './ring/ringDef';
+import { PASEO_TRACK, PASEO_TRACK_ID } from './drive/card';
 
 export const SMALL_ROAD_IDS = ['monaco', 'interlagos', 'baja'] as const;
 type ClosedTrackId = typeof SMALL_ROAD_IDS[number] | 'nurburgring';
-export type TrackId = ClosedTrackId | typeof COCORA_TRACK_ID;
+export type TrackId = ClosedTrackId | typeof COCORA_TRACK_ID | typeof PASEO_TRACK_ID;
 /** Alias histórico: antes solo había dos modos (asfalto/tierra). */
 export type TrackMode = TrackId;
 export type TrackSurface = 'asfalto' | 'tierra';
@@ -68,8 +69,9 @@ export interface TrackDef {
   edgeLines: boolean;
 }
 
-export const TRACKS: Record<ClosedTrackId, TrackDef> & { cocora: typeof COCORA_TRACK } = {
+export const TRACKS: Record<ClosedTrackId, TrackDef> & { cocora: typeof COCORA_TRACK; paseo: typeof PASEO_TRACK } = {
   cocora: COCORA_TRACK,
+  paseo: PASEO_TRACK,
   nurburgring: NURBURGRING_DEF,
   monaco: {
     id: 'monaco',
@@ -362,7 +364,7 @@ const LEGACY_SHARED_ROADS = Object.freeze([...SMALL_ROAD_IDS.map((id) => TRACKS[
 /** Compatibility oracle for overlapping shared-world roads, not selectable tracks. */
 export function legacySharedRoads(): readonly Readonly<TrackDef>[] { return LEGACY_SHARED_ROADS; }
 
-export const TRACK_ORDER: readonly TrackId[] = [...SMALL_ROAD_IDS, COCORA_TRACK_ID];
+export const TRACK_ORDER: readonly TrackId[] = [...SMALL_ROAD_IDS, COCORA_TRACK_ID, PASEO_TRACK_ID];
 /**
  * El Nürburgring 1:1 vive fuera del mundo pequeño (ver `src/world/ring/`):
  * no entra en TRACK_ORDER (esculpido, superficies y decoración del mapa de
@@ -444,7 +446,7 @@ export function trackSpawn(def: TrackDef): { x: number; z: number; yaw: number }
 }
 
 /** Longitud del eje del trazado [m] (para la ficha del menú). */
-export function trackLength(def: TrackDef | typeof COCORA_TRACK): number {
+export function trackLength(def: TrackDef | typeof COCORA_TRACK | typeof PASEO_TRACK): number {
   if (!('points' in def)) return def.lengthMeters;
   if (def.lengthMeters !== undefined) return def.lengthMeters;
   return trackCurve(def).getLength();

@@ -7,12 +7,12 @@ import { buildCocoraGround, buildCocoraGroundChunks } from './groundMesh';
 import { buildCocoraScenery } from './scenery';
 import { AIR } from './air';
 import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, ROUTE_LENGTH, routePoint } from './route';
-import { ShadeMap, type Occluder } from './shade';
+import { paintTrialShade, trialShade, type Occluder } from './shade';
 import { buildSpray, buildStream } from './stream';
 import { CocoraTerrain } from './terrain';
 import { WheelEffects } from './wheelEffects';
 import { FordWater } from './fordWater';
-import { GrassField } from './grass';
+import { GrassField, trialPlants } from './grass';
 import { buildCocoraSky } from './sky';
 import { buildValley } from './valley';
 
@@ -31,9 +31,10 @@ export class CocoraWorld {
   water!: FordWater;
   grass!: GrassField;
   /** Still shade of the current scenery, read by the ground and the grass. */
-  private readonly shade: { value: THREE.Texture | null } = { value: null };
+  private readonly shade = trialShade();
   private readonly detail = new THREE.Group();
   private readonly placement = cocoraPlacement(this.terrain);
+  private readonly plants = trialPlants(this.terrain);
   private readonly posts: readonly Solid[];
   private fence!: FenceView;
   private readonly dirt = { value: 0 };
@@ -76,15 +77,15 @@ export class CocoraWorld {
     const reduced = this.isReduced;
     this.effects = new WheelEffects(reduced, this.terrain, this.dirt, this.shade);
     this.water = new FordWater(reduced);
-    this.grass = new GrassField(this.terrain, reduced, this.shade);
+    this.grass = new GrassField(this.plants, reduced, this.shade);
     const occluders: Occluder[] = [];
     const scenery = buildCocoraScenery(this.terrain, reduced, undefined, occluders, this.placement);
     this.fence = scenery.userData.fence as FenceView;
     this.detail.add(scenery, this.grass.group, buildStream(this.water.mesh.material, reduced, occluders, (x, z) => this.terrain.heightAt(x, z)),
       buildSpray(reduced), buildCocoraSky(reduced));
     this.detail.add(this.water.mesh, this.effects.group);
-    this.shade.value?.dispose();
-    this.shade.value = new ShadeMap(occluders).texture;
+    this.shade.shadeMap.value?.dispose();
+    this.shade.shadeMap.value = paintTrialShade(occluders);
   }
 
   /** Per frame: only uniforms change; the blades follow the car. */

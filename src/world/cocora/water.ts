@@ -48,16 +48,25 @@ const RIPPLES = { value: rippleTexture() };
  *
  * Vertex data: `flow` = along, across, direction x, z; `water` = depth [m],
  * churn [0, 1], speed [m/s], fall (1 on the cascade).
+ *
+ * With `ends`, the mesh has no normals of its own and gives way to another one
+ * over that distance from the eye [m]: 'near' fades out over it, 'far' fades in.
  */
-export function waterMaterial(): THREE.MeshStandardMaterial {
+export function waterMaterial(ends?: { readonly part: 'near' | 'far'; readonly from: number; readonly to: number }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: 0x143a2a, roughness: 0.09, metalness: 0, transparent: true, depthWrite: false });
   m.name = 'cocora-water';
+  if (ends) m.customProgramCacheKey = () => `cocora-water-${ends.part}-${ends.from}`;
   m.onBeforeCompile = (s) => {
     addAir(s);
     s.uniforms.ripples = RIPPLES;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 flow, water;\nvarying vec4 vFlow, vWater;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlow = flow; vWater = water;');
+    if (ends) {
+      s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(mix(vec3(0., 1., 0.), vec3(flow.z, .3, flow.w), water.w));');
+      // The land under the far ribbon is coarse: lean over it.
+      if (ends.part === 'far') s.vertexShader = s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvec4 lean = projectionMatrix * vec4(mvPosition.xyz * .994, 1.); gl_Position.z = lean.z / lean.w * gl_Position.w;');
+    }
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', /* glsl */`#include <common>
         varying vec4 vFlow, vWater; uniform sampler2D ripples; uniform float airTime;
@@ -94,6 +103,7 @@ export function waterMaterial(): THREE.MeshStandardMaterial {
         float mirror = dot(min(totalSpecular, vec3(1.2)), vec3(.33));
         diffuseColor.a = clamp(max(max(absorb * .75, foam * .95), mirror * 1.7), 0., 1.) * smoothstep(0., .035, depth);
         diffuseColor.a = mix(diffuseColor.a, foam * smoothstep(0., .5, depth), fall);
+        ${ends ? `diffuseColor.a *= ${ends.part === 'near' ? '1. - ' : ''}smoothstep(${ends.from}., ${ends.to}., length(vViewPosition));` : ''}
         #include <opaque_fragment>`);
   };
   return m;
