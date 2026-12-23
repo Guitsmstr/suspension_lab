@@ -6,7 +6,7 @@ import { floraTexture } from './atlas';
 const LEAF_LIGHT_GLSL = /* glsl */`
   vec3 rays = directLight.color * vCloud;
   float nl = dot(geometryNormal, directLight.direction), nv = abs(dot(geometryNormal, geometryViewDir)), up = dot(geometryNormal, viewMatrix[1].xyz);
-  float wool = max(0., 1. - sheen * 2.), gloss = max(0., sheen * 2. - 1.), edge = 1. - nv;
+  float gloss = max(0., sheen * 2. - 1.), edge = 1. - nv;
   float ahead = max(dot(-geometryViewDir, directLight.direction), 0.); ahead *= ahead; ahead *= ahead;
   vec3 sky = mix(airBounce, airSky, .5 + .5 * up) * leafOpen;
   irradiance += sky;
@@ -60,7 +60,9 @@ export function floraMaterial(open = 1): THREE.MeshLambertMaterial {
         vec3 normal = normalize(vNormal) * back, nonPerturbedNormal = normal;
         vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), bump = texture2D(leafRelief, leafUv).xyz;
         vec2 ux = dFdx(vMapUv), uy = dFdy(vMapUv), tilt = bump.xy * 2. - 1.;
-        float sheen = bump.z, hand = sign(ux.x * uy.y - ux.y * uy.x) * back;
+        float sheen = bump.z, wool = max(0., 1. - sheen * 2.), hand = sign(ux.x * uy.y - ux.y * uy.x) * back;
+        // Wool hides the green of the leaf, most of all underneath.
+        diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb, vec3(.25, .65, .10)) * vec3(1.16, 1.18, 1.10), wool * wool * (gl_FrontFacing ? .40 : .90));
         normal = normalize(normal + (normalize(px * uy.y - py * ux.y) * tilt.x + normalize(py * ux.x - px * uy.x) * tilt.y) * hand * .85);`)
       .replace('#include <lights_fragment_maps>', `float leafThrough = vLeaf.x, leafOpen = ${open.toFixed(2)}, leafGlaze = vLeaf.x == 0. ? .5 : vLeaf.y > .5 ? 1. : .08;${LEAF_LIGHT_GLSL}`);
   };

@@ -41,7 +41,7 @@ export function frailejon(seed: number, age: Age, detail: Detail, reduced = fals
     at.set(Math.cos(turn) * (0.018 + 0.05 * k), top + 0.08 - 0.13 * k, Math.sin(turn) * (0.018 + 0.05 * k));
     const light = 0.80 + 0.24 * rand(), full = mix([1.30, 1.22, 1.32], SILVER, Math.min(1, k * 1.7));
     w.leaf({
-      cell: 'leaf', at, way, face, length, width: length * 0.29 * wide * (0.94 + 0.16 * rand()), segments: near ? (reduced ? 2 : 3) : 1,
+      cell: 'leaf', at, way, face, length, width: length * 0.34 * wide * (0.94 + 0.16 * rand()), segments: near ? (reduced ? 2 : 3) : 1,
       fold: near ? 0.15 - 0.05 * k : 0, curl: near ? -0.42 + 0.85 * k + (rand() - 0.5) * 0.35 : 0,
       root: dim(full, light * (0.46 + 0.10 * k)), tip: dim(full, light), sway: sway(top), flutter: 0.008, through: 0.08, twoSided: true,
     });
