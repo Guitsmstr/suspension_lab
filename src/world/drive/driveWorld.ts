@@ -12,6 +12,7 @@ import { CARD_EYE, groveField, singleField, type CardField } from './cardsView';
 import { SIGHT } from './dissolve';
 import { FencesView } from './fencesView';
 import { DriveSky } from './driveSky';
+import { FordWaves } from './fordWaves';
 import { GroundView } from './groundView';
 import { bakeImpostors, type Impostors } from './impostors';
 import { JobPool } from './jobPool';
@@ -64,7 +65,8 @@ export class DriveWorld {
   private readonly growth = new PlantsView(this.terrain, this.obstacles, this.anchor);
   private readonly fences = new FencesView(this.terrain, this.obstacles);
   private readonly groves = groveField();
-  private readonly water = new WaterView(this.terrain);
+  private readonly waves = new FordWaves(this.terrain);
+  private readonly water = new WaterView(this.terrain, this.waves.wakes);
   private readonly sky = new DriveSky();
   private readonly air = new AirView();
   private singles: readonly CardField[] = [];
@@ -173,6 +175,7 @@ export class DriveWorld {
     if (call === this.preparing) {
       this.growth.stream(x, z, true);
       this.fences.stream(this.trail.s, true);
+      this.waves.follow(this.trail.s, true);
     }
     // A later call takes over: this one then ends without waiting for its place.
     while (call === this.preparing) {
@@ -209,6 +212,7 @@ export class DriveWorld {
     while (pool.room && this.order(x, z));
     this.growth.stream(x, z);
     this.fences.stream(this.trail.s);
+    this.waves.follow(this.trail.s);
     AIR.airTime.value += dt;
     this.air.follow(dt, this.trail.s, this.sky);
     camera.updateMatrixWorld();
@@ -216,6 +220,7 @@ export class DriveWorld {
     SIGHT.value.set(x, this.terrain.heightAt(x, z) + 1, z).applyMatrix4(camera.matrixWorldInverse);
     this.arrange(dt, x, z);
     this.fences.update(dt, this.anchor);
+    this.waves.animate(dt, wheels);
     this.grass.follow(x, z, wheels);
   }
 
@@ -246,6 +251,7 @@ export class DriveWorld {
     this.fences.dispose();
     this.groves.dispose();
     this.water.dispose();
+    this.waves.dispose();
     for (const field of this.singles) field.dispose();
     this.impostors?.dispose();
     disposeTree(this.detail);

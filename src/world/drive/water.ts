@@ -26,7 +26,7 @@ export const ponds: readonly Pond[] = PONDS;
 
 const WIDEST = streams.reduce((w, s) => s.half.reduce((m, h, i) => Math.max(m, h + s.stones[i]), w), 0);
 const index = new CurveIndex(streams.map((s) => s.curve), WIDEST + BANK, 16);
-const hit = newHit();
+const hit = newHit(), way = { x: 0, z: 0, yaw: 0 };
 
 /** Water level of a stream `s` metres from its source; never rises downstream. */
 export function streamLevel(stream: Stream, s: number): number {
@@ -106,6 +106,17 @@ export function waterAt(x: number, z: number): number {
   if (hit.curve < 0) return -Infinity;
   const s = streams[hit.curve];
   return hit.distance < s.curve.value(s.half, hit.s) ? streamLevel(s, hit.s) : -Infinity;
+}
+
+/** Current of the stream at (x, z) [m/s]: quicker where it falls. */
+export function currentAt(x: number, z: number, out: { x: number; z: number }): void {
+  index.nearest(x, z, hit);
+  out.x = out.z = 0;
+  if (hit.curve < 0) return;
+  const s = streams[hit.curve], slope = Math.max(0, streamLevel(s, hit.s - 4) - streamLevel(s, hit.s + 4)) / 8, speed = 0.55 + 2.4 * Math.sqrt(Math.min(slope, 0.15));
+  s.curve.point(hit.s, 0, way);
+  out.x = speed * Math.sin(way.yaw);
+  out.z = speed * Math.cos(way.yaw);
 }
 
 /** How soaked the stones of a stream are [0, 1]: under water and a splash beyond its edge. */

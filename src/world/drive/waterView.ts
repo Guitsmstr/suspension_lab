@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { waterMaterial } from '../cocora/water';
+import { waterMaterial, type Wakes } from '../cocora/water';
 import { buildPonds, COLUMNS, FAR_COLUMNS, REACH, reaches, RINGS, ROWS, SPOKES, WATER_WORDS, farRows } from './brook';
 import type { JobOwner, JobPool } from './jobPool';
 import type { Job } from './jobs';
@@ -16,7 +16,7 @@ const VERTICES = (ROWS + 1) * (COLUMNS + 1);
 /** Water all along the drive: full reaches around the car, light ribbons for the streams in the distance, and ponds. */
 export class WaterView implements JobOwner {
   readonly group = new THREE.Group();
-  private readonly material = waterMaterial({ part: 'near', from: FADE[0], to: FADE[1], banks: true });
+  private readonly material: THREE.MeshStandardMaterial;
   private readonly afar = waterMaterial({ part: 'far', from: FADE[0], to: FADE[1], banks: true });
   private readonly buffer: THREE.InterleavedBuffer;
   /** Reach in each slot, or -1. */
@@ -25,7 +25,8 @@ export class WaterView implements JobOwner {
   private next = 0;
   private nextFar = 0;
 
-  constructor(terrain: DriveTerrain) {
+  constructor(terrain: DriveTerrain, wakes: Wakes) {
+    this.material = waterMaterial({ part: 'near', from: FADE[0], to: FADE[1], banks: true, wakes });
     this.group.name = 'drive-water';
     const at = { x: 0, z: 0, yaw: 0 };
     reaches.forEach(({ stream, from }, i) => {
