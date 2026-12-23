@@ -57,6 +57,7 @@ import { checkCocoraMesh } from './cocora-mesh';
 import { runDriveLand } from './drive-land';
 import { runDrivingRealism } from './driving-realism';
 import { checkCocoraScenery } from './cocora-scenery';
+import { runSolidScenery } from './solid-scenery';
 import { routePoint } from '../src/world/cocora/route';
 
 // El script se ejecuta con node, fuera del navegador
@@ -4787,6 +4788,8 @@ checkCocoraMesh(cocora, check);
 checkCocoraScenery(cocora, check);
 console.log('\n▶ E2-S15: land, route and fords of the Paseo del Cocora');
 runDriveLand(check);
+console.log('\n▶ E2-S17: solid scenery');
+runSolidScenery(cocora, check);
 const trailObstacles = new ObstacleField();
 const ford = routePoint(165, 0, { x: 0, z: 0, yaw: 0, halfWidth: 0 });
 console.log('\n▶ E2-S12: retained-world compatibility');

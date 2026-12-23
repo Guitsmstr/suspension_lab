@@ -80,6 +80,9 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
   - Flowing stream and cascade, distant forest and ridges, own light, recorded water sound, dust and spray that follow logic (D54). Artifacts: `docs/specs/e2-s16-cocora-living-valley/`.
   - Open: water sound and mix not yet judged by ear in review; phone fps; straight gravel bands at the ford rim; sparse trees in Baja.
 
+- [ ] **E2-S17 · Solid scenery in Cocora** · `in progress` (implemented 2026-12-23, pending stakeholder review)
+  - Trunks, palms, boulders, shrubs and fence posts collide (D56). Artifacts: `docs/specs/e2-s17-solid-scenery/`.
+
 - [ ] **E2-S15 · Long scenic off-road drive through Cocora** · `draft`
   - Stakeholder idea (2026-12-22): a drive almost as long as the 28 km Nordschleife, without scored tests. The land itself leads the car through obstacles (crossed ruts several times, a stony climb, fords, mud), and the ride is also a visual experience that never looks repeated. Decided 2026-12-22: it replaces the scored seven-section trial in the menu. Depends on E2-S14.
 

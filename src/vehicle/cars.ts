@@ -26,6 +26,7 @@ import {
   STOP_STIFFNESS,
   type AxleKinematics,
 } from './suspension';
+import type { OutlineSpec } from './solidContacts';
 
 export type CarId = 'sport' | 'offroad' | 'kwid' | 'jimny';
 
@@ -442,6 +443,8 @@ export interface CarSpec {
   dragArea: number;
   /** Apoyo aerodinámico Cl·A [m²] como fuerza hacia abajo (fondo plano vs carrocería alta). */
   liftArea: number;
+  /** Body box that meets trunks and boulders (E2-S17), from the real dimensions. */
+  outline: OutlineSpec;
   /** Puntos bajos de la carrocería en el frame del cuerpo (anti-hundimiento). */
   chassisContacts: Array<[number, number, number]>;
   /** Altura del ojo del conductor para la cámara del capó [m, frame cuerpo]. */
@@ -760,6 +763,7 @@ export const CARS: Record<CarId, CarSpec> = {
     inertia: [2800, 3400, 800],
     dragArea: 0.52, // Cd 0,219 × ~2,35 m² frontales
     liftArea: 0.55, // fondo plano + difusor: apoyo estable a velocidad
+    outline: { halfWidth: 0.93, front: 2.42, rear: -2.38, bottom: -0.36, top: 0.94 },
     chassisContacts: SPORT_CONTACTS,
     hoodY: 1.05,
     preset: {
@@ -838,6 +842,7 @@ export const CARS: Record<CarId, CarSpec> = {
     inertia: [2900, 3500, 850],
     dragArea: 0.95, // pick-up alta de rally-raid: un ladrillo
     liftArea: 0.4,
+    outline: { halfWidth: 1.02, front: 2.14, rear: -2.24, bottom: -0.45, top: 1.1 },
     chassisContacts: OFFROAD_CONTACTS,
     hoodY: 1.45,
     preset: {
@@ -914,6 +919,7 @@ export const CARS: Record<CarId, CarSpec> = {
     // drag alone sets vmax (K6).
     dragArea: 0.8,
     liftArea: -0.1, // tall body, no flat floor: slight lift
+    outline: { halfWidth: 0.79, front: 1.65, rear: -2.08, bottom: -0.37, top: 0.92 },
     chassisContacts: KWID_CONTACTS,
     hoodY: 1.17,
     preset: {
@@ -1001,6 +1007,7 @@ export const CARS: Record<CarId, CarSpec> = {
     inertia: [880, 950, 330], // sprung box estimate × 0.75, engine and frame long and low (design §3.8)
     dragArea: 1.3, // Cd·A (R11): top of the research 1.15–1.30 envelope; J5 ≈ 146.8 km/h (T15)
     liftArea: -0.15, // tall, boxy body: slight lift
+    outline: { halfWidth: 0.82, front: 1.61, rear: -1.9, bottom: -0.34, top: 1.07 },
     chassisContacts: JIMNY_CONTACTS,
     hoodY: 1.4,
     preset: {
