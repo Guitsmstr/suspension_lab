@@ -64,7 +64,7 @@ export const COCORA_TRACK = {
   surface: 'tierra', inspiration: 'Valle de Cocora, Quindío', description: 'Siete tramos entre barro, rocas y un vado.',
   category: 'Prueba de habilidad', width: 4.2, lengthMeters: ROUTE_LENGTH,
 } as const;
-export const COCORA_VIEW = { far: 350, fogDensity: 0.013, fogColor: 0xbcd3c9, mobileDpr: 1.25 } as const;
+export const COCORA_VIEW = { far: 6000, fogDensity: 0.00085, fogColor: 0xc9d4d6, mobileDpr: 1.25, desktopDpr: 1.5 } as const;
 // Cartesian sample bands meet on the same coordinates on every tile. Dense
 // bands cover authored high-curvature ruts, rock, logs and the ford shore.
 export const COCORA_MESH = {
@@ -231,8 +231,84 @@ export function corridorHeight(s: number, o: number): number {
   return h;
 }
 
+function lattice(ix: number, iz: number): number {
+  let h = Math.imul(ix, 0x9e3779b1) ^ Math.imul(iz, 0x85ebca77);
+  h = Math.imul(h ^ (h >>> 15), 0xc2b2ae3d);
+  return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+}
+
+/** Smooth value noise in [0, 1]; pure and allocation-free. */
+export function valueNoise(x: number, z: number): number {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const u = smooth(x - ix), v = smooth(z - iz);
+  const a = lattice(ix, iz), b = lattice(ix + 1, iz), c = lattice(ix, iz + 1), d = lattice(ix + 1, iz + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+const VALLEY_X = 10;
+const FORD_X = 16.8;
+const FORD_Z = 22.6;
+
+/** The valley without trail or stream: floor, pasture hills, then mountains. */
+function valleyHeight(x: number, z: number): number {
+  const u = x - VALLEY_X - 34 * Math.sin(z / 310);
+  const spur = valueNoise(x / 62 + 9, z / 74 + 3);
+  const a = Math.max(0, Math.abs(u) - 15 - 16 * spur);
+  const roll = (valueNoise(x / 13, z / 13) - 0.5) * 0.7 + (valueNoise(x / 34 + 5, z / 34) - 0.5) * 1.6;
+  let h = 0.7 + roll * smooth((Math.abs(u) - 4) / 16);
+  h += 74 * (1 - Math.exp(-((a / 105) ** 1.45))) * (0.72 + 0.5 * spur);
+  const far = Math.max(smooth((a - 130) / 900), 0.95 * smooth((Math.abs(z) - 420) / 1500));
+  if (far > 0) {
+    let ridge = 0, amp = 0.55, f = 1 / 560;
+    for (let i = 0; i < 5; i++, amp *= 0.48, f *= 2.07) ridge += amp * (1 - Math.abs(2 * valueNoise(x * f + 17 * i, z * f + 31) - 1));
+    h += 780 * far * ridge;
+  }
+  return h;
+}
+
+/** Stream centreline z(x): falls from the west ravine, then follows the floor. */
+export function streamZ(x: number): number {
+  const d = x - FORD_X;
+  return FORD_Z + (d > 0 ? 34 * (d / 24) ** 3 : -9 * Math.sin(d / 19)) ;
+}
+export function streamDistance(x: number, z: number): number {
+  const slope = (streamZ(x + 0.5) - streamZ(x - 0.5));
+  return Math.abs(z - streamZ(x)) / Math.sqrt(1 + slope * slope);
+}
+export function streamLevel(x: number): number {
+  return WATER_Y + 0.0034 * Math.max(0, -x - 9) ** 2;
+}
+export const STREAM_X = [-40, 46] as const;
+
 export function hillsHeight(x: number, z: number): number {
-  return 3.5 * Math.exp(-((x + 21) ** 2 + (z - 23) ** 2) / 2200)
-    + 3.8 * Math.exp(-((x - 43) ** 2 + (z + 16) ** 2) / 1600)
-    + 4.0 * Math.exp(-(x * x + (z + 52) ** 2) / 620) - 1.1;
+  let h = valleyHeight(x, z);
+  // The trail follows the land: the ground rises to it instead of leaving it on a dyke.
+  if (x > -30 && x < 47 && z > -135 && z < 75) {
+    const lump = 0.10 + 0.28 * valueNoise(x / 5, z / 5);
+    const w1 = smooth((24 - Math.abs(x)) / 20) * smooth((z + 135) / 32) * smooth((14 - z) / 12);
+    if (w1 > 0) h += (gradeHeight(z + 98) - lump - h) * w1;
+    const w2 = smooth((26 - Math.abs(x - 16.8)) / 20) * smooth((z + 34) / 14) * smooth((75 - z) / 30);
+    if (w2 > 0) h += (gradeHeight(130) - lump - h) * w2 * (1 - w1);
+  }
+  if (x > STREAM_X[0] - 8 && x < STREAM_X[1] + 8 && z > -10 && z < 130) {
+    const d = streamDistance(x, z);
+    const bed = streamLevel(x) - 0.30 + 0.12 * valueNoise(x * 1.3, z * 1.3);
+    const bank = bed + 0.35 * smooth((d - 2.6) / 2.6) + 0.55 * Math.max(0, d - 4.4);
+    if (bank < h) h = bank;
+  }
+  return h;
+}
+
+/** Distance to the edge of the track that leads in and out of the trial [m]. */
+export function approachDistance(x: number, z: number): number {
+  if (z < -97) return Math.abs(x - 5 * smooth((-97 - z) / 60)) - 2.0;
+  if (z > 42) return Math.abs(x - 16.8 + 6 * smooth((z - 42) / 60)) - 2.0;
+  return Infinity;
+}
+
+/** Share of native forest [0, 1]: ravines, the stream and the mountains. */
+export function forestAt(x: number, z: number): number {
+  const d = Math.hypot(x - VALLEY_X, z);
+  const patch = valueNoise(x / 95 + 40, z / 95 + 8) * 0.65 + valueNoise(x / 31, z / 31 + 70) * 0.35;
+  return smooth((patch - 0.60 + 0.34 * smooth((d - 170) / 500)) / 0.10);
 }

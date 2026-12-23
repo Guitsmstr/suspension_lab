@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { TrailKind, TrailSurfaceInfo } from '../surface';
-import { COCORA_BOUND, COCORA_MESH, LOGS_AND_DITCH, SHOULDER, smooth } from './route';
+import type { TrailSurfaceInfo } from '../surface';
+import { COCORA_BOUND, COCORA_MESH, LOGS_AND_DITCH, SHOULDER, STREAM_X, approachDistance, forestAt, smooth, streamDistance, valueNoise } from './route';
+import { groundMaterial } from './groundMaterial';
 import type { CocoraTerrain } from './terrain';
 
 export interface CocoraGroundTile {
@@ -30,74 +31,56 @@ function tileAxes(bands: ReadonlyArray<readonly [number, number]>): number[][] {
   return tiles;
 }
 
-function fleck(x: number, z: number): number {
-  const hash = Math.imul(x, 0x9e3779b1) ^ Math.imul(z, 0x85ebca77);
-  return (Math.imul(hash ^ (hash >>> 15), 0xc2b2ae3d) >>> 0) / 4294967296;
-}
-
 /** Tiled heightfield. Shared axes at tile seams, no tier-specific height/LOD. */
 export function buildCocoraGround(terrain: CocoraTerrain): CocoraGroundTile[] {
   const xTiles = tileAxes(COCORA_MESH.xBands);
   const zTiles = tileAxes(COCORA_MESH.zBands);
   const tiles: CocoraGroundTile[] = [];
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.89 });
-  const colors: Record<TrailKind, THREE.Color> = {
-    mud: new THREE.Color(0xac4a2c), rock: new THREE.Color(0x79776b), gravel: new THREE.Color(0xa47c5b),
-    shallowWater: new THREE.Color(0x4c574e),
-  };
-  const hills = new THREE.Color(0x50673d), moss = new THREE.Color(0x7a8750);
-  const wetClay = new THREE.Color(0x683015), cobble = new THREE.Color(0x939185);
-  const bark = new THREE.Color(0x513825), ditch = new THREE.Color(0x63412b);
-  const color = new THREE.Color();
+  const material = groundMaterial();
   const surface: TrailSurfaceInfo = { kind: 'gravel', mu: 0, rolling: 0, waterDrag: 0, depth: 0, groundY: 0 };
   const projection = { s: 0, o: 0, distanceSq: Infinity, halfWidth: 0, span: -1 };
   const normal = new THREE.Vector3();
   for (const zs of zTiles) for (const xs of xTiles) {
     const nx = xs.length, nz = zs.length;
     const positions = new Float32Array(nx * nz * 3);
-    const rgb = new Float32Array(positions.length);
+    const splat = new Uint8Array(nx * nz * 4), extra = new Uint8Array(nx * nz * 4);
     const normals = new Float32Array(positions.length);
     let p = 0;
     for (const z of zs) for (const x of xs) {
       terrain.surfaceInfoAt(x, z, surface);
       terrain.project(x, z, projection);
       terrain.normalAt(x, z, normal);
-      const edge = smooth((projection.halfWidth + SHOULDER * 0.33 - Math.sqrt(projection.distanceSq)) / (SHOULDER * 0.66));
-      const broad = 0.5 + 0.5 * Math.sin(x * 0.14 + Math.cos(z * 0.12)) * Math.cos(z * 0.17);
-      color.copy(hills).lerp(moss, broad * 0.8).lerp(colors[surface.kind], edge);
-      if (surface.kind === 'mud') {
-        // Dark damp lanes and a warmer clay crown, without affecting grade.
-        const lane = Math.abs(Math.abs(projection.o) - 0.72 + 0.08 * Math.sin(z * 0.72));
-        color.lerp(wetClay, edge * (0.15 + 0.70 * smooth(1 - lane / 0.43)));
-      } else if (surface.depth > 0) {
-        // Staggered pigment cells mark embedded stones on the actual bed.
-        const v = z * 3.2 + 0.24 * Math.sin(x * 6 + z * 1.3);
-        const j = Math.floor(v);
-        const u = x * 3 + (j & 1) * 0.5 + 0.22 * Math.cos(z * 4 + x * 2);
-        const i = Math.floor(u);
-        const r = fleck(i, j), size = fleck(j, i);
-        const pebble = smooth((0.30 + 0.19 * size - Math.hypot(u - i - 0.5, v - j - 0.5)) * 9);
-        color.lerp(cobble, pebble * (0.31 + r * 0.57)).multiplyScalar(1 - surface.depth * 0.95);
-      } else if (edge > 0 && projection.s > 139 && projection.s < 150) {
+      const edge = smooth((projection.halfWidth + SHOULDER * 0.33 + (valueNoise(x * 1.7, z * 1.7) - 0.5) * 0.9 - Math.sqrt(projection.distanceSq)) / (SHOULDER * 0.66));
+      const lead = 1 - smooth((approachDistance(x, z) + 0.5 + valueNoise(x * 1.7, z * 1.7)) / 0.9);
+      // clay, stones, pebbles, rock; grass is what remains. Then wetness, forest, tread, bark.
+      let clay = 0, stones = 0, pebbles = 0, rock = 0, bark = 0, wet: number;
+      const worn = valueNoise(x * 0.5 + 20, z * 0.5);
+      const lane = smooth(1 - Math.abs(Math.abs(projection.o) - 0.72 - 0.10 * Math.sin(z * 0.6)) / 0.52);
+      if (surface.kind === 'mud') { clay = 1; wet = 0.35 + 0.6 * lane; }
+      else if (surface.kind === 'rock') { rock = 0.75; stones = 0.25; wet = 0.12; }
+      else if (projection.s > 159.6 && projection.s < 170.4) { pebbles = 1; wet = surface.depth > 0 ? 0.9 : 0.4; }
+      else { stones = 0.25 + 0.55 * worn; clay = 1 - stones; wet = 0.10 + 0.30 * lane * (1 - worn); }
+      if (projection.s > 137 && projection.s < 152) {
         for (const [s, span, relief] of LOGS_AND_DITCH) {
-          const along = Math.abs(projection.s - s + 0.016 * Math.sin(projection.o * 14));
-          const width = span * (relief > 0 ? 0.74 : 0.91);
-          const mask = smooth((width - along) / (width * 0.24))
-            * smooth((1.95 - Math.abs(projection.o)) / 0.37);
-          const grain = 0.82 + 0.18 * Math.sin(along * 46 + 1.9 * Math.sin(projection.o * 6));
-          color.lerp(relief > 0 ? bark : ditch, mask * grain);
+          const m = smooth((span * 0.9 - Math.abs(projection.s - s)) / (span * 0.25)) * smooth((2.0 - Math.abs(projection.o)) / 0.2);
+          if (relief > 0) bark = Math.max(bark, m); else wet = Math.max(wet, 0.8 * m);
         }
       }
-      color.multiplyScalar(0.88 + 0.10 * broad + 0.10 * fleck(Math.floor(x * 9), Math.floor(z * 9)));
+      // Grass keeps the crown between the wheel tracks where nothing scrapes it off.
+      const crown = surface.kind === 'gravel' && bark === 0 && Math.abs(projection.s - 165) > 8 ? smooth((0.34 - Math.abs(projection.o)) / 0.22) * smooth((worn - 0.35) * 5) * 0.85 : 0;
+      const trail = Math.max(edge * (1 - crown), lead * (1 - edge));
+      clay *= trail; stones *= trail; pebbles *= trail; rock *= trail; wet *= edge;
+      const stream = x > STREAM_X[0] && x < STREAM_X[1] ? smooth((4.9 - streamDistance(x, z)) / 1.4) * (1 - edge) : 0;
+      if (stream > 0) { pebbles += stream; wet = Math.max(wet, stream * smooth((3.9 - streamDistance(x, z)) / 0.8)); }
+      const q = (p / 3) * 4;
+      splat[q] = clay * 255; splat[q + 1] = stones * 255; splat[q + 2] = Math.min(1, pebbles) * 255; splat[q + 3] = rock * 255;
+      extra[q] = wet * 255; extra[q + 1] = forestAt(x, z) * 255 * (1 - edge) * 0.6; extra[q + 2] = bark * 255; extra[q + 3] = 0;
       positions[p] = x;
       positions[p + 1] = surface.groundY;
       positions[p + 2] = z;
-      normals[p] = normal.x;
-      normals[p + 1] = normal.y;
-      normals[p + 2] = normal.z;
-      rgb[p++] = color.r;
-      rgb[p++] = color.g;
-      rgb[p++] = color.b;
+      normals[p++] = normal.x;
+      normals[p++] = normal.y;
+      normals[p++] = normal.z;
     }
     const indices = nx * nz <= 65536 ? new Uint16Array((nx - 1) * (nz - 1) * 6) : new Uint32Array((nx - 1) * (nz - 1) * 6);
     let k = 0;
@@ -114,7 +97,8 @@ export function buildCocoraGround(terrain: CocoraTerrain): CocoraGroundTile[] {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+    g.setAttribute('splat', new THREE.BufferAttribute(splat, 4, true));
+    g.setAttribute('extra', new THREE.BufferAttribute(extra, 4, true));
     g.setIndex(new THREE.BufferAttribute(indices, 1));
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, material);
@@ -138,6 +122,8 @@ export function buildCocoraGroundChunks(tiles: readonly CocoraGroundTile[]): THR
     if (!geometry) throw new Error('Cannot batch Cocora ground tiles');
     geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, tiles[0].mesh.material);
+    // After trees, grass and the car, which hide much of its costly shading.
+    mesh.renderOrder = 1;
     mesh.receiveShadow = true;
     group.add(mesh);
   }

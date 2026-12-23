@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { TrailWheelSample } from '../../vehicle/vehicle';
-import { PATCHES, WATER_Y, corridorHeight, routePoint } from './route';
+import { PATCHES, STREAM_X, WATER_Y, corridorHeight, hillsHeight, routePoint, streamLevel, streamZ } from './route';
 
 const STEP = 1 / 60;
 /** Ripple speed [m/s]: √(g·h) for the ford's ≈ 0.2 m of water. */
@@ -80,7 +80,7 @@ export class FordWater {
     geo.setIndex(new THREE.BufferAttribute(index, 1));
     geo.computeBoundingSphere();
     const material = new THREE.MeshStandardMaterial({
-      color: 0x4d5a40, roughness: 0.07, metalness: 0, envMapIntensity: 1.5, transparent: true, depthWrite: false,
+      color: 0x4d5a40, roughness: 0.07, metalness: 0, envMapIntensity: 0.85, transparent: true, depthWrite: false,
     });
     material.onBeforeCompile = (shader) => {
       shader.uniforms.fordTime = this.time;
@@ -115,7 +115,11 @@ export class FordWater {
             1. - abs(fordNoise(vBed.yx * 5.7 - bend * 1.4 + fordTime * .3).x * 2. - 1.));
           float caustic = pow(web, 5.) * smoothstep(.0, .05, fDepth) * exp(-fDepth * 4.);
           outgoingLight += vec3(.36, .40, .30) * caustic * (1. - fFoam);
-          float mirror = dot(totalSpecular, vec3(.33));
+          // The map only holds sky: low reflections meet the wooded banks instead.
+          vec3 bounce = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
+          vec3 seen = min(totalSpecular, vec3(.80)) * mix(vec3(.26, .32, .20), vec3(1.), smoothstep(.10, .55, bounce.y));
+          outgoingLight += seen - totalSpecular;
+          float mirror = dot(seen, vec3(.33));
           diffuseColor.a = clamp(max(max(absorb * .86, fFoam * .92), mirror * 1.6 + caustic * .35), 0., 1.) * smoothstep(0., .012, fDepth);
           #include <opaque_fragment>`);
     };
@@ -224,5 +228,30 @@ export class FordWater {
 
   get phase(): number {
     return this.time.value;
+  }
+
+  /** The stream either side of the ford: still level, same water. Dressing only. */
+  buildStream(): THREE.Mesh {
+    const pos: number[] = [], nor: number[] = [], ford: number[] = [], index: number[] = [];
+    const across = 16, gate = [16.8 - 2.1, 16.8 + 2.1];
+    for (const [from, to] of [[STREAM_X[0], gate[0]], [gate[1], STREAM_X[1]]]) {
+      const n = Math.ceil((to - from) / 0.6), o = pos.length / 3;
+      for (let i = 0; i <= n; i++) {
+        const x = from + (to - from) * i / n, m = streamZ(x + 0.5) - streamZ(x - 0.5), L = Math.hypot(1, m);
+        // Square to the ford at the crossing, square to the current elsewhere.
+        const k = Math.min(1, Math.min(Math.abs(x - gate[0]), Math.abs(x - gate[1])) / 5), y = streamLevel(x);
+        for (let j = 0; j <= across; j++) {
+          const w = (j / across * 2 - 1) * 4.6, px = x - (m / L) * w * k, pz = streamZ(x) + w * (1 - k + k / L);
+          pos.push(px, y, pz); nor.push(0, 1, 0); ford.push((y - hillsHeight(px, pz)) * Math.min(1, (x - STREAM_X[0]) / 6, (STREAM_X[1] - x) / 6), Math.min(0.55, Math.max(0, -x - 12) * 0.05), 0);
+        }
+        if (i < n) for (let j = 0; j < across; j++) { const v = o + i * (across + 1) + j, b = v + across + 1; index.push(v, v + 1, b, v + 1, b + 1, b); }
+      }
+    }
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)).setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
+      .setAttribute('ford', new THREE.Float32BufferAttribute(ford, 3)).setIndex(index);
+    const mesh = new THREE.Mesh(g, this.mesh.material);
+    mesh.name = 'cocora-stream';
+    mesh.renderOrder = 1;
+    return mesh;
   }
 }

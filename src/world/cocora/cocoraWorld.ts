@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { ObstacleField } from '../obstacles';
 import { buildCocoraGround, buildCocoraGroundChunks } from './groundMesh';
 import { buildCocoraScenery } from './scenery';
-import { buildCocoraShafts } from './shafts';
-import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, ROUTE_LENGTH, routePoint } from './route';
+import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, COCORA_VIEW, ROUTE_LENGTH, routePoint } from './route';
 import { CocoraTerrain } from './terrain';
 import { WheelEffects } from './wheelEffects';
 import { FordWater } from './fordWater';
+import { GrassField } from './grass';
+import { buildCocoraSky } from './sky';
+import { buildValley } from './valley';
 
 export class CocoraWorld {
   readonly group = new THREE.Group();
@@ -20,6 +22,9 @@ export class CocoraWorld {
   /** Quality-dependent visuals, rebuilt by `setReduced`; the rest never changes. */
   effects!: WheelEffects;
   water!: FordWater;
+  grass!: GrassField;
+  readonly wind = { value: 0 };
+  readonly haze = new THREE.Color(COCORA_VIEW.fogColor);
   private readonly detail = new THREE.Group();
   private readonly dirt = { value: 0 };
   private framePeak = 0;
@@ -30,7 +35,8 @@ export class CocoraWorld {
   constructor(private isReduced: boolean, private readonly sunDirection: THREE.Vector3) {
     this.group.name = 'cocora-world';
     this.group.visible = false;
-    this.group.add(buildCocoraGroundChunks(buildCocoraGround(this.terrain)));
+    const ground = buildCocoraGroundChunks(buildCocoraGround(this.terrain));
+    this.group.add(ground, buildValley((ground.children[0] as THREE.Mesh).material as THREE.Material));
     this.group.add(buildSectionMarkers(this.terrain));
     this.detail.name = 'cocora-detail';
     this.group.add(this.detail);
@@ -58,9 +64,17 @@ export class CocoraWorld {
     const reduced = this.isReduced;
     this.effects = new WheelEffects(reduced, this.terrain, this.dirt);
     this.water = new FordWater(reduced);
-    this.detail.add(buildCocoraScenery(this.terrain, reduced));
-    if (!reduced) this.detail.add(buildCocoraShafts(this.sunDirection));
+    this.grass = new GrassField(this.terrain, reduced, this.wind);
+    this.detail.add(buildCocoraScenery(this.terrain, reduced, undefined, this.wind), this.grass.mesh, this.water.buildStream(),
+      buildCocoraSky(this.sunDirection, this.haze, this.wind, reduced));
     this.detail.add(this.water.mesh, this.effects.group);
+  }
+
+  /** Per frame: only uniforms change; the blades follow the car. */
+  animate(dt: number, x: number, z: number, wheels: Parameters<FordWater['animate']>[1]): void {
+    this.water.animate(dt, wheels);
+    this.wind.value += dt;
+    this.grass.centre.value.set(x, z);
   }
 
   clearVisit(): void {
@@ -91,7 +105,7 @@ function disposeTree(root: THREE.Object3D): void {
     const { geometry, material } = object as THREE.Mesh;
     geometry?.dispose();
     for (const mat of Array.isArray(material) ? material : material ? [material] : []) {
-      for (const value of Object.values(mat)) if (value instanceof THREE.Texture) value.dispose();
+      for (const value of Object.values(mat)) if (value instanceof THREE.Texture && !value.userData.shared) value.dispose();
       mat.dispose();
     }
   });

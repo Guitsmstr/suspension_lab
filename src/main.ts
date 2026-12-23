@@ -91,7 +91,7 @@ export interface SimDebug {
     drawCalls: number; contours: boolean;
     trailEffects: ReturnType<CocoraWorld['effectsSnapshot']> | null;
     mudMaterial: ReturnType<CarVisual['trailMudSnapshot']>;
-    trailScenery: { reduced: boolean; instances: number; shafts: boolean } | null;
+    trailScenery: { reduced: boolean; instances: number; blades: number } | null;
     smallMesh: number; trailGroup: number | null; trailMeshes: number; trailMarkers: number; trailSampler: boolean; trailQueries: number;
     trial: { cleared: number; clean: number; stuck: number; resets: number; points: number } | null;
   };
@@ -317,7 +317,7 @@ async function boot(): Promise<void> {
     const reducedGraphics = (): boolean =>
       touchDrive ? activeWorld === 'cocora' : settings.get('graphics') === 'low';
     const setPixelRatio = (): void => {
-      const cap = !reducedGraphics() ? 2 : touchDrive ? COCORA_VIEW.mobileDpr : LOW_DPR;
+      const cap = !reducedGraphics() ? (activeWorld === 'cocora' ? COCORA_VIEW.desktopDpr : 2) : touchDrive ? COCORA_VIEW.mobileDpr : LOW_DPR;
       const ratio = Math.min(window.devicePixelRatio, cap);
       if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     };
@@ -745,7 +745,7 @@ async function boot(): Promise<void> {
             reduced: cocora.reduced,
             instances: cocora.group.getObjectByName('cocora-scenery')?.children.reduce((n, obj) =>
               n + (obj instanceof THREE.InstancedMesh ? obj.count : 0), 0) ?? 0,
-            shafts: !!cocora.group.getObjectByName('cocora-sun-shafts'),
+            blades: cocora.grass.blades,
           } : null,
           trailMeshes: cocora ? trailNodes - 1 : 0,
           trailMarkers: cocora?.group.getObjectByName('cocora-section-markers')?.children.filter((o) => o.name.startsWith('cocora-board-')).length ?? 0,
@@ -856,7 +856,7 @@ async function boot(): Promise<void> {
       }
     };
     const renderTrailEffects = (dt: number): void => {
-      cocora!.water.animate(dt, vehicle.trailWheels);
+      cocora!.animate(dt, vehicle.position.x, vehicle.position.z, vehicle.trailWheels);
       cocora!.effects.render();
     };
 
