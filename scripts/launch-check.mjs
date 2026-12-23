@@ -447,6 +447,8 @@ for (let i = 0; i < trackOracle.length; i++) {
     // se deja que el check falle con el estado real
   }
   await page.waitForTimeout(300);
+  // The Paseo keeps the previous world and badge until its own has loaded.
+  await page.waitForFunction(() => document.getElementById('track-loading').hidden, null, { timeout: 60000 });
   seenTracks.push(await page.evaluate(() => ({
     mode: window.__sim.trackId(),
     badge: document.getElementById('track-badge')?.textContent ?? '?',
