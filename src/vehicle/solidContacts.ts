@@ -210,6 +210,10 @@ const BRUSH_FMAX = 4_000; // N
 /** Overlap depth that counts as a full shrub [m]. */
 const BRUSH_DEPTH = 0.8;
 
+/** Closing speed below which a new touch makes no sound [m/s]. */
+const QUIET_SPEED = 0.8;
+/** A post never sounds harder than this closing speed [m/s]. */
+const POST_SOUND_SPEED = 4;
 /** Upper bound of solids inside the car's reach. */
 const BUFFER = 64;
 
@@ -217,6 +221,9 @@ const BUFFER = 64;
 export class SolidContacts {
   /** How much foliage the car is pushing through, 0..1 (audio). */
   brush = 0;
+  /** Closing speed of the hardest new hit not yet taken by the audio [m/s]. */
+  impact = 0;
+  private touching = false;
   private outline!: OutlineSpec;
   private reach = 0;
   private count = 0;
@@ -231,6 +238,8 @@ export class SolidContacts {
 
   reset(): void {
     this.brush = 0;
+    this.impact = 0;
+    this.touching = false;
     this.count = 0;
   }
 
@@ -240,7 +249,7 @@ export class SolidContacts {
     omega: THREE.Vector3, force: THREE.Vector3, applied: THREE.Vector3, torque: THREE.Vector3,
   ): void {
     this.count = field.query(position.x, position.z, this.reach, this.near);
-    let foliage = 0;
+    let foliage = 0, touching = false;
     if (this.count > 0) outlineFrameInto(this.outline, position, q, this.frame);
     const c = this.contact;
     for (let i = 0; i < this.count; i++) {
@@ -268,6 +277,11 @@ export class SolidContacts {
           + SOLID_C * Math.max(0, -vn) * Math.min(1, c.depth / DAMP_DEPTH));
       }
       if (fn <= 0) continue;
+      if (c.ny === 0) {
+        touching = true;
+        const closing = s.kind === 'post' ? Math.min(-vn, POST_SOUND_SPEED) : -vn;
+        if (!this.touching && closing > QUIET_SPEED && closing > this.impact) this.impact = closing;
+      }
       let px = c.nx * fn, py = c.ny * fn, pz = c.nz * fn;
       const tx = vx - c.nx * vn, ty = vy - c.ny * vn, tz = vz - c.nz * vn;
       const vt = Math.sqrt(tx * tx + ty * ty + tz * tz);
@@ -283,6 +297,7 @@ export class SolidContacts {
       torque.y += rz * px - rx * pz;
       torque.z += rx * py - ry * px;
     }
+    this.touching = touching;
     this.brush = foliage > 1 ? 1 : foliage;
     if (foliage > 0) {
       // Foliage drags at the centre of mass: it slows the car without turning it.

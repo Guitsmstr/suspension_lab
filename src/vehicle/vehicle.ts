@@ -776,6 +776,13 @@ export class Vehicle {
     return this.solidContacts.brush;
   }
 
+  /** Closing speed of a new hit against a solid [m/s], reported once; 0 = none. */
+  takeImpact(): number {
+    const speed = this.solidContacts.impact;
+    this.solidContacts.impact = 0;
+    return speed;
+  }
+
   reset(): void {
     this.solidContacts.reset();
     // Every run starts with the fence posts standing.

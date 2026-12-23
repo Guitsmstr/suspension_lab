@@ -253,3 +253,9 @@ E2-S15, the long drive, will replace the scored seven-section trial in the menu 
 The stakeholder drove towards one more step in graphics and sound for Cocora (E2-S16) and asked to send the prototype to `main`. Cocora now sets its own sun, reflections and haze on entry and restores the shared ones on exit, because the race-track sky did not match its overcast. The synthesised splash of D51 gives way to public-domain recordings that load only in Cocora. Dust and spray follow pure rules of speed, slip, load and soil, because the trail and the grass both report `gravel` and dust appeared as soon as a wheel moved.
 
 The Cocora asset limit rises from 5 to 7 MB. The far mountains change shape; hills within 112 m and the corridor do not. No free recording of a car in water was good enough, so the wash is built from a person wading and the splashes from a bathtub.
+
+## D56 — Solid scenery: the car's outline against cylinders, one placement list · 2026-12-23 · accepted
+
+The stakeholder found it unreal to drive through boulders and whole forests and asked for simple collisions (E2-S17). Cocora gets a new contact: a box of the car's real dimensions against vertical cylinders, as a capped penalty force with damping, friction and a correction of deep penetration. The small tracks keep their point contacts, so their recordings stay bit-exact. Solids live in a spatial hash filled and emptied by area, ready for the long drive (E2-S15). Where things stand comes from one list that does not depend on the graphics level; the low level draws every prop the car can reach and thins only the rest.
+
+Trunks and boulders stop the car, shrubs only drag, fence posts break and stand again on reset. Because any hit on a stiff trunk is a sharp change of speed, the impact sound follows the closing speed instead of the measured acceleration. The high level looks as before; the low level draws more trees, palms and rocks than it did.

@@ -316,9 +316,10 @@ const browser = await chromium.launch({
   await enter(trail.id);
   const visit = await page.evaluate(() => window.__sim.world());
   const initialCalls = await renderedFrame(page);
+  // The low level draws every prop the car can hit (E2-S17) and thins the rest.
   check('Cocora mobile: fog and reduced scenery active with the Jimny',
     await page.evaluate(() => window.__sim.carVisual.carId) === 'jimny' && visit.trailScenery?.reduced
-    && !visit.contours && visit.trailScenery.blades < 8000 && visit.trailScenery.instances > 0 && visit.trailScenery.instances < 1400
+    && !visit.contours && visit.trailScenery.blades < 8000 && visit.trailScenery.instances > 0 && visit.trailScenery.instances < 2000
     && visit.fog !== legacy.fog && visit.fogColor !== legacy.fogColor,
     `instances=${visit.trailScenery?.instances}; blades=${visit.trailScenery?.blades}; fog=${visit.fog}`);
   check('móvil Cocora: calidad reducida, física aislada y prueba nueva',

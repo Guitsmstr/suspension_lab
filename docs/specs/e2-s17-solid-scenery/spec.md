@@ -27,6 +27,6 @@ The engine already repels hull and axle points from vertical cylinders (`Obstacl
 
 ## Tasks
 
-- [ ] T1 — Box against cylinder contact, with headless tests (R1, R2, R4, R8).
-- [ ] T2 — Shared placement, solids in Cocora, shrub drag, posts (R3, R5–R7).
-- [ ] T3 — Impact sound check, suites, evidence.
+- [x] T1 — Box against cylinder contact, with headless tests (R1, R2, R4, R8).
+- [x] T2 — Shared placement, solids in Cocora, shrub drag, posts (R3, R5–R7).
+- [x] T3 — Impact sound check, suites, evidence.

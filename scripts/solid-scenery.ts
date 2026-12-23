@@ -32,6 +32,8 @@ interface Result {
   /** Speeds at the end. */
   speed: number;
   spin: number;
+  /** Hardest closing speed reported to the audio [m/s]. */
+  impact: number;
 }
 
 /** A car already rolling at `speed` towards +z, `start` metres before the origin, meets `specs`. */
@@ -50,9 +52,10 @@ function hit(
   for (const c of car.cornerStates) c.wheelOmega = speed / CARS[id].wheelRadius;
   const frame = makeOutlineFrame(), contact = makeOutlineContact();
   const startY = car.position.y;
-  let depth = 0, maxSpin = 0, maxRise = 0, accel = 0, vx = car.velocity.x, vz = car.velocity.z;
+  let depth = 0, maxSpin = 0, maxRise = 0, accel = 0, impact = 0, vx = car.velocity.x, vz = car.velocity.z;
   for (let i = 1; i <= Math.round(seconds / DT); i++) {
     car.step(DT, input);
+    impact = Math.max(impact, car.takeImpact());
     outlineFrameInto(CARS[id].outline, car.position, car.quaternion, frame);
     for (const s of specs) {
       if (s.kind === 'rigid' && outlineContactInto(frame, s, car.position.y, contact) && contact.ny === 0) depth = Math.max(depth, contact.depth);
@@ -65,11 +68,11 @@ function hit(
       vz = car.velocity.z;
     }
   }
-  return { car, store, depth, maxSpin, maxRise, accel, speed: Math.hypot(car.velocity.x, car.velocity.z), spin: car.omega.length() };
+  return { car, store, depth, maxSpin, maxRise, accel, impact, speed: Math.hypot(car.velocity.x, car.velocity.z), spin: car.omega.length() };
 }
 
 const show = (r: Result): string => `depth ${r.depth.toFixed(3)} m, end ${r.speed.toFixed(2)} m/s at z ${r.car.position.z.toFixed(2)} x ${r.car.position.x.toFixed(2)}, `
-  + `spin max ${r.maxSpin.toFixed(2)} rad/s, rise ${r.maxRise.toFixed(3)} m, accel ${r.accel.toFixed(0)} m/s²`;
+  + `spin max ${r.maxSpin.toFixed(2)} rad/s, rise ${r.maxRise.toFixed(3)} m, accel ${r.accel.toFixed(0)} m/s², impact ${r.impact.toFixed(1)} m/s`;
 
 const state = (v: Vehicle): string => JSON.stringify([v.position.toArray(), v.quaternion.toArray(), v.velocity.toArray(), v.omega.toArray()]);
 
@@ -84,6 +87,15 @@ export function runSolidScenery(terrain: CocoraTerrain, check: Check): void {
         stopped && r.speed < 1.5 && r.depth < 0.3 && r.maxSpin < 1.2 && r.maxRise < 0.15, show(r));
     }
   }
+
+  const strikes = [5, 20, 40, 80].map((kph) => hit('jimny', [trunk], kph / 3.6, 3).impact);
+  const resting = hit('jimny', [trunk], 2, 4, pedals(0.5));
+  for (let i = 0; i < 300; i++) resting.car.step(DT, pedals(0.5));
+  resting.car.takeImpact();
+  for (let i = 0; i < 300; i++) resting.car.step(DT, pedals(0.5));
+  check('solids: the reported hit grows with speed and leaning on a trunk stays quiet',
+    strikes[0] > 0.8 && strikes[0] < 5 && strikes[1] > strikes[0] && strikes[2] > strikes[1] && strikes[3] > 11 && resting.car.takeImpact() === 0,
+    `${strikes.map((v) => v.toFixed(1)).join(', ')} m/s at 5, 20, 40, 80 km/h`);
 
   for (const kph of [20, 80]) {
     const r = hit('jimny', [solid(0.85, 0, 0.3)], kph / 3.6, 3);

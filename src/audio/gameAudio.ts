@@ -294,6 +294,8 @@ export class GameAudio {
   private deferredDoneFlag = false;
 
   // Estado derivado para detectar eventos (sin asignaciones por frame)
+  /** Time left in which a solid hit already sounded [s]. */
+  private solidHold = 0;
   private prevVx = 0;
   private prevVz = 0;
   private prevContact = [true, true, true, true];
@@ -796,7 +798,17 @@ export class GameAudio {
       const dvx = vehicle.velocity.x - this.prevVx;
       const dvz = vehicle.velocity.z - this.prevVz;
       const accel = Math.sqrt(dvx * dvx + dvz * dvz) / Math.max(dt, 1e-4);
-      if (accel > 22) {
+      // Trunks and boulders are stiff: any hit is a sharp Δv, so their level
+      // follows the closing speed instead (E2-S17).
+      const strike = vehicle.takeImpact();
+      this.solidHold = Math.max(0, this.solidHold - dt);
+      if (strike > 0) {
+        this.solidHold = 0.4;
+        const name = strike > 11 ? 'impact_extreme' : strike > 5 ? 'impact_heavy' : 'impact_light';
+        this.play(name, clamp(0.35 + strike / 14, 0.4, 1), name === 'impact_heavy' ? 0.82 : 1, 0.16);
+      }
+
+      if (accel > 22 && this.solidHold === 0) {
         const gain = clamp(0.45 + accel / 120, 0.45, 1);
         if (accel > 95) {
           this.play('impact_extreme', gain, 0.94 + 0.12 * Math.random(), 0.6);
