@@ -3,12 +3,13 @@ import type { TrailWheelSample } from '../../vehicle/vehicle';
 import { AIR } from '../cocora/air';
 import { GrassField } from '../cocora/grass';
 import { valleyMood } from '../cocora/light';
-import { buildCocoraSky } from '../cocora/sky';
 import { texturesArrived } from '../cocora/textures';
 import { WheelEffects } from '../cocora/wheelEffects';
-import type { Mood } from '../environment';
+import type { Environment, Mood } from '../environment';
 import { SolidStore } from '../solids';
+import { AirView } from './airView';
 import { CARD_EYE, groveField, singleField, type CardField } from './cardsView';
+import { DriveSky } from './driveSky';
 import { GroundView } from './groundView';
 import { bakeImpostors, type Impostors } from './impostors';
 import { JobPool } from './jobPool';
@@ -61,12 +62,14 @@ export class DriveWorld {
   private readonly growth = new PlantsView(this.terrain, this.obstacles, this.anchor);
   private readonly groves = groveField();
   private readonly water = new WaterView(this.terrain);
+  private readonly sky = new DriveSky();
+  private readonly air = new AirView();
   private singles: readonly CardField[] = [];
   private impostors?: Impostors;
   private scans?: Scans;
   private renderer?: THREE.WebGLRenderer;
   /** Everything that is fetched as the car moves on. */
-  private readonly streams: Streamed[] = [this.ground, this.trail, this.plants, this.shade, this.water, this.groves];
+  private readonly streams: Streamed[] = [this.ground, this.trail, this.plants, this.shade, this.water, this.groves, this.sky];
   private preparing = 0;
   /** False while a place is being prepared: the car's old place must not ask for pieces then. */
   private ready = false;
@@ -86,8 +89,9 @@ export class DriveWorld {
     this.pool.own('groves', this.groves);
     this.pool.own('reach', this.water);
     this.pool.own('stream', this.water);
+    this.pool.own('relief', this.sky);
     this.detail.name = 'drive-detail';
-    this.group.add(this.growth.group, this.trail.group, this.ground.mesh, this.groves.mesh, this.water.group, this.detail);
+    this.group.add(this.growth.group, this.trail.group, this.ground.mesh, this.groves.mesh, this.water.group, this.sky.group, this.detail);
     this.buildDetail();
   }
 
@@ -133,7 +137,8 @@ export class DriveWorld {
       soilAt: (x, z, out) => { driveSoil(x, z, soil); Object.assign(out, soil); },
     }, this.dirt, this.shade);
     this.grass = new GrassField(this.plants, this.isReduced, this.shade);
-    this.detail.add(this.grass.group, buildCocoraSky(this.isReduced), this.effects.group);
+    this.sky.build(this.isReduced);
+    this.detail.add(this.grass.group, this.effects.group);
   }
 
   /** Hands out the most urgent job; returns whether there was one. */
@@ -171,6 +176,7 @@ export class DriveWorld {
     }
     if (call !== this.preparing) return;
     this.arrange(1e3, x, z);
+    this.air.jump(this.trail.s, this.sky);
     this.ready = true;
   }
 
@@ -196,6 +202,7 @@ export class DriveWorld {
     while (pool.room && this.order(x, z));
     this.growth.stream(x, z);
     AIR.airTime.value += dt;
+    this.air.follow(dt, this.trail.s, this.sky);
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     this.arrange(dt, x, z);
@@ -211,8 +218,15 @@ export class DriveWorld {
     return mood ??= valleyMood(renderer);
   }
 
+  /** Light on the car, which has no part in the shaders of the land; `applyMood` puts another world's light back. */
+  relight(env: Environment, scene: THREE.Scene, renderer: THREE.WebGLRenderer): void {
+    if (this.ready && mood) this.air.relight(env, scene, renderer, mood);
+  }
+
   dispose(): void {
     this.gone = true;
+    this.air.restore();
+    this.sky.dispose();
     this.pool.dispose();
     this.ground.dispose();
     this.trail.dispose();

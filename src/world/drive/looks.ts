@@ -56,7 +56,7 @@ export interface Look {
 }
 
 /** Distance over which one level of detail dissolves into the next [m]. */
-export const DISSOLVE = 9;
+export const DISSOLVE = 5;
 
 const upright = (sink: number) => (p: Readonly<Plant>, o: THREE.Object3D): void => {
   o.position.set(p.x, p.y - sink, p.z);

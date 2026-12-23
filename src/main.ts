@@ -608,7 +608,8 @@ async function boot(): Promise<void> {
       ring.group.visible = isRing;
       terrainMesh.visible = scenery.group.visible = boundary.group.visible = small;
       for (const [mode, handle] of tracks) handle.group.visible = small && mode === id;
-      camera.far = next ? COCORA_VIEW.far : isRing ? 6000 : 1200;
+      // The Paseo is seen out to the skyline of its own mountains.
+      camera.far = next && next === driveRun ? 12000 : next ? COCORA_VIEW.far : isRing ? 6000 : 1200;
       camera.updateProjectionMatrix();
       fog.density = next ? COCORA_VIEW.fogDensity : isRing ? 0.0006 : 0.0015;
       if (next) fog.color.setHex(COCORA_VIEW.fogColor);
@@ -1158,6 +1159,7 @@ async function boot(): Promise<void> {
           run.frame(dt, paused);
           audio.setExposure(run.exposure);
           updateWaterSound(dt, paused);
+          if (run === driveRun) driveRun.world.relight(env, scene, renderer);
         }
         renderer.render(scene, camera);
         if (run && run === cocoraRun) cocoraRun.world.countFrame(renderer.info.render.calls);
