@@ -42,12 +42,14 @@ const MUD_DEPTH = 0.12;
 /** Depth of the tracks of a mud stretch on the line around `c`, in metres. */
 function mudTracks(ob: Obstacle, s: number, o: number): number {
   const deep = MUD_DEPTH * ob.size * (0.55 + 0.9 * valueNoise(s / 4.3, ob.seed)), wander = (valueNoise(s / 5.7, ob.seed + 31) - 0.5) * 0.44;
+  // In a deep pit nobody has scraped the ridge between the tracks on the hard line: axles hang on it.
+  const hard = ob.side * LINE + 0.5 * wander, ridge = ob.size > 1.2 ? 0.22 * (ob.size - 1.1) * bump(o - hard, 0.5) : 0;
   if (ob.side === 0) return deep * tracks(o, wander);
-  return deep * (1.15 * tracks(o, ob.side * LINE + 0.5 * wander) + 0.4 * tracks(o, -ob.side * LINE - 0.5 * wander));
+  return ridge + deep * (1.15 * tracks(o, hard) + 0.4 * tracks(o, -ob.side * LINE - 0.5 * wander));
 }
 
 function mud(ob: Obstacle, s: number, o: number): number {
-  return mudTracks(ob, s, o) + (rough(s, o, 1.5, ob.seed) * 0.07 + rough(s, o, 0.5, ob.seed + 3) * 0.06) * ob.size;
+  return mudTracks(ob, s, o) + (rough(s, o, 1.7, ob.seed) * 0.09 + rough(s, o, 0.6, ob.seed + 3) * 0.035) * ob.size;
 }
 
 /** Offset of a washout's bed from the centreline. */
@@ -60,7 +62,7 @@ function gullyBed(ob: Obstacle, s: number): number {
 
 /** 1 in the bed of the washout, 0 beyond its rim; the walls are uneven. */
 function gullyCut(ob: Obstacle, s: number, o: number): number {
-  const wide = 0.30 + 0.30 * valueNoise(s / 2.7, ob.seed + 9) + 0.16 * rough(s, o, 0.7, ob.seed), d = o - gullyBed(ob, s);
+  const wide = Math.max(1, ob.size) * (0.30 + 0.30 * valueNoise(s / 2.7, ob.seed + 9)) + 0.16 * rough(s, o, 0.7, ob.seed), d = o - gullyBed(ob, s);
   return smooth(1.55 - (d < 0 ? -d : d) / wide);
 }
 
@@ -88,9 +90,9 @@ function ditch(ob: Obstacle, s: number, o: number): number {
 /** Rock steps: a short riser, then a tread that gives the height back. */
 function ledges(ob: Obstacle, s: number, o: number): number {
   const count = Math.round((ob.end - ob.start) / 4.4), pitch = (ob.end - ob.start) / count;
-  const skew = (lattice(ob.seed, 5) - 0.5) * 0.5, u = (s - ob.start + skew * o + 1.3 * (valueNoise(o * 0.7 + 9, ob.seed) - 0.5) + 0.10 * (valueNoise(o * 3.1, ob.seed + 1) - 0.5)) / pitch;
+  const skew = (lattice(ob.seed, 5) - 0.5) * 0.5, u = (s - ob.start + skew * o + 1.5 * (valueNoise(o * 0.7 + 9, s / 8 + ob.seed) - 0.5) + 0.10 * (valueNoise(o * 3.1, ob.seed + 1) - 0.5)) / pitch + 0.6 * (valueNoise(s / 6.5, ob.seed + 11) - 0.5);
   const i = Math.floor(u), t = ob.climb > 0 ? u - i : 1 - u + i, hard = hardness(ob, o);
-  const riser = (0.07 + 0.05 * lattice(i, ob.seed + 2)) + 0.24 * (1 - hard), tall = ob.size * (0.14 + 0.07 * lattice(i, ob.seed)) * (0.6 + 0.4 * hard);
+  const riser = (0.07 + 0.05 * lattice(i, ob.seed + 2)) + 0.24 * (1 - hard), tall = ob.size * (0.14 + 0.07 * lattice(i, ob.seed)) * (ob.side === 0 ? 1 : 0.55 + 0.7 * hard);
   return tall * (smooth(t / riser) - smooth((t - riser) / (1 - riser))) + rough(s, o, 0.8, ob.seed) * 0.05 + rough(s, o, 2.1, ob.seed + 6) * 0.07;
 }
 
@@ -121,11 +123,11 @@ export function groundShape(ob: Obstacle, s: number, o: number): number {
     case 'sideslope': return fade * sideslope(ob, s, o);
     case 'ripples': return fade * ripples(ob, s, o);
     case 'moor': return fade * moor(ob, s, o);
-    case 'stones': return fade * (rough(s, o, 1.7, ob.seed) * 0.11 + rough(s, o, 0.6, ob.seed + 4) * 0.03) * ob.size;
+    case 'stones': return fade * (rough(s, o, 1.9, ob.seed) * 0.15 + rough(s, o, 0.6, ob.seed + 4) * 0.02) * ob.size;
     case 'crossed': case 'slabs': case 'roots': case 'logs': return fade * rough(s, o, 1.3, ob.seed) * 0.07;
     case 'potholes': return fade * rough(s, o, 1.1, ob.seed) * 0.05;
     // Only upwards: the fords are deep enough.
-    case 'cobbles': return fade * (rough(s, o, 1.1, ob.seed) + 0.5) * 0.05;
+    case 'cobbles': return fade * ((rough(s, o, 2.3, ob.seed) + 0.5) * 0.10 + (rough(s, o, 1.1, ob.seed + 2) + 0.5) * 0.04);
   }
 }
 
