@@ -233,3 +233,11 @@ The stakeholder reported that the Jimny stops with two wheels in the air, that c
 ## D52 — Jimny brake LSD tracks the grounded wheel like an electronic diff lock · 2026-12-22 · accepted
 
 The stakeholder asked for the lifted wheels to behave as if a diff lock were engaged. Suzuki's Jimny page describes Brake LSD Traction Control: if two diagonal wheels lose grip, it brakes them and redistributes torque to the other two (https://www.globalsuzuki.com/automobile/lineup/jimny/). Suzuki publishes no thresholds or timing; owners and testers describe a real lag, so the numbers here are ours. The pressure now tracks the torque that keeps the free wheel within about 1 km/h of its peer, building at up to 12 000 N·m/s. It stays a brake: it absorbs as much torque as it passes on, so at part throttle it is weaker than a mechanical lock, as in the real car. An engine-side compensation was not added because no source describes one.
+
+## D53 — Cocora drawn from world position with CC0 photographic layers · 2026-12-22 · accepted
+
+The stakeholder approved a realistic Valle de Cocora whose pieces can later dress a drive of about 28 km (E2-S14). Hills, soil, grass, forest and palms are functions of world position, so they do not repeat and need no hand-placed tile. Textures, boulders and ferns are CC0 Poly Haven scans; palms, trees, clouds and grass are original. This replaces the "original meshes only" visual rule of E2-S12. The marked corridor keeps its exact height and grip, so no recording was recaptured.
+
+At full Retina density the valley took 18–20 ms per frame uncapped, over the 16.7 ms budget, even after gating the shader and drawing ground and sky last. Alta in Cocora therefore caps pixel density at 1.5 (2 elsewhere). The browser suites still render in software by default; `CHECK_GPU=1` uses the Mac's GPU, because the launch suite takes 7.5 minutes in software with the new valley. The software wait for the first Cocora drive grew from 18 s to 120 s for that reason.
+
+E2-S15, the long drive, will replace the scored seven-section trial in the menu (stakeholder, 2026-12-22).

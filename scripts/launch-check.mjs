@@ -8,6 +8,7 @@
  * desaparece, que el bucle de render funciona, que la cámara se coloca detrás
  * del coche y que el coche responde al teclado. Guarda capturas en .launch/.
  */
+import { GL_ARGS } from './check-gl.mjs';
 import { chromium } from 'playwright';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
@@ -42,7 +43,7 @@ function check(name, ok, detail = '') {
 await mkdir(OUT, { recursive: true });
 
 const browser = await chromium.launch({
-  args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  args: GL_ARGS,
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
@@ -1009,12 +1010,12 @@ await screenIs('driving');
   const entered = await snap();
   const initialCalls = await renderedFrame(page);
   check('Cocora desktop: fog and full quality active with the Jimny', await page.evaluate(() => window.__sim.carVisual.carId) === 'jimny'
-    && entered.trailScenery?.shafts && !entered.trailScenery.reduced && entered.trailScenery.instances > 600
-    && entered.shadows && entered.contours && entered.dpr === smallBefore.dpr && entered.fog > smallBefore.fog && entered.fogColor !== smallBefore.fogColor,
-    `instances=${entered.trailScenery?.instances}; shafts=${entered.trailScenery?.shafts}; shadows=${entered.shadows}; DPR=${entered.dpr}`);
+    && entered.trailScenery?.blades > 20000 && !entered.trailScenery.reduced && entered.trailScenery.instances > 600
+    && entered.shadows && entered.contours && entered.dpr === smallBefore.dpr && entered.fog !== smallBefore.fog && entered.fogColor !== smallBefore.fogColor,
+    `instances=${entered.trailScenery?.instances}; blades=${entered.trailScenery?.blades}; shadows=${entered.shadows}; DPR=${entered.dpr}`);
   check('Cocora: selección atómica; el refresco diferido no muestra terreno ajeno',
     entered.mode === 'cocora' && entered.visible.join() === 'cocora' && entered.trailSampler && entered.bound === 110
-    && entered.far === 350 && entered.smallMesh !== smallBefore.smallMesh && entered.rough === nextRoughness
+    && entered.far === 6000 && entered.smallMesh !== smallBefore.smallMesh && entered.rough === nextRoughness
     && Math.abs(entered.x) < 0.08 && Math.abs(entered.z + 92) < 0.08 && entered.cameraDistance < 32,
     `mundos=${entered.visible} · límite=${entered.bound} · cámara=${entered.far} m · inicio=(${entered.x.toFixed(2)}, ${entered.z.toFixed(2)})`);
   const shift = async (mode) => {
@@ -1029,7 +1030,7 @@ await screenIs('driving');
   } finally { await page.keyboard.up('Space'); }
   await page.keyboard.down('w');
   try {
-    await page.waitForFunction((z) => window.__sim.vehicle.position.z > z + 6, entered.z, { timeout: 18000 });
+    await page.waitForFunction((z) => window.__sim.vehicle.position.z > z + 6, entered.z, { timeout: 120000 });
   } finally { await page.keyboard.up('w'); }
   const driven = await snap();
   const gatePaint = await page.evaluate(() => {
@@ -1113,7 +1114,7 @@ await screenIs('driving');
     await renderedFrame(page);
     const high = await snap();
     check('Cocora desktop: Baja and back to Alta mid-trial keep the run and rebuild the scenery (R16/R17/R18)',
-      low.trailScenery.reduced && !low.trailScenery.shafts && !low.shadows && low.trailGroup === before.trailGroup
+      low.trailScenery.reduced && low.trailScenery.blades < before.trailScenery.blades / 4 && !low.shadows && low.trailGroup === before.trailGroup
       && JSON.stringify(low.trial) === JSON.stringify(before.trial) && low.trailSampler && lowCalls <= 100
       && JSON.stringify(high.trailScenery) === JSON.stringify(before.trailScenery) && high.trailMeshes === before.trailMeshes && high.shadows,
       `instances ${before.trailScenery.instances} → ${low.trailScenery.instances}; draws=${lowCalls}`);

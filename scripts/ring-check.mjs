@@ -6,6 +6,7 @@
  * Entra al anillo desde el menú, verifica mundo/física/crono y guarda
  * capturas en .launch/.
  */
+import { GL_ARGS } from './check-gl.mjs';
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 
@@ -20,7 +21,7 @@ function check(name, ok, detail = '') {
 
 await mkdir(OUT, { recursive: true });
 const browser = await chromium.launch({
-  args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  args: GL_ARGS,
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];

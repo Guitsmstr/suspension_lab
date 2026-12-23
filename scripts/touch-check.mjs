@@ -1,4 +1,5 @@
 /** Sonda rápida de controles táctiles: escritorio oculto, móvil visible y conduce. */
+import { GL_ARGS } from './check-gl.mjs';
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -23,7 +24,7 @@ async function switchCar(page, id) {
 }
 
 const browser = await chromium.launch({
-  args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  args: GL_ARGS,
 });
 
 // --- 1. Escritorio: sin controles táctiles ni errores ---
@@ -317,9 +318,9 @@ const browser = await chromium.launch({
   const initialCalls = await renderedFrame(page);
   check('Cocora mobile: fog and reduced scenery active with the Jimny',
     await page.evaluate(() => window.__sim.carVisual.carId) === 'jimny' && visit.trailScenery?.reduced
-    && !visit.contours && !visit.trailScenery.shafts && visit.trailScenery.instances > 0 && visit.trailScenery.instances < 400
-    && visit.fog > legacy.fog && visit.fogColor !== legacy.fogColor,
-    `instances=${visit.trailScenery?.instances}; shafts=${visit.trailScenery?.shafts}; fog=${visit.fog}`);
+    && !visit.contours && visit.trailScenery.blades < 8000 && visit.trailScenery.instances > 0 && visit.trailScenery.instances < 1400
+    && visit.fog !== legacy.fog && visit.fogColor !== legacy.fogColor,
+    `instances=${visit.trailScenery?.instances}; blades=${visit.trailScenery?.blades}; fog=${visit.fog}`);
   check('móvil Cocora: calidad reducida, física aislada y prueba nueva',
     visit.dpr === 1.25 && legacy.dpr > visit.dpr && !visit.shadows && visit.trailSampler
     && visit.visible.join() === 'cocora' && visit.trial.resets === 0 && visit.trailMarkers === 7,

@@ -19,7 +19,7 @@ Sources: Poly Haven (CC0), credited in `public/assets/cocora/LICENSE.md`. Refere
 
 ## Performance (RNF-02)
 
-Prototype on the development PC, 1440 × 900 at 1×: median and p95 about 16.7 ms in Alta and Baja while driving; at most 131 draw calls in Alta and 90 in Baja; assets 4.4 MB. The display caps at 60 Hz, so spare headroom is unknown. Not measured: a slower PC, a phone, 2× pixel density. T6 measures GPU time and density 2×, and reduces blades first if needed. Only two uniforms are written per frame.
+Final figures are in `evidence.md`; Alta caps pixel density at 1.5 (D53). Prototype on the development PC, 1440 × 900 at 1×: median and p95 about 16.7 ms in Alta and Baja while driving; at most 131 draw calls in Alta and 90 in Baja; assets 4.4 MB. The display caps at 60 Hz, so spare headroom is unknown. Not measured: a slower PC, a phone, 2× pixel density. T6 measures GPU time and density 2×, and reduces blades first if needed. Only two uniforms are written per frame.
 
 ## Correctness (RNF-04)
 
