@@ -11,9 +11,9 @@
  * Ficheros: `public/sfx/` (generados por scripts/gen-sounds.mjs, ver
  * `manifest.json` para ganancias y frecuencia base de cada bucle).
  */
-import { buildSplash, splashLevel, type SplashRig } from './splash';
+import { WaterAudio, buildCeiling, type WaterLayer } from './water';
 import { CAR_ORDER, CARS, type CarId, type EngineAudioSpec, type EngineSynthSpec } from '../vehicle/cars';
-import type { Vehicle } from '../vehicle/vehicle';
+import type { TrailWheelSample, Vehicle } from '../vehicle/vehicle';
 
 const SFX_DIR = '/sfx';
 
@@ -70,7 +70,6 @@ const MIX = {
   wheelspin: 0.35,
   scrape: 0.4,
   wind: 0.5,
-  splash: 0.7,
   master: 0.9,
 };
 
@@ -269,8 +268,11 @@ export class GameAudio {
   private activeEngine: LoopName | null = null;
   /** Synth layer, built once by `ensureSynth()` (cold); null until needed / without a context. */
   private synth: SynthRig | null = null;
-  /** Water layer, built on the first wet wheel. */
-  private splash: SplashRig | null = null;
+  /** Stream and ford of the Cocora valley; null without an audio context. */
+  private water: WaterAudio | null = null;
+  private waterOn = false;
+  /** Output of the valley mix, built on the first visit. */
+  private ceiling: AudioNode | null = null;
   /** Cold per-spec cache of firing waves; the rig swaps wave on `setCar` only when it differs. */
   private readonly waves = new Map<EngineSynthSpec, PeriodicWave>();
   private activeWave: PeriodicWave | null = null;
@@ -313,6 +315,11 @@ export class GameAudio {
       this.master = this.ctx.createGain();
       this.master.gain.value = MIX.master;
       this.master.connect(this.ctx.destination);
+      this.water = new WaterAudio(this.ctx, this.master, async (name) => {
+        const buffer = await this.fetchDecode(name);
+        if (buffer) this.loadedAt.set(name, performance.now());
+        return buffer;
+      });
       try {
         this.volume = savedVolume(globalThis.localStorage?.getItem(VOLUME_KEY) ?? null) ?? this.volume;
       } catch {
@@ -329,7 +336,7 @@ export class GameAudio {
    * Cold-only: fetch+decode one layer, Opus primary with same-basename MP3
    * fallback. Returns null on any failure; never throws, never logs.
    */
-  private async fetchDecode(name: LoopName | OneShotName): Promise<AudioBuffer | null> {
+  private async fetchDecode(name: LoopName | OneShotName | WaterLayer): Promise<AudioBuffer | null> {
     const ctx = this.ctx;
     if (!ctx) return null;
     for (const ext of ['opus', 'mp3'] as const) {
@@ -392,6 +399,7 @@ export class GameAudio {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     this.deferredStartedFlag = true;
+    if (this.waterOn) void this.water?.enter();
     const pending: (LoopName | OneShotName)[] = [...ALL_LOOPS, ...ALL_ONESHOTS].filter(
       (name) => !this.buffers.has(name),
     );
@@ -489,9 +497,22 @@ export class GameAudio {
     }
   }
 
-  /** Cold: once per session, when a wheel first touches water. */
-  private ensureSplash(): void {
-    if (this.ctx && this.master) this.splash = buildSplash(this.ctx, this.master);
+  /** Cold (track change): water exists only in the valley, and loads after the first frame like the other layers (D12). */
+  setWater(on: boolean): void {
+    if (on === this.waterOn || !this.ctx || !this.master) return;
+    this.waterOn = on;
+    // Landings and engine alone already reach full scale. Water comes on top, so only here the output has a ceiling.
+    if (on) this.ceiling ??= buildCeiling(this.ctx, this.ctx.destination);
+    this.master.disconnect();
+    this.master.connect(on ? this.ceiling! : this.ctx.destination);
+    if (!on) this.water?.leave();
+    else if (this.deferredStartedFlag) void this.water?.enter();
+  }
+
+  /** Per frame, only in the valley. `ear` is the camera; `rightX`/`rightZ` its right on the ground. */
+  updateWater(dt: number, wheels: readonly Readonly<TrailWheelSample>[], ear: Readonly<{ x: number; y: number; z: number }>,
+    rightX: number, rightZ: number, paused: boolean): void {
+    this.water?.update(dt, wheels, ear, rightX, rightZ, !paused && !this.mutedFlag);
   }
 
   /** Cold (car switch): per-car wave and sub-order mix on the existing rig. */
@@ -736,14 +757,6 @@ export class GameAudio {
           this.setLoop('roll_grass_loop', rollMaster + MIX.roll * 0.6 * scrub, rate);
         }
       }
-    }
-
-    // ---- Water: wheels crossing the ford ----
-    const wet = paused ? 0 : splashLevel(vehicle.trailWheels);
-    if (wet > 0 && this.splash === null) this.ensureSplash();
-    if (this.splash !== null) {
-      this.splash.out.gain.setTargetAtTime(MIX.splash * wet, ctx.currentTime, wet > 0 ? 0.05 : 0.22);
-      this.splash.filter.frequency.setTargetAtTime(700 + 5200 * wet, ctx.currentTime, 0.08);
     }
 
     // ---- Scrape de bajos: rodado extremo ----

@@ -21,5 +21,12 @@ Los `ui_click` y `countdown_*` siguen siendo procedurales (`scripts/gen-sounds.m
 - **impact_heavy.wav** — toddcircle — "Deep thud punch" (mejor golpe) — [fuente](https://freesound.org/people/toddcircle/sounds/442344/) — [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 - **rollover.wav** — mokasza — "car crash" (recorte inicial) — [fuente](https://freesound.org/people/mokasza/sounds/810174/) — [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - **impact_extreme.wav** — qubodup — "Fast Collision" — [fuente](https://freesound.org/people/qubodup/sounds/332056/) — [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **water_brook_loop.wav** — DrTrumpet — "Bachlauf plätschert (Krumme Steyerling)" — [fuente](https://commons.wikimedia.org/wiki/File:2024-07-26_Molln_(Ober%C3%B6sterreich)_Bachlauf_pl%C3%A4tschert_(Krumme_Steyerling_bei_Piesslingerstra%C3%9Fe).wav) — [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **water_rapid_loop.wav** — Tiago CarvE — "Mountain Stream: Water Between Stones" — [fuente](https://archive.org/details/aporee_69234_80476) — [Dominio público (PDM 1.0)](https://creativecommons.org/publicdomain/mark/1.0/)
+- **water_slosh_loop.wav** — Tiago CarvE — "Neiva River: Crossing at Low Tide" — [fuente](https://archive.org/details/aporee_69458_80861) — [Dominio público (PDM 1.0)](https://creativecommons.org/publicdomain/mark/1.0/)
+- **water_wash_loop.wav** — Tiago CarvE — "Neiva River: Crossing at Low Tide" — [fuente](https://archive.org/details/aporee_69458_80861) — [Dominio público (PDM 1.0)](https://creativecommons.org/publicdomain/mark/1.0/)
+- **water_stones_loop.wav** — EverydayEldritch — "Running Stream with rocks splashing, rubbing, gravel, walking" — [fuente](https://archive.org/details/soundica-fs-610726-running-stream-with-rocks-splashing-rubbing-grav) — [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **water_splash.wav** — gradha — "Bathtub water splashes" — [fuente](https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg) — [Dominio público](https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg#Licensing)
+- **water_knock.wav** — EverydayEldritch — "Running Stream with rocks splashing, rubbing, gravel, walking" — [fuente](https://archive.org/details/soundica-fs-610726-running-stream-with-rocks-splashing-rubbing-grav) — [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 
 Licencias CC-BY exigen este crédito + enlace. CC0 no lo exige pero lo mantenemos por cortesía.

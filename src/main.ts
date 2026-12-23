@@ -571,6 +571,7 @@ async function boot(): Promise<void> {
       if (trackBadge) trackBadge.textContent = def.badge;
       panel.setTrackLabel(def.name);
       trialHud.select(isTrail);
+      audio.setWater(isTrail);
       if (id === COCORA_TRACK_ID) minimap.setRoute(cocora!.route, TRACKS.cocora.width);
       else {
         race.setTrack(TRACKS[id]);
@@ -855,6 +856,10 @@ async function boot(): Promise<void> {
         cocora!.effects.step(PHYSICS_DT, vehicle.trailWheels, 2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y));
       }
     };
+    const updateWaterSound = (dt: number, paused: boolean): void => {
+      const q = camera.quaternion;
+      audio.updateWater(dt, vehicle.trailWheels, camera.position, 1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.z - q.w * q.y), paused);
+    };
     const renderTrailEffects = (dt: number): void => {
       cocora!.animate(dt, vehicle.position.x, vehicle.position.z, vehicle.trailWheels);
       cocora!.effects.render();
@@ -1068,7 +1073,10 @@ async function boot(): Promise<void> {
         desktop?.update(dt, !paused, vehicle.telemetry.speedKph);
         audio.update(dt, vehicle, { paused });
 
-        if (inTrial) renderTrailEffects(dt);
+        if (inTrial) {
+          updateWaterSound(dt, paused);
+          renderTrailEffects(dt);
+        }
         renderer.render(scene, camera);
         if (inTrial) cocora!.countFrame(renderer.info.render.calls);
 

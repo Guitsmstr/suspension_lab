@@ -130,6 +130,11 @@ const REGIONS: Region[] = [
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.stability', pattern: /^  private stability\(/m },
   { file: 'src/vehicle/aids.ts', method: 'DriverAids.descentControl', pattern: /^  private descentControl\(/m },
   { file: 'src/audio/gameAudio.ts', method: 'GameAudio.update', pattern: /^  update\(/m },
+  { file: 'src/audio/gameAudio.ts', method: 'GameAudio.updateWater', pattern: /^  updateWater\(/m },
+  { file: 'src/audio/water.ts', method: 'WaterAudio.update', pattern: /^  update\(/m },
+  { file: 'src/audio/water.ts', method: 'wheelWaterInto', pattern: /^export function wheelWaterInto\(/m },
+  { file: 'src/audio/streamField.ts', method: 'streamEarsInto', pattern: /^export function streamEarsInto\(/m },
+  { file: 'src/main.ts', method: 'updateWaterSound', pattern: /^    const updateWaterSound = \(/m },
   { file: 'src/audio/gameAudio.ts', method: 'synthFrameInto', pattern: /^export function synthFrameInto\(/m },
   { file: 'src/audio/gameAudio.ts', method: 'loopMixOf', pattern: /^export function loopMixOf\(/m },
 ];

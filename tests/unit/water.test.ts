@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BufferAttribute } from 'three';
-import { splashLevel } from '../../src/audio/splash';
+import { streamEarsInto, type StreamEars } from '../../src/audio/streamField';
+import { softCeiling, wheelWaterInto, type WheelWater } from '../../src/audio/water';
 import type { TrailWheelSample } from '../../src/vehicle/vehicle';
 import { FordWater } from '../../src/world/cocora/fordWater';
-import { PATCHES, WATER_Y, routePoint } from '../../src/world/cocora/route';
+import { PATCHES, STREAM_X, WATER_Y, routePoint, streamLevel, streamZ } from '../../src/world/cocora/route';
 
 const wheel = (over: Partial<TrailWheelSample> = {}): TrailWheelSample => ({
   kind: 'shallowWater', x: 0, y: WATER_Y, z: 0, slipSpeed: 0, speed: 3, normalLoad: 3000, depth: 0.2, immersion: 0.2, ...over,
@@ -42,11 +43,59 @@ test('ford: still water stays flat, wheels raise bounded waves, and it calms dow
   }
 });
 
-test('splash: silent when dry or stopped, louder with speed and depth, capped at 1', () => {
-  assert.equal(splashLevel([wheel({ kind: 'mud' }), wheel({ immersion: 0 }), wheel({ speed: 0 })]), 0);
-  const slow = splashLevel([wheel({ speed: 1 })]);
-  const fast = splashLevel([wheel({ speed: 4 })]);
-  const shallow = splashLevel([wheel({ speed: 4, immersion: 0.05 })]);
-  assert.ok(slow > 0 && fast > slow && fast > shallow);
-  assert.equal(splashLevel(Array(4).fill(wheel({ speed: 20 }))), 1);
+const wheelWater = (...wheels: TrailWheelSample[]): WheelWater => wheelWaterInto(wheels, { slosh: 0, wash: 0, stones: 0, rolled: 0 });
+
+test('wheel water: silent when dry, airborne or stopped', () => {
+  const silent = wheelWater(wheel({ kind: 'mud' }), wheel({ kind: null }), wheel({ immersion: 0 }), wheel({ speed: 0 }));
+  assert.deepEqual(silent, { slosh: 0, wash: 0, stones: 0, rolled: 0 });
+});
+
+test('wheel water: a crawl laps, speed washes, depth and spin add, every level stays within 0..1', () => {
+  const crawl = wheelWater(...Array(4).fill(wheel({ speed: 5 / 3.6 })));
+  const pass = wheelWater(...Array(4).fill(wheel({ speed: 20 / 3.6 })));
+  assert.ok(crawl.slosh > 0.5 && crawl.wash < 0.05 && crawl.stones > 0.3, JSON.stringify(crawl));
+  assert.ok(pass.wash > 0.8 && pass.slosh < crawl.slosh && pass.stones > crawl.stones, JSON.stringify(pass));
+  assert.ok(wheelWater(wheel({ speed: 4 })).wash > wheelWater(wheel({ speed: 4, immersion: 0.05 })).wash);
+  assert.ok(wheelWater(wheel({ speed: 0, slipSpeed: 5 })).slosh > 0, 'a wheel spinning on the spot throws water');
+  const most = wheelWater(...Array(4).fill(wheel({ speed: 40, slipSpeed: 40, normalLoad: 20000 })));
+  assert.ok(most.slosh <= 1 && most.wash === 1 && most.stones === 1);
+});
+
+const ears = (x: number, y: number, z: number, rightX = -1, rightZ = 0): StreamEars =>
+  streamEarsInto(x, y, z, rightX, rightZ, { brookLeft: 0, brookRight: 0, rapidLeft: 0, rapidRight: 0, distance: 0 });
+const power = (e: StreamEars): number => e.brookLeft ** 2 + e.brookRight ** 2 + e.rapidLeft ** 2 + e.rapidRight ** 2;
+
+test('stream: grows without steps towards the water and is silent at the start of the valley', () => {
+  let before = 0;
+  for (let z = -92; z <= 22; z += 0.25) {
+    const level = Math.sqrt(power(ears(16.8, 1, z)));
+    assert.ok(level >= before - 1e-9 && level - before < 0.03, `z=${z}: ${before} -> ${level}`);
+    before = level;
+  }
+  assert.ok(before > 0.5 && before <= 1, `in the ford: ${before}`);
+  assert.equal(power(ears(0, 1, -92)), 0);
+});
+
+test('stream: distance matches the nearest water found by brute force', () => {
+  for (const [x, z] of [[16.8, 2], [-20, 40], [0, -30], [60, 25], [-50, 10]]) {
+    let nearest = Infinity;
+    for (let sx = STREAM_X[0]; sx <= STREAM_X[1]; sx += 0.05) nearest = Math.min(nearest, Math.hypot(sx - x, streamLevel(sx) - 2, streamZ(sx) - z));
+    assert.ok(Math.abs(ears(x, 2, z).distance - nearest) < 0.5, `${x},${z}`);
+  }
+});
+
+test('stream: sides follow the listener, and the steep ravine is louder and whiter than the flat', () => {
+  // West of the stream's end, all the water lies towards +x.
+  const facing = ears(-60, 5, 25, 1, 0), turned = ears(-60, 5, 25, -1, 0);
+  assert.ok(facing.rapidRight > 1.5 * facing.rapidLeft);
+  assert.ok(Math.abs(facing.rapidRight - turned.rapidLeft) < 1e-9 && Math.abs(facing.brookLeft - turned.brookRight) < 1e-9);
+  const above = (x: number): StreamEars => ears(x, streamLevel(x) + 2, streamZ(x) + 6);
+  const ravine = above(-30), flat = above(16.8);
+  assert.ok(power(ravine) > 1.5 * power(flat));
+  assert.ok(ravine.rapidLeft > ravine.brookLeft && flat.rapidLeft < flat.brookLeft);
+});
+
+test('output ceiling: untouched below the knee, never above full scale', () => {
+  for (const x of [0, 0.3, -0.8]) assert.equal(softCeiling(x), x);
+  for (const x of [0.9, 1.3, 4]) assert.ok(softCeiling(x) > 0.8 && softCeiling(x) <= 1 && softCeiling(-x) === -softCeiling(x));
 });
