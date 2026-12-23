@@ -61,6 +61,9 @@ export function pondShore(p: Pond, x: number, z: number): number {
   return Math.sqrt(dx * dx + dz * dz) - p.radius * (0.72 + 0.56 * valueNoise(x / 19 + p.x, z / 19));
 }
 
+/** How far the shore draws back at a place [0, 1]: there the shallows run dry between the stones. */
+export const shallows = (x: number, z: number): number => 0.7 * valueNoise(x * 0.31 + 5, z * 0.31) + 0.3 * valueNoise(x * 1.1, z * 1.1 + 8);
+
 /** The land with its beds, banks and ponds cut in. */
 export function cutWater(x: number, z: number, land: number): number {
   let h = land;
@@ -103,6 +106,24 @@ export function waterAt(x: number, z: number): number {
   if (hit.curve < 0) return -Infinity;
   const s = streams[hit.curve];
   return hit.distance < s.curve.value(s.half, hit.s) ? streamLevel(s, hit.s) : -Infinity;
+}
+
+/** How soaked the stones of a stream are [0, 1]: under water and a splash beyond its edge. */
+export function soaked(x: number, z: number): number {
+  index.nearest(x, z, hit);
+  if (hit.curve < 0) return 0;
+  const s = streams[hit.curve], half = s.curve.value(s.half, hit.s), falls = s.falls.some((f) => hit.s > f.s - 1 && hit.s < f.s + 7) ? 2.2 : 0;
+  return 0.95 * smooth(1 - (hit.distance + 1.2 * shallows(x, z) - 0.4 - half - falls) / (0.9 + falls));
+}
+
+/** Share of bare rock beside a fall [0, 1]: the water has washed the earth off it. */
+export function fallRock(x: number, z: number): number {
+  index.nearest(x, z, hit);
+  if (hit.curve < 0) return 0;
+  const s = streams[hit.curve], side = hit.distance - s.curve.value(s.half, hit.s) - 3.5 - 3 * valueNoise(x * 0.4, z * 0.4 + 3);
+  let near = 0;
+  for (const f of s.falls) near = Math.max(near, smooth((hit.s - f.s + 3) / 2) * smooth((f.s + 6 - hit.s) / 3));
+  return near * smooth(1 - side / 2);
 }
 
 /** Share of river stones on the ground [0, 1]: bed and cobble bars. */

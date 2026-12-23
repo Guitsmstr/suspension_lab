@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { groundMaterial, type GroundBody } from '../cocora/groundMaterial';
 import type { ShadeWindow } from '../cocora/shade';
 import { WORDS } from './groundGrid';
-import { UNPACK_GLSL, refresh } from './groundView';
+import { UNPACK_GLSL, WOODS_GLSL, refresh } from './groundView';
 import type { JobOwner, JobPool } from './jobPool';
 import type { Job } from './jobs';
 import { DRIVE_LENGTH } from './route';
@@ -24,7 +24,7 @@ export function lapDelta(a: number, b: number): number {
 }
 
 const STRIP: Omit<GroundBody, 'uniforms'> = {
-  key: 'strip', moor: true,
+  key: 'strip', moor: true, woods: WOODS_GLSL, faces: true, puddles: true,
   head: /* glsl */`attribute vec4 piece; uniform highp usampler2DArray pieces; varying vec2 vTrail; varying float vAlong;${UNPACK_GLSL}
 uvec4 rowAt(vec2 g) { return texelFetch(pieces, ivec3(g, piece.w), 0); }`,
   place: /* glsl */`
@@ -50,7 +50,7 @@ vec2 tn = tg.xy * 2. - 1.; wn = vec3(tn.x, sqrt(max(.05, 1. - dot(tn, tn))), tn.
 };
 
 const LAP: Omit<GroundBody, 'uniforms'> = {
-  key: 'ribbon', moor: true,
+  key: 'ribbon', moor: true, woods: WOODS_GLSL, faces: true, puddles: true,
   head: /* glsl */`attribute uvec4 where; attribute uvec3 what; uniform vec3 lapEye; uniform vec2 stripEnds;${UNPACK_GLSL}`,
   place: /* glsl */`
 vec3 gAt = vec3(uintBitsToFloat(where.x), uintBitsToFloat(where.y), uintBitsToFloat(where.z)), gUp = upFrom(bytesOf(what.x).xy);

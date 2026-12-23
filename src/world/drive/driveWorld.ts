@@ -61,7 +61,7 @@ export class DriveWorld {
   private readonly growth = new PlantsView(this.terrain, this.obstacles, this.anchor);
   private readonly groves = groveField();
   private readonly water = new WaterView(this.terrain);
-  private singles?: CardField;
+  private singles: readonly CardField[] = [];
   private impostors?: Impostors;
   private scans?: Scans;
   private renderer?: THREE.WebGLRenderer;
@@ -70,6 +70,7 @@ export class DriveWorld {
   private preparing = 0;
   /** False while a place is being prepared: the car's old place must not ask for pieces then. */
   private ready = false;
+  private gone = false;
   private readonly frustum = new THREE.Frustum();
   private readonly matrix = new THREE.Matrix4();
 
@@ -100,26 +101,29 @@ export class DriveWorld {
     disposeTree(this.detail);
     this.detail.clear();
     this.buildDetail();
-    if (this.scans) this.dress(this.scans);
+    if (this.scans) void this.dress(this.scans);
   }
 
   /** Shapes of the plants at this level, and the pictures of them for afar. */
-  private dress(scans: Scans): void {
-    const looks = buildLooks(this.isReduced, scans);
+  private async dress(scans: Scans): Promise<void> {
+    const level = this.isReduced, looks = buildLooks(level, scans);
     this.growth.setLooks(looks);
-    if (!this.renderer) return;
+    // The shapes ask for their textures: only then is there something to wait for, and to picture.
+    await texturesArrived();
+    if (!this.renderer || level !== this.isReduced || this.gone) return;
     this.impostors?.dispose();
     this.impostors = bakeImpostors(this.renderer, looks);
-    const singles = singleField(looks, this.impostors);
-    if (this.singles) {
-      this.singles.dispose();
-      this.singles.mesh.removeFromParent();
-      this.streams.splice(this.streams.indexOf(this.singles), 1);
+    for (const old of this.singles) {
+      old.dispose();
+      old.mesh.removeFromParent();
+      this.streams.splice(this.streams.indexOf(old), 1);
     }
-    this.singles = singles;
-    this.pool.own('singles', singles);
-    this.streams.push(singles);
-    this.group.add(singles.mesh);
+    this.singles = [singleField(looks, this.impostors), singleField(looks, this.impostors, true)];
+    for (const field of this.singles) {
+      this.pool.own(field.kind, field);
+      this.streams.push(field);
+      this.group.add(field.mesh);
+    }
   }
 
   private buildDetail(): void {
@@ -153,8 +157,8 @@ export class DriveWorld {
     const call = ++this.preparing;
     this.ready = false;
     if (!this.scans) {
-      const [scans] = await Promise.all([loadScans(), texturesArrived()]);
-      if (!this.scans) this.dress(this.scans = scans);
+      const scans = await loadScans();
+      if (!this.scans) await this.dress(this.scans = scans);
     }
     this.locate(x, z);
     if (call === this.preparing) this.growth.stream(x, z, true);
@@ -181,7 +185,7 @@ export class DriveWorld {
     this.water.update(x, z);
     this.growth.update(x, z, this.frustum);
     this.groves.update(x, z, this.frustum);
-    this.singles?.update(x, z, this.frustum);
+    for (const field of this.singles) field.update(x, z, this.frustum);
   }
 
   animate(dt: number, x: number, z: number, _speed: number, wheels: readonly Readonly<TrailWheelSample>[], camera: THREE.Camera): void {
@@ -208,6 +212,7 @@ export class DriveWorld {
   }
 
   dispose(): void {
+    this.gone = true;
     this.pool.dispose();
     this.ground.dispose();
     this.trail.dispose();
@@ -216,7 +221,7 @@ export class DriveWorld {
     this.growth.dispose();
     this.groves.dispose();
     this.water.dispose();
-    this.singles?.dispose();
+    for (const field of this.singles) field.dispose();
     this.impostors?.dispose();
     disposeTree(this.detail);
     this.group.removeFromParent();

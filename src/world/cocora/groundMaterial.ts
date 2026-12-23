@@ -33,14 +33,55 @@ export interface GroundBody {
   readonly refine?: string;
   /** Vertex stage: statements that may move `gl_Position.z`. */
   readonly depth?: string;
+  /** Fragment stage: gives `forest` in [0,1] from `vExtra.y`, when trees stand on most of it. */
+  readonly woods?: string;
   /** The high moor grows here: its share comes in `vExtra.w`. */
   readonly moor?: boolean;
+  /** Steep cuts and rock faces are textured from the side, with layers, roots and moss. */
+  readonly faces?: boolean;
+  /** Water stands in the wettest places: brown, smooth, and with the banks in its mirror. */
+  readonly puddles?: boolean;
 }
 const PLAIN: GroundBody = {
   key: 'plain', uniforms: {}, head: 'attribute vec4 splat, extra;', place: 'vec3 gAt = position, gUp = normal; vSplat = splat; vExtra = extra;',
 };
 
+/** One layer seen along a steep face: both sides are read only where the face turns. */
+const FACE_GLSL = /* glsl */`
+vec3 onFace(sampler2DArray maps, float k, float scale, float side, vec3 dx, vec3 dy) {
+  vec3 at = (vW + groundAnchor) * scale, c = vec3(0.); dx *= scale; dy *= scale;
+  if (side < 1.) c += textureGrad(maps, vec3(at.x, -at.y, k), vec2(dx.x, -dx.y), vec2(dy.x, -dy.y)).rgb * (1. - side);
+  if (side > 0.) c += textureGrad(maps, vec3(at.z, -at.y, k), vec2(dx.z, -dx.y), vec2(dy.z, -dy.y)).rgb * side;
+  return c;
+}`;
 const [CLAY, STONES, PEBBLES, ROCK, PASTURE, CANOPY] = GROUND_LAYERS.map((_, i) => `${i}.`);
+
+const FACES = /* glsl */`
+        float face = smoothstep(.15, .25, steep + (n1.g - .5) * .06) * (1. - forest) * (1. - tree) * (1. - smoothstep(160., 320., dist)), lift = 0.;
+        if (face > .01) {
+          float side = smoothstep(-.12, .12, abs(wn.x) - abs(wn.z) + (n1.r - .5) * .25), y = vW.y;
+          vec2 at = vec2(mix(p.x, p.y, side), y);
+          vec3 ex = dFdx(vW), ey = dFdy(vW);
+          float rocky = smoothstep(.15, .6, w.w + w.z), k = rocky > .5 ? ${ROCK} : ${CLAY}, scale = rocky > .5 ? .30 : .42;
+          vec3 c = onFace(layerC, k, scale, side, ex, ey), t = onFace(layerN, k, scale, side, ex, ey) * 2. - 1.;
+          // Layers of the ground, warped and worn; rain has cut rills down through them.
+          float warp = n0.r * 3.4 + n1.b * .7;
+          vec4 bands = textureLod(airNoise, vec2(at.y * .23 + warp * .35, at.x * .011), 1.), rills = texture2D(airNoise, vec2(at.x * .38 + bands.b * .05, at.y * .055));
+          float rill = smoothstep(.52, .74, rills.r), root = smoothstep(.011, .003, abs(rills.g - .5 + (rills.b - .5) * .12)) * smoothstep(.44, .60, n1.g) * (1. - rocky);
+          vec3 tone = mix(mix(vec3(.36, .36, .33), vec3(.80, .86, .78), smoothstep(.30, .70, bands.r)), vec3(.40, .42, .38) * (.75 + .6 * bands.r), rocky);
+          float grit = dot(c, vec3(.8)) - .5;
+          c *= tone * (1. - .48 * rill) * mix(1.35, 1., rocky);
+          c = mix(c, vec3(.075, .048, .028), root * .8 * near);
+          // Moss and small ferns hold on where it stays damp, more of them towards the top.
+          float moss = smoothstep(.47, .57, rills.a * .12 + n1.r * .34 + n1.b * .22 + bands.g * .30 + .30 * clamp(grit, -.5, .15) + .16 * wet + mix(.34, -.05, smoothstep(.20, .42, steep)));
+          if (moss > .01) {
+            float blades = dot(onFace(layerC, ${PASTURE}, .28, side, ex, ey), vec3(13.));
+            c = mix(c, pastureTint(p) * mix(.55, 1., 1. - smoothstep(.22, .40, steep)) * (.28 + .72 * blades), moss * .92);
+          }
+          col = mix(col, c, face);
+          nrm = mix(nrm, (mix(vec2(t.x, 0.), vec2(0., t.x), side) * 1.3 + wn.xz * (rill - .3) * -.5) * near, face);
+          lift = -t.y * .8 * face * near;
+        }`;
 
 const layer = (k: string, w: string, scale: string, tint: string, gain: string): string => /* glsl */`if (${w} > .004) {
           vec3 c = textureGrad(layerC, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).rgb, t = textureGrad(layerN, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).xyz * 2. - 1.;
@@ -95,6 +136,7 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         varying vec4 vSplat, vExtra, vAir; varying vec3 vW, vWN;
         uniform sampler2DArray layerC, layerN; uniform sampler2D barkC, ledges, slopes; flat varying vec3 groundAnchor; ${body.fragmentHead ?? ''}
         ${AIR_GLSL} ${SHADE_GLSL} ${PASTURE_GLSL} ${body.moor ? MOOR_GLSL : ''} ${FAR_WOOD_GLSL}
+        ${body.faces ? FACE_GLSL : ''}
         // Turns the second copy of a tile; n * TURN turns its normals back.
         const mat2 TURN = mat2(.8, .6, -.6, .8);
         vec3 gN, gShade; float gRough;`)
@@ -114,11 +156,12 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         float relief = smoothstep(60., 260., dist) * (1. - .85 * smoothstep(500., 1100., dist));
         vec2 slope = (fold.xy * vec2(.75, -.75) * away + (fine.xy * vec2(.5, -.5)) * TURN * (.25 * near + .75 * relief)) * smoothstep(.01, .10, steep);
         float gully = (fold.z * away + fine.z * .6 * max(near, relief)) * smoothstep(.01, .08, steep);
-        float forest = smoothstep(.30, .62, vExtra.y + (n1.r - .5) * .35 + gully * .9 * smoothstep(.04, .3, vExtra.y + away * .22) * (1. - .85 * smoothstep(.6, 1., vExtra.y)));
+        float forest; ${body.woods ?? 'forest = smoothstep(.30, .62, vExtra.y + (n1.r - .5) * .35 + gully * .9 * smoothstep(.04, .3, vExtra.y + away * .22) * (1. - .85 * smoothstep(.6, 1., vExtra.y)));'}
 
         // Crowns are only seen from afar; close by this is the floor under them.
         float under = forest * (1. - smoothstep(55., 150., dist)); forest -= under;
         float bank = smoothstep(.17, .30, steep + (n1.b - .5) * .12) * smoothstep(0., .25, 1. - dot(w, vec4(1.))) * (1. - smoothstep(60., 160., dist));
+        ${body.faces ? 'bank *= smoothstep(.42, .62, n0.g * .55 + n1.r * .45);' : ''}
         w.x += bank * .55 * (1. - forest);
         float grass = max(0., 1. - dot(w, vec4(1.)));
         vec3 col = vec3(0.); vec2 nrm = vec2(0.); float sum = 0.;
@@ -185,10 +228,13 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
           float k = grass * (.3 + grass); col += g * k; nrm += t * k; sum += k;
         }
         sum = max(sum, 1e-4); col /= sum; nrm /= sum;
+        ${body.faces ? FACES : 'const float lift = 0.;'}
         if (tree > .01) col = mix(col, texture2D(barkC, vec2(p.y * .8, p.x * .55)).rgb * vec3(.42, .30, .20), tree);
-        gRough = mix(.96, .42, smoothstep(.25, .95, wet + (n1.b - .5) * .35));
+        gRough = mix(.96, .42, smoothstep(.25, .95, wet + (n1.b - .5) * .35)${body.faces ? ' * (1. - .62 * max(w.z, w.w))' : ''});
+        ${body.puddles ? `float puddle = smoothstep(.72, .90, wet + (n1.b - .5) * .12) * (1. - max(w.z, w.w)) * (1. - smoothstep(.02, .06, steep));
+        col = mix(col, vec3(.235, .150, .085), puddle * .8); nrm *= 1. - puddle; gRough = mix(gRough, .10, puddle);` : ''}
         diffuseColor.rgb = col * mix(1., .52, wet) * (.84 + .32 * n1.r);
-        gN = normalize(wn + vec3(nrm.x, 0., nrm.y) + vec3(slope.x, 0., slope.y));`)
+        gN = normalize(wn + vec3(nrm.x, lift, nrm.y) + vec3(slope.x, 0., slope.y));`)
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${DRY_LIGHT}`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.)).xyz);')
@@ -198,7 +244,7 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
       // The environment map only matters where the ground is wet enough to mirror it.
       .replace('#include <lights_fragment_maps>', /* glsl */`
         irradiance += skyLight(gN.y);
-        if (gRough < .9) radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness) * smoothstep(.9, .6, gRough);`)
+        if (gRough < .9) radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness) * smoothstep(.9, .6, gRough)${body.puddles ? '\n          * mix(vec3(.16, .19, .10), vec3(1.), smoothstep(.14, .55, transformNormalByInverseViewMatrix(reflect(-geometryViewDir, geometryNormal), viewMatrix).y))' : ''};`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         reflectedLight.indirectDiffuse *= gShade.y; reflectedLight.indirectSpecular *= gShade.y * smoothstep(.93, .6, gRough);`)
       .replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vAir.rgb, vAir.a);');

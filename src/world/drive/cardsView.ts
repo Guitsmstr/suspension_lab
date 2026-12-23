@@ -8,11 +8,13 @@ import type { JobOwner, JobPool } from './jobPool';
 import type { Job, JobKind } from './jobs';
 import { DISSOLVE, type Look } from './looks';
 import { SPECIES } from './species';
-import { CARD_SPECIES, CARD_WORDS, GROVES, MOST_CARDS, SINGLES } from './woods';
+import { CARD_SPECIES, CARD_WORDS, GROVES, KEPT_FAR, MOST_GROVES, MOST_PALMS, MOST_SINGLES, PALMS, SINGLES } from './woods';
 
 const NONE = 0x7fffffff;
 /** Single trees reach this far, and thin out from the first distance on [m]. */
 const SINGLE_REACH = 640, THIN = 260;
+/** Palms stand high over everything and are drawn on to here [m]. */
+const PALM_REACH = 1500;
 /** Groves take over between the first two and end at the third [m]. */
 const GROVE_FROM = 430, GROVE_FULL = 640, GROVE_REACH = 2700;
 
@@ -33,14 +35,14 @@ class CardField implements JobOwner {
   private readonly order: number[] = [];
   private readonly squares: number;
 
-  constructor(private readonly kind: JobKind, private readonly side: number, private readonly from: number, private readonly reach: number,
-    private readonly tall: number, geometry: THREE.InstancedBufferGeometry, material: (data: THREE.Texture) => THREE.Material, most: number) {
+  constructor(readonly kind: JobKind, private readonly side: number, private readonly from: number, private readonly reach: number,
+    private readonly holds: number, private readonly tall: number, geometry: THREE.InstancedBufferGeometry, material: (data: THREE.Texture) => THREE.Material, most: number) {
     const squares = this.squares = 2 * Math.ceil(reach / side) + 2, slots = squares * squares;
     this.held = new Int32Array(slots * 2).fill(NONE);
     this.counts = new Int32Array(slots).fill(-1);
     this.low = new Float32Array(slots);
     this.high = new Float32Array(slots);
-    this.data = new THREE.DataTexture(new Float32Array(slots * MOST_CARDS * CARD_WORDS), MOST_CARDS * CARD_WORDS / 4, slots, THREE.RGBAFormat, THREE.FloatType);
+    this.data = new THREE.DataTexture(new Float32Array(slots * holds * CARD_WORDS), holds * CARD_WORDS / 4, slots, THREE.RGBAFormat, THREE.FloatType);
     this.data.needsUpdate = true;
     this.refs = new THREE.InstancedBufferAttribute(new Uint32Array(most), 1).setUsage(THREE.DynamicDrawUsage);
     this.refs.gpuType = THREE.IntType;
@@ -83,7 +85,7 @@ class CardField implements JobOwner {
   }
 
   finish({ a, b, buffers }: Readonly<Job>): void {
-    const slot = this.slot(a, b), from = new Float32Array(buffers[0]), count = new Uint32Array(buffers[1])[0], row = MOST_CARDS * CARD_WORDS;
+    const slot = this.slot(a, b), from = new Float32Array(buffers[0]), count = new Uint32Array(buffers[1])[0], row = this.holds * CARD_WORDS;
     if (this.held[slot * 2] !== a || this.held[slot * 2 + 1] !== b) return;
     let low = Infinity, high = -Infinity;
     for (let k = 0; k < count; k++) {
@@ -109,13 +111,13 @@ class CardField implements JobOwner {
       if (fx * fx + fz * fz < from * from) continue;
       box.min.set(i * side - 8, this.low[slot], j * side - 8);
       box.max.set((i + 1) * side + 8, this.high[slot], (j + 1) * side + 8);
-      if (frustum.intersectsBox(box)) order.push(this.distance(i, j, x, z) * 4096 + slot);
+      if (frustum.intersectsBox(box)) order.push(Math.floor(this.distance(i, j, x, z)) * 4096 + slot);
     }
     order.sort(ascending);
     let count = 0;
     for (const code of order) {
-      const slot = code % 4096 | 0;
-      for (let k = 0; k < this.counts[slot] && count < refs.length; k++) refs[count++] = slot * MOST_CARDS + k;
+      const slot = code % 4096;
+      for (let k = 0; k < this.counts[slot] && count < refs.length; k++) refs[count++] = slot * this.holds + k;
     }
     this.mesh.geometry.instanceCount = count;
     this.mesh.visible = count > 0;
@@ -132,25 +134,30 @@ class CardField implements JobOwner {
 }
 const ascending = (a: number, b: number): number => a - b;
 
-const READ = /* glsl */`
-ivec2 cardAt = ivec2(int(ref % ${MOST_CARDS}u) * 2, int(ref / ${MOST_CARDS}u));
+const read = (holds: number): string => /* glsl */`
+ivec2 cardAt = ivec2(int(ref % ${holds}u) * 2, int(ref / ${holds}u));
 vec4 cardA = texelFetch(cards, cardAt, 0), cardB = texelFetch(cards, cardAt + ivec2(1, 0), 0);`;
 
 /** Whole groves, as in the trial's valley: they grow out of the slope where the single trees thin out. */
 export function groveField(): CardField {
-  return new CardField('groves', GROVES, GROVE_FROM, GROVE_REACH, 20, cardGeometry(), (data) => billboardMaterial({
+  return new CardField('groves', GROVES, GROVE_FROM, GROVE_REACH, MOST_GROVES, 20, cardGeometry(), (data) => billboardMaterial({
     key: '-drive', head: 'attribute uint ref; uniform highp sampler2D cards; uniform vec2 cardEye;', uniforms: { cards: { value: data }, cardEye: CARD_EYE },
-    fetch: `${READ}
+    fetch: `${read(MOST_GROVES)}
       vec4 at = cardA; vec3 look = cardB.xyz; float off = distance(at.xz, cardEye);
-      at.w *= smoothstep(${GROVE_FROM}., ${GROVE_FULL}., off + cardB.w * 90. - 45.) * smoothstep(${GROVE_REACH}., ${GROVE_REACH - 300}., off);`,
-  }), 14000);
+      // Across the valley fewer and larger crowns make the same wood.
+      float sparse = smoothstep(900., 1700., off);
+      at.w *= smoothstep(${GROVE_FROM}., ${GROVE_FULL}., off + cardB.w * 90. - 45.) * smoothstep(${GROVE_REACH}., ${GROVE_REACH - 300}., off) * mix(1., cardB.w < .55 ? 1.35 : 0., sparse);`,
+    // The foot of a crown stands in the shade of the wood below it.
+    tone: 'vTint *= .42 + .66 * position.y;',
+  }), 34000);
 }
 
 /** The car's place, as the cards see it. */
 export const CARD_EYE = { value: new THREE.Vector2() };
 
-/** Every tree beyond the 3D ones on its own card. */
-export function singleField(looks: readonly Look[], impostors: Impostors): CardField {
+/** Every tree beyond the 3D ones on its own card; `far` has the palms beyond those. */
+export function singleField(looks: readonly Look[], impostors: Impostors, far = false): CardField {
+  const holds = far ? MOST_PALMS : MOST_SINGLES;
   const geometry = cardGeometry(), rows = CARD_SPECIES.map((s) => looks.findIndex((l) => l.species.includes(SPECIES[s].id)));
   // The second quad is the trunk of a palm; other trees fold it away.
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([-.5, 0, 0, .5, 0, 0, .5, 1, 0, -.5, 1, 0, -.5, 0, 1, .5, 0, 1, .5, 1, 1, -.5, 1, 1], 3));
@@ -159,7 +166,7 @@ export function singleField(looks: readonly Look[], impostors: Impostors): CardF
   const frames = rows.map((r) => { const c = looks[r].card!; return new THREE.Vector4(c.width, c.height, c.low, c.crown ? 1 : 0); });
   const from = rows.map((r) => new THREE.Vector2(looks[r].lods[looks[r].lods.length - 1].to - DISSOLVE / 2, r));
   const uniforms = { cardFrames: { value: frames }, cardFrom: { value: from }, cardEye: CARD_EYE, cardC: { value: impostors.colour }, cardN: { value: impostors.normal }, barkC: { value: cocoraTexture('bark_c') } };
-  return new CardField('singles', SINGLES, Math.min(...from.map((f) => f.x)), SINGLE_REACH, 44, geometry, (data) => {
+  return new CardField(far ? 'palms' : 'singles', far ? PALMS : SINGLES, far ? SINGLE_REACH - 60 : Math.min(...from.map((f) => f.x)), far ? PALM_REACH : SINGLE_REACH, holds, 60, geometry, (data) => {
     const material = new THREE.MeshLambertMaterial();
     material.onBeforeCompile = (s) => {
       addAir(s);
@@ -169,24 +176,24 @@ export function singleField(looks: readonly Look[], impostors: Impostors): CardF
         .replace('#include <common>', /* glsl */`#include <common>
           attribute uint ref; uniform highp sampler2D cards; uniform vec2 cardEye; uniform vec4 cardFrames[${rows.length}]; uniform vec2 cardFrom[${rows.length}];
           varying vec3 vCard, vTint, vRight, vFace; varying float vIn;${FAR_WOOD_GLSL}`)
-        .replace('#include <begin_vertex>', /* glsl */`${READ}
+        .replace('#include <begin_vertex>', /* glsl */`${read(holds)}
           int row = int(cardB.x); vec4 frame = cardFrames[row]; vec2 begins = cardFrom[row];
           float off = distance(cardA.xz, cardEye), crown = frame.w;
           // Far away fewer and larger trees make the same wood.
-          float thin = mix(1., .42, smoothstep(${THIN}., ${SINGLE_REACH - 60}., off)), kept = crown > 0. ? 1. : step(cardB.w, thin);
-          kept *= smoothstep(${SINGLE_REACH}., ${SINGLE_REACH - 90}., off + cardB.w * 60.) * step(begins.x, off);
-          float grown = kept * mix(1., crown > 0. ? 1. : 1.28, smoothstep(${THIN}., ${SINGLE_REACH - 60}., off));
+          float kept = step(cardB.w, mix(1., ${KEPT_FAR}, smoothstep(${THIN}., ${SINGLE_REACH - 60}., off))), last = off + cardB.w * 60.;
+          kept *= ${far ? `step(${SINGLE_REACH}., last) * smoothstep(${PALM_REACH}., ${PALM_REACH - 200}., last)` : `(crown > 0. ? step(last, ${SINGLE_REACH}.) : smoothstep(${SINGLE_REACH}., ${SINGLE_REACH - 90}., last)) * step(begins.x, off)`};
+          float grown = kept * mix(1., 1.28, smoothstep(${THIN}., ${SINGLE_REACH - 60}., off));
           vIn = (off - begins.x) / ${DISSOLVE}.;
           vec2 eye = normalize(cameraPosition.xz - cardA.xz);
           vRight = vec3(eye.y, 0., -eye.x); vFace = vec3(eye.x, 0., eye.y);
           vec3 transformed = cardA.xyz; bool trunk = position.z > .5;
-          if (trunk) transformed += (vRight * position.x * .38 * cardB.z + vec3(0., position.y * cardA.w - .3, 0.)) * crown * kept;
+          if (trunk) transformed += (vRight * position.x * max(.38 * cardB.z, off * .00085) + vec3(0., position.y * cardA.w - .3, 0.)) * crown * kept;
           else transformed += (vRight * position.x * frame.x * cardB.z + vec3(0., crown * cardA.w + (frame.z + position.y * frame.y) * (crown > 0. ? cardB.z : cardA.w), 0.)) * grown;
           transformed.xz += vec2(-.78, .62) * (trunk ? 0. : .05 + .10 * position.y) * (gustAt(cardA.xz) + .4 * sin(airTime * 1.7 + cardA.x));
           float turn = floor((atan(eye.x, eye.y) / 6.28318 - fract(cardB.x)) * ${SIDES}. + .5);
           vCard = trunk ? vec3(position.x + .5, position.y * cardA.w * .5, 1.) : vec3((mod(turn, ${SIDES}.) + position.x + .5) / ${SIDES}., (begins.y + position.y) / ${impostors.rows}., 0.);
           uint tone = uint(cardB.y);
-          vTint = (trunk ? vec3(.46, .49, .50) : vec3(uvec3(tone, tone >> 8, tone >> 16) & 255u) / 255.) * farWood(off);`);
+          vTint = trunk ? vec3(.46, .49, .50) * mix(1., 1.5, smoothstep(200., 800., off)) : vec3(uvec3(tone, tone >> 8, tone >> 16) & 255u) / 255. * mix(vec3(1.), farWood(off), crown > 0. ? .25 : 1.) * (crown > 0. ? mix(vec3(1.), vec3(1.5, 1.45, 1.1), smoothstep(120., 600., off)) : vec3(1.));`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vCard, vTint, vRight, vFace; varying float vIn; uniform sampler2D cardC, cardN, barkC;${DITHER_GLSL}`)
         // The trunk repeats its bark, the crown reads the pictures.
@@ -203,7 +210,7 @@ export function singleField(looks: readonly Look[], impostors: Impostors): CardF
           vec3 normal = normalize((viewMatrix * vec4(vRight * b.x + vec3(0., b.y, 0.) + vFace * b.z, 0.)).xyz), nonPerturbedNormal = normal;`)
         .replace('#include <normal_fragment_begin>', '');
     };
-    material.customProgramCacheKey = () => `drive-cards-${rows.length}`;
+    material.customProgramCacheKey = () => `drive-cards-${rows.length}-${far}`;
     return material;
   }, 26000);
 }

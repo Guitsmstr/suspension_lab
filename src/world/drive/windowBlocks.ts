@@ -30,6 +30,13 @@ export function buildPlants(terrain: DriveTerrain, bx: number, bz: number, out: 
     out[k + 2] = edge < 0 ? 0.35 : 0.55 + 0.9 * valueNoise(x / 6, z / 6) ** 2 + 0.55 * smooth(1 - Math.abs(edge - 1.3) / 1.2);
     out[k + 3] = soil.forest - soil.moor;
   }
+  // Blades do not stand on a bare face, but hang long over its edge.
+  for (let j = 0, k = 0; j < PLANT_TEXELS; j++) for (let i = 0; i < PLANT_TEXELS; i++, k += 4) {
+    const a = i < PLANT_TEXELS - 1 ? 4 : -4, b = (j < PLANT_TEXELS - 1 ? 4 : -4) * PLANT_TEXELS;
+    const steep = Math.hypot(out[k + a] - out[k], out[k + b] - out[k]) / cell;
+    out[k + 1] *= 1 - smooth((steep - 0.78) / 0.25);
+    out[k + 2] += 0.6 * smooth((steep - 0.45) / 0.3);
+  }
 }
 
 /** Shadow casters of the cells made last, so blocks side by side share them. */
