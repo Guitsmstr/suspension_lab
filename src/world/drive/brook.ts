@@ -3,7 +3,7 @@ import type { Occluder } from '../cocora/shadePainter';
 import type { Stream } from './contract';
 import { newHit } from './curve';
 import type { DriveTerrain } from './terrain';
-import { FALL_RUN, pondShore, ponds, streamLevel, streams } from './water';
+import { FALL_RUN, pondShore, ponds, shallows, streamLevel, streams } from './water';
 
 /** Running water as ribbons along the streams, in reaches of `REACH` metres, and the still water of the ponds. */
 
@@ -20,6 +20,8 @@ export const reaches: readonly { readonly stream: number; readonly from: number 
 const at = { x: 0, z: 0, yaw: 0 }, hit = newHit();
 /** The surface reaches this far into the bank, where the ground hides its edge [m]. */
 const OVER = 0.55;
+/** A fall flies this far clear of the rock [m]. */
+const LEAP = 0.6;
 /** Rows drawn close together where the water drops: from this far above the lip to this far below the foot [m]. */
 const LIP = 0.8, FOOT = 1.6;
 
@@ -48,24 +50,25 @@ function vertex(terrain: DriveTerrain, stream: Stream, s: number, w: number, out
   curve.point(s, 0, at);
   const fx = Math.sin(at.yaw), fz = Math.cos(at.yaw), x = at.x + w * fz, z = at.z - w * fx;
   const rim = Math.max(0, 1 - (w / (half + OVER)) ** 2);
-  let fall = 0, boil = 0, y = streamLevel(stream, s);
+  const y = streamLevel(stream, s);
+  let fall = 0, boil = 0, leap = 0;
   for (const f of stream.falls) {
     const d = s - f.s;
     if (d < -3 || d > 14) continue;
     fall = Math.max(fall, smooth(d / 0.35) * smooth((FALL_RUN + 0.1 - d) / 0.35));
     boil = Math.max(boil, d > 0 ? smooth((6 + 0.5 * f.drop - (d - FALL_RUN)) / 6) : 0.4 * smooth((d + 2) / 2));
     // The sheet breaks into tongues that stand off the rock.
-    if (d > 0 && d < FALL_RUN) y += 0.35 * valueNoise(w * 1.9 + f.s, 3) * smooth(d / 0.3) * smooth((FALL_RUN - d) / 0.5);
+    if (d > 0 && d < FALL_RUN + 1.5) leap = LEAP * (0.6 + 0.8 * valueNoise(w * 1.3 + f.s, 3)) * smooth(d / 0.5) * smooth((FALL_RUN + 1.5 - d) / 1.3);
   }
   const ends = Math.min(1, s / 6, (curve.length - s) / 6), rough = smooth(slope * 7);
-  out[v] = x;
+  out[v] = x + fx * leap;
   out[v + 1] = y;
-  out[v + 2] = z;
+  out[v + 2] = z + fz * leap;
   out[v + 3] = s;
   out[v + 4] = w;
   out[v + 5] = fx;
   out[v + 6] = fz;
-  out[v + 7] = Math.max(fall * 0.4 * smooth(rim * 3), bed ? y - terrain.heightAt(x, z) : stream.depth * rim) * ends;
+  out[v + 7] = Math.max(fall * 0.4 * smooth(rim * 3), bed ? y - terrain.heightAt(x, z) - 0.10 * smooth((shallows(x, z) - 0.35) / 0.4) * smooth(1.5 - 2 * rim) : stream.depth * rim) * ends;
   out[v + 8] = Math.max(Math.min(0.8, 0.06 + rough * (0.25 + 0.65 * valueNoise(s * 0.45, w * 0.35 + 21))), 0.95 * boil, fall);
   out[v + 9] = (0.55 + 2.4 * Math.sqrt(slope)) * (0.45 + 0.55 * rim) * (1 + 1.6 * fall);
   out[v + 10] = fall;

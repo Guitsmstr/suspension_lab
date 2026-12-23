@@ -3,6 +3,7 @@ import { waterMaterial } from '../cocora/water';
 import { buildPonds, COLUMNS, FAR_COLUMNS, REACH, reaches, RINGS, ROWS, SPOKES, WATER_WORDS, farRows } from './brook';
 import type { JobOwner, JobPool } from './jobPool';
 import type { Job } from './jobs';
+import { buildSpray } from './spray';
 import type { DriveTerrain } from './terrain';
 import { ponds, streams } from './water';
 
@@ -15,8 +16,8 @@ const VERTICES = (ROWS + 1) * (COLUMNS + 1);
 /** Water all along the drive: full reaches around the car, light ribbons for the streams in the distance, and ponds. */
 export class WaterView implements JobOwner {
   readonly group = new THREE.Group();
-  private readonly material = waterMaterial({ part: 'near', from: FADE[0], to: FADE[1] });
-  private readonly afar = waterMaterial({ part: 'far', from: FADE[0], to: FADE[1] });
+  private readonly material = waterMaterial({ part: 'near', from: FADE[0], to: FADE[1], banks: true });
+  private readonly afar = waterMaterial({ part: 'far', from: FADE[0], to: FADE[1], banks: true });
   private readonly buffer: THREE.InterleavedBuffer;
   /** Reach in each slot, or -1. */
   private readonly held = new Int32Array(HELD).fill(-1);
@@ -36,6 +37,7 @@ export class WaterView implements JobOwner {
     const index: number[] = [];
     for (let slot = 0; slot < HELD; slot++) grid(ROWS, COLUMNS, slot * VERTICES, index);
     this.add('drive-streams', this.buffer, index);
+    this.group.add(buildSpray());
     const still = new Float32Array(ponds.length * (RINGS + 1) * (SPOKES + 1) * WATER_WORDS), rings: number[] = [];
     buildPonds(terrain, still);
     ponds.forEach((_, k) => grid(RINGS, SPOKES, k * (RINGS + 1) * (SPOKES + 1), rings));

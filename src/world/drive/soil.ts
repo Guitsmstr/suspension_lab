@@ -6,7 +6,7 @@ import { newHit } from './curve';
 import { featureSoil, featureTracks, type FeatureSoil } from './features';
 import { biomeAt } from './land';
 import { DRIVE_LENGTH, trailHalfWidth, trailIndex, wrapDistance, WIDEST_HALF } from './route';
-import { stonesAt, waterAt } from './water';
+import { fallRock, soaked, stonesAt } from './water';
 
 /**
  * What covers the ground of the drive: one mix for the ground that is seen,
@@ -41,15 +41,14 @@ function look(key: 'stones' | 'wet' | 'crown', s: number): number {
 
 /** Natural ground away from the trail. */
 export function landSoil(x: number, z: number, b: Readonly<Biome>, out: DriveSoil): void {
-  const water = b.stones > 0 && waterAt(x, z) > -Infinity;
   out.pebbles = b.stones;
-  out.rock = b.rock;
+  out.rock = Math.max(b.rock, fallRock(x, z) * (1 - b.stones));
   // Peat shows between the tussocks, and earth where cattle gather on the damp floor.
   const bare = smooth((valueNoise(x / 7 + 40, z / 7) - 0.62) / 0.16);
-  out.clay = (0.55 * b.moor * bare + 0.35 * b.pasture * b.wet * bare) * (1 - b.stones) * (1 - b.rock);
+  out.clay = (0.55 * b.moor * bare + 0.35 * b.pasture * b.wet * bare) * (1 - b.stones) * (1 - out.rock);
   out.stones = 0.35 * b.moor * smooth((valueNoise(x / 11, z / 11 + 9) - 0.66) / 0.14);
   out.bark = out.edge = 0;
-  out.wet = Math.min(1, (water ? 0.95 : 0) + 0.34 * b.wet * (1 - b.stones) + 0.35 * b.stones * smooth((valueNoise(x * 0.8, z * 0.8) - 0.4) * 3));
+  out.wet = Math.min(1, (b.stones > 0 ? soaked(x, z) : 0) + 0.34 * b.wet * (1 - b.stones) + 0.2 * b.stones * smooth((valueNoise(x * 0.8, z * 0.8) - 0.4) * 3));
   out.forest = b.forest;
   out.moor = b.moor;
 }
@@ -92,7 +91,7 @@ export function trailSoil(s: number, o: number, x: number, z: number, out: Drive
   out.rock = rock * trail + out.rock * (1 - edge);
   out.pebbles = Math.max(river * (1 - rock * trail) * (1 - bark * edge), 0);
   out.bark = bark * edge;
-  out.wet = river > 0 && waterAt(x, z) > -Infinity ? 0.95 : wet * edge + out.wet * (1 - edge);
+  out.wet = Math.max(river > 0 ? soaked(x, z) : 0, wet * edge + out.wet * (1 - edge));
   out.edge = edge;
   out.forest *= 1 - edge;
 }

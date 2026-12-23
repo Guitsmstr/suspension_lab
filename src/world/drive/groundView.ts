@@ -26,7 +26,7 @@ const MOST = 1600;
 
 /** The slide of odd vertices onto even ones, twice over: see `groundGrid`. */
 const BODY: Omit<GroundBody, 'uniforms'> = {
-  key: 'tiles', moor: true, woods: WOODS_GLSL,
+  key: 'tiles', moor: true, woods: WOODS_GLSL, faces: true, puddles: true,
   head: /* glsl */`attribute vec4 place, part; uniform highp usampler2DArray tiles; uniform vec2 tileEye, tileZones[${LEVELS + 1}];${UNPACK_GLSL}
 uvec4 tileAt(vec2 g) { return texelFetch(tiles, ivec3(g, place.w), 0); }
 float slideAt(vec2 g, int level) { vec2 zone = tileZones[level]; return clamp((distance(place.xy + g * place.z, tileEye) - zone.x) * zone.y, 0., 1.); }`,

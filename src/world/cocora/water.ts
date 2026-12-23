@@ -51,11 +51,12 @@ const RIPPLES = { value: rippleTexture() };
  *
  * With `ends`, the mesh has no normals of its own and gives way to another one
  * over that distance from the eye [m]: 'near' fades out over it, 'far' fades in.
+ * Between `banks` it mirrors them, and the sky only from above.
  */
-export function waterMaterial(ends?: { readonly part: 'near' | 'far'; readonly from: number; readonly to: number }): THREE.MeshStandardMaterial {
+export function waterMaterial(ends?: { readonly part: 'near' | 'far'; readonly from: number; readonly to: number; readonly banks?: boolean }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: 0x143a2a, roughness: 0.09, metalness: 0, transparent: true, depthWrite: false });
   m.name = 'cocora-water';
-  if (ends) m.customProgramCacheKey = () => `cocora-water-${ends.part}-${ends.from}`;
+  if (ends) m.customProgramCacheKey = () => `cocora-water-${ends.part}-${ends.from}-${ends.banks}`;
   m.onBeforeCompile = (s) => {
     addAir(s);
     s.uniforms.ripples = RIPPLES;
@@ -83,9 +84,13 @@ export function waterMaterial(ends?: { readonly part: 'near' | 'far'; readonly f
         vec4 broad = carried(vec2(.115, .26), vWater.z), fine = carried(vec2(.37, .74), vWater.z * 1.25);
         // Streaks drawn out by the current; churned water breaks into cells and then goes white.
         float lace = mix(fine.b, broad.b, .35 + .3 * fine.a) * (.55 + .8 * broad.a), streak = broad.a * .6 + fine.a * .4;
+        ${ends ? 'lace = mix(lace, streak, .35 + .5 * churn);' : ''}
         float edge = smoothstep(.045, .012, depth) * .38;
         float foam = smoothstep(1.02 - churn * .64, 1.34 - churn * .58, lace * .50 + streak * .84) * smoothstep(0., .12, churn + edge) + edge * smoothstep(.45, .9, lace);
-        foam = clamp(mix(foam, smoothstep(.30, .72, streak + churn * .34 - .10), fall), 0., 1.);
+        ${ends ? `// A pool under a fall boils white; the fall itself comes down in tongues, with rock showing between.
+        foam = max(foam, smoothstep(.70, 1., churn) * smoothstep(.22, .58, streak));
+        float tongue = texture2D(ripples, vec2(vFlow.x * .09, vFlow.y * .16 + .3)).a, body = smoothstep(.30, .52, tongue + .22 * streak);` : 'const float body = 1.;'}
+        foam = clamp(mix(foam, smoothstep(.30, .72, streak + churn * .34 - .10) * body, fall), 0., 1.);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.80, .84, .84) * (.66 + .34 * smoothstep(.2, .7, mix(lace, streak, fall))), foam);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, .9, foam);')
       .replace('#include <normal_fragment_maps>', /* glsl */`
@@ -93,6 +98,9 @@ export function waterMaterial(ends?: { readonly part: 'near' | 'far'; readonly f
         vec3 still = transformNormalByInverseViewMatrix(normalize(vNormal), viewMatrix);
         vec2 way = vFlow.zw, tilt = way * ripple.x + vec2(-way.y, way.x) * ripple.y;
         normal = normalize((viewMatrix * vec4(normalize(still - vec3(tilt.x, 0., tilt.y)), 0.)).xyz);`)
+      .replace('#include <lights_fragment_end>', /* glsl */`#include <lights_fragment_end>
+        ${ends?.banks ? `vec3 mirrored = transformNormalByInverseViewMatrix(reflect(-normalize(vViewPosition), normal), viewMatrix);
+        reflectedLight.indirectSpecular *= mix(vec3(.10, .13, .07), vec3(1.), smoothstep(.16, .62, mirrored.y + (broad.a - .5) * .25));` : ''}`)
       .replace('#include <opaque_fragment>', /* glsl */`
         // Clear at the bank, tinted with depth; reflections and foam stay opaque.
         float absorb = 1. - exp(-depth * 3.7);
