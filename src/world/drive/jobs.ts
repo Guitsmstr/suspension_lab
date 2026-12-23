@@ -1,5 +1,6 @@
 import { buildFarStream, buildReach, COLUMNS as WATER_COLUMNS, FAR_COLUMNS, farRows, ROWS as WATER_ROWS, WATER_WORDS } from './brook';
 import { buildTile, SIDE, WORDS } from './groundGrid';
+import { buildRelief, RELIEF } from './relief';
 import { DriveTerrain } from './terrain';
 import { streams } from './water';
 import { buildLength, buildPiece, buildPieceMap, COLUMNS, LENGTH_ROWS, MAP_ACROSS, MAP_ALONG, RIBBON, RIBBON_WORDS, ROWS } from './trailStrip';
@@ -21,6 +22,7 @@ export const JOBS = {
   reach: [(WATER_ROWS + 1) * (WATER_COLUMNS + 1) * WATER_WORDS * 4],
   stream: [streams.reduce((most, _, id) => Math.max(most, farRows(id) + 1), 0) * (FAR_COLUMNS + 1) * WATER_WORDS * 4],
   groves: [MOST_GROVES * CARD_WORDS * 4, 4],
+  relief: [RELIEF * RELIEF * 2],
 } as const satisfies Record<string, readonly number[]>;
 export type JobKind = keyof typeof JOBS;
 
@@ -46,6 +48,7 @@ export class JobRunner {
     else if (kind === 'plants') buildPlants(terrain, a, b, new Float32Array(buffers[0]));
     else if (kind === 'shade') buildShade(terrain, a, b, new Uint8Array(buffers[0]));
     else if (kind === 'reach') buildReach(terrain, a, (x, z) => castersNear(terrain, x, z), new Float32Array(buffers[0]));
+    else if (kind === 'relief') buildRelief(new Uint16Array(buffers[0]));
     else if (kind === 'stream') buildFarStream(terrain, a, new Float32Array(buffers[0]));
     else {
       const out = new Float32Array(buffers[0]);
