@@ -85,8 +85,19 @@ const FACES = /* glsl */`
           lift = -t.y * .8 * face * near;
         }`;
 
-const layer = (k: string, w: string, scale: string, tint: string, gain: string): string => /* glsl */`if (${w} > .004) {
-          vec3 c = textureGrad(layerC, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).rgb, t = textureGrad(layerN, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).xyz * 2. - 1.;
+/** Stones in the driven bed: wheels and rain keep them clean, so the gravel in the picture of the rock gives way to bare grain. */
+const WORN = /* glsl */`if (bed > .01) {
+            vec2 q = TURN * p * 1.1, qx = TURN * dx * 1.1, qy = TURN * dy * 1.1;
+            float grain = min(dot(textureGrad(layerC, vec3(q, ${CLAY}), qx, qy).rgb, vec3(4.2)), 1.35);
+            vec4 spots = texture2D(airNoise, p * .43), broad = texture2D(airNoise, p.yx * .13 + .4);
+            float crack = smoothstep(.014, .002, abs(broad.r - .5 + (spots.b - .5) * .10));
+            vec3 bare = mix(vec3(.20, .185, .165), vec3(.47, .43, .36), smoothstep(.25, .75, broad.g * .55 + spots.r * .45)) * (.35 + .65 * grain) * (1. - .30 * crack * near);
+            c = mix(c, mix(bare, bare * vec3(.62, .66, .50), smoothstep(.58, .68, spots.g)), bed);
+            t = mix(t, (textureGrad(layerN, vec3(q, ${CLAY}), qx, qy).xyz * 2. - 1.) * vec3(.7, .7, 1.), bed);
+          }`;
+
+const layer = (k: string, w: string, scale: string, tint: string, gain: string, worn = ''): string => /* glsl */`if (${w} > .004) {
+          vec3 c = textureGrad(layerC, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).rgb, t = textureGrad(layerN, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).xyz * 2. - 1.; ${worn}
           float k = ${w} * (.12 + pow(clamp(dot(c, vec3(.33)) * ${gain}, 0., 1.5), 1.6) * smoothstep(1.2, .2, ${w}) + ${w});
           col += c * ${tint} * k; nrm += t.xy * k; sum += k; }`;
 
@@ -141,7 +152,7 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         ${body.faces ? FACE_GLSL : ''}
         // Turns the second copy of a tile; n * TURN turns its normals back.
         const mat2 TURN = mat2(.8, .6, -.6, .8);
-        vec3 gN, gShade; float gRough;`)
+        vec3 gN, gShade; float gRough${body.puddles ? ', gGloss = 1.' : ''};`)
       .replace('#include <color_fragment>', /* glsl */`
         vec2 p = vW.xz + groundAnchor.xz, dx = dFdx(vW.xz), dy = dFdy(vW.xz), rise = vec2(dFdx(vW.y), dFdy(vW.y)) / 7.;
         float dist = length(vViewPosition), near = 1. - smoothstep(25., 110., dist), away = smoothstep(90., 420., dist);
@@ -171,7 +182,7 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         ${layer(CLAY, 'w.x', '.42', 'vec3(1.05, .98, .92)', '2.5')}
         ${layer(STONES, 'w.y', '.36', 'vec3(.80, .70, .60)', '1.7')}
         ${layer(PEBBLES, 'w.z', '.55', 'vec3(.78)', '2.0')}
-        ${layer(ROCK, 'w.w', '.36', 'vec3(.52, .47, .40)', '1.9')}
+        ${layer(ROCK, 'w.w', '.36', 'vec3(.52, .47, .40)', '1.9', body.faces ? WORN : '')}
         nrm *= near * (1. - .55 * wet) * 1.25;
         if (grass > .004) {
           vec3 g = ${body.moor ? 'vExtra.w > .01 ? mix(pastureTint(p), moorTint(p), vExtra.w) : pastureTint(p)' : 'pastureTint(p)'}; vec2 t = vec2(0.);
@@ -235,21 +246,22 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         if (tree > .01) col = mix(col, texture2D(barkC, vec2(p.y * .8, p.x * .55)).rgb * vec3(.42, .30, .20), tree);
         gRough = mix(.96, .42, smoothstep(.25, .95, wet + (n1.b - .5) * .35)${body.faces ? ' * (1. - .62 * max(w.z, w.w))' : ''});
         ${body.puddles ? `float puddle = smoothstep(.72, .90, wet + (n1.b - .5) * .12) * (1. - max(w.z, w.w)) * (1. - smoothstep(.02, .06, steep));
-        col = mix(col, vec3(.235, .150, .085), puddle * .8); nrm *= 1. - puddle; gRough = mix(gRough, .10, puddle);` : ''}
+        col = mix(col, vec3(.235, .150, .085), puddle * .8); nrm *= 1. - puddle; gRough = mix(gRough, .13, puddle); gGloss = mix(.30, .62, puddle);` : ''}
         diffuseColor.rgb = col * mix(1., .52, wet) * (.84 + .32 * n1.r);
-        gN = normalize(wn + vec3(nrm.x, lift, nrm.y) + vec3(slope.x, 0., slope.y));`)
+        gN = normalize(wn + vec3(nrm.x, lift, nrm.y) + vec3(slope.x, 0., slope.y));
+        ${body.puddles ? '// Standing water is level, whatever the ground under it.\n        gN = normalize(mix(gN, vec3((texture2D(airNoise, p * .9 + airTime * .012).rg - .5) * .16, 1.).xzy, puddle));' : ''}`)
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${DRY_LIGHT}`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.)).xyz);')
       .replace('#include <lights_fragment_begin>', /* glsl */`#include <lights_fragment_begin>
         float cloud = cloudLight(vW + groundAnchor);
-        reflectedLight.directDiffuse *= cloud; reflectedLight.directSpecular *= cloud * smoothstep(.93, .6, gRough);${STILL_GLSL}`)
+        reflectedLight.directDiffuse *= cloud; reflectedLight.directSpecular *= cloud * smoothstep(.93, .6, gRough)${body.puddles ? ' * gGloss; reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(.22))' : ''};${STILL_GLSL}`)
       // The environment map only matters where the ground is wet enough to mirror it.
       .replace('#include <lights_fragment_maps>', /* glsl */`
         irradiance += skyLight(gN.y);
         if (gRough < .9) radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness) * smoothstep(.9, .6, gRough)${body.puddles ? '\n          * mix(vec3(.16, .19, .10), vec3(1.), smoothstep(.14, .55, transformNormalByInverseViewMatrix(reflect(-geometryViewDir, geometryNormal), viewMatrix).y))' : ''};`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        reflectedLight.indirectDiffuse *= gShade.y; reflectedLight.indirectSpecular *= gShade.y * smoothstep(.93, .6, gRough);`)
+        reflectedLight.indirectDiffuse *= gShade.y; reflectedLight.indirectSpecular *= gShade.y * smoothstep(.93, .6, gRough)${body.puddles ? ' * gGloss' : ''};`)
       .replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vAir.rgb, vAir.a);');
   };
   return m;

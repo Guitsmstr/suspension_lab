@@ -55,7 +55,7 @@ const DESCENT = air({
 });
 /** Late light on the river flats. */
 const EVENING = air({
-  haze: [6, 0.00020, 0.0007, 1.6e-7], cover: [0.30, 1.22, -0.03], hazeColor: rgb(0xdccfb6), sky: [3.05, 3.15, 3.15], bounce: [1.25, 1.22, 0.56], sun: rgb(0xffdcae), exposure: 1.02, banks: 0.4,
+  haze: [6, 0.00013, 0.0006, 0.75e-7], cover: [0.30, 1.22, -0.03], hazeColor: rgb(0xc6d0d6), sky: [3.05, 3.15, 3.15], bounce: [1.25, 1.22, 0.56], sun: rgb(0xffdcae), exposure: 1.02, banks: 0.4,
 });
 
 /** Distance along the lap [m] at which each air is reached. */
