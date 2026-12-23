@@ -42,6 +42,7 @@ import {
 import type { SurfaceInfo, SurfaceKind, TrailKind, TrailSurfaceInfo, TrailSurfaceQuery } from '../world/surface';
 import { MAX_IMMERSION } from '../world/cocora/materials';
 import { TrailResistance } from './trailResistance';
+import { SolidContacts, type SolidField } from './solidContacts';
 
 export interface TerrainSampler {
   heightAt(x: number, z: number): number;
@@ -77,6 +78,8 @@ export interface Obstacle {
 export interface ObstacleSampler {
   /** Copia en `out` los obstáculos que pueden tocar un punto en (x, z). */
   near(x: number, z: number, out: Obstacle[]): number;
+  /** Solids met by the car's whole outline (E2-S17); absent on the small tracks. */
+  readonly solids?: SolidField;
 }
 
 // ---------- Constantes del vehículo ----------
@@ -620,6 +623,7 @@ export class Vehicle {
   private surfaceStepId = 0;
   /** Búfer sin asignaciones para las consultas al campo de obstáculos. */
   private readonly nearObstacles: Obstacle[] = new Array(24);
+  private readonly solidContacts = new SolidContacts();
 
   constructor(
     private readonly params: ParamStore,
@@ -710,6 +714,7 @@ export class Vehicle {
     this.dragArea = spec.dragArea;
     this.liftArea = spec.liftArea;
     this.chassisContacts = chassisVectors(spec);
+    this.solidContacts.setCar(spec.outline);
     this.hoodY = spec.hoodY;
     this.brakeMaxTorque = spec.brakes.maxTorque;
     this.brakeShareFront = spec.brakes.shareFront;
@@ -766,7 +771,15 @@ export class Vehicle {
     this.reset();
   }
 
+  /** How much foliage the car is pushing through, 0..1. */
+  get brush(): number {
+    return this.solidContacts.brush;
+  }
+
   reset(): void {
+    this.solidContacts.reset();
+    // Every run starts with the fence posts standing.
+    this.obstacles?.solids?.restore();
     const x = this.spawn.x;
     const z = this.spawn.z;
 
@@ -1472,6 +1485,13 @@ export class Vehicle {
       }
     }
 
+    // Trunks, boulders and shrubs against the whole outline (E2-S17).
+    const solids = this.obstacles?.solids;
+    if (solids !== undefined) {
+      this.solidContacts.apply(dt, solids, this.position, q, this.velocity, this.omegaWorld,
+        this.forceAccum, this.forceApp, this.torqueAccum);
+    }
+
     // ---------------- Aerodinámica (por coche: ver `CarSpec`) ----------------
     const speed = this.velocity.length();
     if (speed > 0.05) {
@@ -1567,6 +1587,8 @@ export class Vehicle {
       }
     }
 
+    if (solids !== undefined) this.solidContacts.correct(this.position, this.quaternion, this.velocity);
+
     if (!this.isFiniteState()) {
       // Red de seguridad: un choque numérico deja el coche colgado en NaN.
       this.resetCount++;
@@ -1607,7 +1629,6 @@ export class Vehicle {
     t.transferMode = this.transferMode;
   }
 
-  /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */
   /**
    * Kinematic open differential (E2-S8 T13b, ADR D29), after the spin
    * integration and before the centre lock. An open diff with massless spider
@@ -1891,6 +1912,7 @@ export class Vehicle {
     return fUp;
   }
 
+  /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */
   private applyObstacleContacts(p: THREE.Vector3, v: THREE.Vector3): void {
     const field = this.obstacles;
     if (!field) return;
