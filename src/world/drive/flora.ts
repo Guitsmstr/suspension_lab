@@ -32,7 +32,7 @@ const lying: Place = (p, o) => {
 };
 
 /** Far cards light every leaf as a green one; this gives wool its silver back. */
-const WOOLLY = new THREE.Color(1.24, 1.22, 1.50);
+const WOOLLY = new THREE.Color(1.14, 1.12, 1.27);
 /** Share of the sky that plants under the trees see. */
 const UNDER = 0.72;
 
@@ -47,23 +47,24 @@ export function floraLooks(reduced: boolean): Look[] {
     ],
   });
   const aged = (age: Age): Build => (seed, detail, plain) => frailejon(seed, age, detail, plain);
-  const card = (width: number, height: number, fringe: number): { card: Card } => ({ card: { width, height, low: -0.1, fringe } });
+  // The picture shows the foot in the ground too, so that no trunk touches the next picture of the sheet.
+  const card = (width: number, height: number, root: number, fringe: number): { card: Card } => ({ card: { width, height: height + root, low: -root, fringe } });
   const bent = (form: TreeForm): Build => (seed, detail, plain) => forestTree(seed, form, detail, plain);
   const lowFrailejones: readonly (readonly [Age, number])[] = [['young', 20], ['young', 21], ['adult', 22], ['adult', 23]];
   return [
-    look('frailejon-old', aged('old'), 21, 26, 88, upright, card(1.7, 4.2, 0x5a5c48), shadow, 1, WOOLLY),
-    look('frailejon-adult', aged('adult'), 20, 26, 88, upright, card(1.7, 2.4, 0x6a7058), shadow, 1, WOOLLY),
-    look('encenillo', bent(ENCENILLO), 70, 34, 92, reaching, card(12.6, 10, 0x2c3a18)),
-    look('laurel', bent(LAUREL), 80, 34, 92, reaching, card(13.6, 12, 0x24361c)),
-    look('yarumo', yarumo, 90, 36, 100, upright, card(7.4, 11, 0x707860)),
-    look('tree-fern', treeFern, 100, 28, 80, upright, card(5.6, 5.6, 0x24360f)),
+    look('frailejon-old', aged('old'), 21, 26, 88, upright, card(1.7, 3.8, 0.7, 0x9a9d8e), shadow, 1, WOOLLY),
+    look('frailejon-adult', aged('adult'), 20, 26, 88, upright, card(1.7, 1.9, 0.7, 0xa6aa9a), shadow, 1, WOOLLY),
+    look('encenillo', bent(ENCENILLO), 70, 34, 92, reaching, card(13.4, 8.4, 1.3, 0x2c3a18)),
+    look('laurel', bent(LAUREL), 80, 34, 92, reaching, card(13.6, 11.2, 1.3, 0x24361c)),
+    look('yarumo', yarumo, 90, 36, 100, upright, card(7.4, 10.9, 1.3, 0x707860)),
+    look('tree-fern', treeFern, 100, 28, 80, upright, card(5.6, 5.4, 1.1, 0x24360f)),
     ...lowFrailejones.map(([age, seed], piece) => look('frailejon-low', aged(age), seed, 24, 118, low, { piece, perSize: 130 })),
-    ...[ARCH, BROAD_ARCH, ARCH].map((form, piece) => look('arch', bent(form), 200 + piece, 32, 122, reaching, { piece })),
+    ...[ARCH, BROAD_ARCH].map((form, piece) => look('arch', bent(form), 200 + piece, 32, 122, reaching, { piece })),
     ...[60, 61].map((seed, piece) => look('chite', chite, seed, 24, 112, low, { piece, perSize: 110 })),
     look('cushion', cushion, 50, 20, 60, low, {}, false),
-    ...[130, 131].map((seed, piece) => look('mossy-log', mossyLog, seed, 26, 90, lying, { piece }, shadow, UNDER)),
+    look('mossy-log', mossyLog, 131, 26, 90, lying, {}, false, UNDER),
     ...[110, 111].map((seed, piece) => look('bromeliad', bromeliad, seed, 16, 55, low, { piece, perSize: 40 }, false, UNDER)),
     ...[40, 41, 42].map((seed, piece) => look('tussock', tussock, seed, 14, 78, low, { piece, perSize: 62 }, false)),
-    ...[120, 121].map((seed, piece) => look('fern-clump', ferns, seed, 16, 55, low, { piece, perSize: 40 }, false, UNDER)),
+    look('fern-clump', ferns, 121, 16, 55, low, { perSize: 40 }, false, UNDER),
   ];
 }

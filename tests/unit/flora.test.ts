@@ -55,8 +55,20 @@ describe('plants of the páramo and the cloud forest', () => {
       for (let i = 1; i < lods.length; i++) assert.equal(lods[i].from, lods[i - 1].to);
       if (!card) continue;
       assert.ok(box.max.y <= card.height + card.low, `${look.species[0]}: ${box.max.y.toFixed(2)} m tall`);
+      assert.ok(box.min.y > card.low, `${look.species[0]}: the foot at ${box.min.y.toFixed(2)} m touches the next picture`);
       const wide = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
       assert.ok(wide <= card.width / 2 * 1.28, `${look.species[0]}: ${wide.toFixed(2)} m to a side`);
+    }
+  });
+
+  it('fits every shape in the ball that decides whether it is in view', () => {
+    for (const look of full) {
+      const { id, tall, wide, grid } = row(look), pos = shape(look, 0).getAttribute('position'), middle = tall / 2, ball = Math.hypot(middle, wide) * 1.25;
+      // Trees also differ in height for the same width.
+      for (const k of grid === 'canopy' || id === 'arch' ? [0.85, 1.2] : [1]) for (let i = 0; i < pos.count; i++) {
+        const far = Math.hypot(pos.getX(i), Math.max(0, pos.getY(i) * k) - middle, pos.getZ(i));
+        assert.ok(far <= ball, `${id}: ${far.toFixed(2)} m from the middle, seen to ${ball.toFixed(2)} m`);
+      }
     }
   });
 
