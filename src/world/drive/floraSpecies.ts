@@ -53,7 +53,7 @@ function logSolids(out: SolidSpec[], p: Readonly<Plant>, ground: number): void {
 }
 
 /** The trail runs through tunnels of trees for a stretch, then the wood opens again. */
-const tunnel = ({ x, z, trail }: Readonly<Site>): number => smooth((4.2 - trail) / 1.2) * smooth((valueNoise(x / 46, z / 46 + 3) - 0.36) / 0.16);
+const tunnel = ({ x, z, trail }: Readonly<Site>): number => smooth((ARCH_REACH - trail) / 1.2) * smooth((valueNoise(x / 46, z / 46 + 3) - 0.30) / 0.14);
 
 /** Bent trees this close to the trail lean by it [m]. */
 const OVER = 9;
@@ -75,12 +75,28 @@ function overhangs({ x, z, trail }: Readonly<Site>): boolean {
   return hit.curve < 0 || (above(x, z, hit.s) && landHeight(x, z) > Math.max(trailLevel(hit.s - CROWN), trailLevel(hit.s + CROWN)) - CLIMB);
 }
 
-/** Turn of a bent tree: any way in the wood, but next to the trail its crown closes over it, or from below it leans out to the valley. */
+/** Bent trees of the tunnels stand this close to the trail, and up to this far below it [m]. */
+const ARCH_REACH = 4.2, ARCH_DROP = 2.6;
+
+/** How far below the trail the ground of a site lies [m]. */
+function drop(x: number, z: number): number {
+  beside.nearest(x, z, hit);
+  return hit.curve < 0 ? 0 : Math.max(0, trailLevel(hit.s) - landHeight(x, z));
+}
+
+/** Whether a bent tree may close over the trail: from below only if it can grow past the cars, and never where the trail climbs into it. */
+function arches({ x, z, trail }: Readonly<Site>): boolean {
+  if (trail >= ARCH_REACH || drop(x, z) > ARCH_DROP || hit.curve < 0) return false;
+  return Math.max(trailLevel(hit.s - CROWN), trailLevel(hit.s + CROWN)) - trailLevel(hit.s) < CLIMB + 0.6;
+}
+
+/** Turn of a bent tree: any way in the wood, but next to the trail its crown closes over it, or from further below it leans out to the valley. */
 export function reachYaw({ x, z, yaw }: Readonly<Plant>): number {
   beside.nearest(x, z, hit);
   if (hit.curve < 0) return yaw;
   drivePoint(hit.s, 0, middle);
-  return Math.atan2(z - middle.z, middle.x - x) + (above(x, z, hit.s) ? 0 : Math.PI) + (yaw / Math.PI - 1) * 0.5;
+  const inward = hit.distance - trailHalfWidth(hit.s) < ARCH_REACH || above(x, z, hit.s);
+  return Math.atan2(z - middle.z, middle.x - x) + (inward ? 0 : Math.PI) + (yaw / Math.PI - 1) * 0.5;
 }
 
 export const FLORA_SPECIES: readonly Species[] = [
@@ -115,7 +131,9 @@ export const FLORA_SPECIES: readonly Species[] = [
   },
   {
     id: 'arch', grid: 'shrub', clear: [1.0, 0.2], shore: 0.8, tall: 10.4, wide: 5.2, shade: 'tree',
-    share: (s) => (s.trail < 4.2 && s.biome.forest > 0 && overhangs(s) ? 0.42 * cloud(s) * tunnel(s) : 0), size: (u) => 0.88 + 0.30 * u, tint: pale(0.72, 0.10), solids: trunk(0.22, 2.8),
+    share: (s) => (s.biome.forest > 0 && arches(s) ? 0.50 * cloud(s) * tunnel(s) : 0),
+    // A tree that starts below the trail grows as much taller, so its crown clears the cars.
+    size: (u, { x, z }) => 0.92 + 0.24 * u + 0.21 * drop(x, z), tint: pale(0.72, 0.10), solids: trunk(0.22, 2.8),
   },
   {
     id: 'chite', grid: 'shrub', clear: [0.3, 0.6], shore: 0.2, tall: 1.2, wide: 0.65, shade: 'bush',
