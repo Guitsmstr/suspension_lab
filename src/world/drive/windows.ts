@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PlantMap } from '../cocora/grass';
 import type { ShadeWindow } from '../cocora/shade';
+import { BlockUpload } from './blockUpload';
 import type { JobOwner, JobPool } from './jobPool';
 import type { Job, JobKind } from './jobs';
 import { PLANT_BLOCK, PLANT_TEXELS, SHADE_BLOCK, SHADE_TEXELS } from './windowBlocks';
@@ -15,6 +16,7 @@ const NONE = 0x7fffffff;
 class TravellingMap implements JobOwner {
   private readonly held: Int32Array;
   private readonly next = { i: 0, j: 0 };
+  private readonly upload: BlockUpload;
 
   /** `reach` is how far from the car the map is read [m]. */
   constructor(readonly texture: THREE.DataTexture, private readonly kind: JobKind, private readonly block: number, private readonly texels: number,
@@ -23,6 +25,7 @@ class TravellingMap implements JobOwner {
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.magFilter = THREE.LinearFilter;
     texture.needsUpdate = true;
+    this.upload = new BlockUpload(texture, texels, texels);
   }
 
   private slot(i: number, j: number): number {
@@ -61,9 +64,8 @@ class TravellingMap implements JobOwner {
     for (let j = 0; j < texels; j++) {
       const to = ((z0 + j) * side + x0) * 4;
       for (let k = 0; k < row; k++) data[to + k] = from[j * row + k];
-      texture.addUpdateRange(to, row);
     }
-    texture.needsUpdate = true;
+    this.upload.put(from, x0, z0);
   }
 
   /** Forgets everything, so that every block is made again. */
