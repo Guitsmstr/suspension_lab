@@ -12,14 +12,16 @@ import type { Look } from '../../src/world/drive/looks';
 import { drivePoint } from '../../src/world/drive/route';
 import { SPECIES, speciesIndex, type Plant } from '../../src/world/drive/species';
 import { DriveTerrain } from '../../src/world/drive/terrain';
+import { COARSE, fromAfar, runsOf } from '../../src/world/drive/thinning';
 
-/** Most triangles one plant may cost, near and mid. */
+/** Most triangles one plant may cost: close by, and from the end of its shadow on. */
 const LIMITS: Record<string, readonly [number, number]> = {
-  'frailejon-old': [2700, 230], 'frailejon-adult': [2200, 180], 'frailejon-low': [2200, 180], tussock: [220, 8], cushion: [480, 64], chite: [180, 12],
-  encenillo: [4500, 620], laurel: [5600, 760], arch: [5000, 700], yarumo: [2200, 300], 'tree-fern': [800, 150], bromeliad: [320, 36], 'fern-clump': [180, 24], 'mossy-log': [800, 110],
+  'frailejon-old': [2700, 900], 'frailejon-adult': [2200, 660], 'frailejon-low': [2200, 600], tussock: [220, 130], cushion: [480, 480], chite: [180, 80],
+  encenillo: [4500, 2000], laurel: [5600, 2400], arch: [5000, 2200], yarumo: [2200, 1150], 'tree-fern': [800, 140], bromeliad: [320, 100], 'fern-clump': [180, 60], 'mossy-log': [800, 400],
 };
-const triangles = (g: THREE.BufferGeometry): number => g.index!.count / 3;
-const shape = (look: Look, level: number): THREE.BufferGeometry => look.lods[level].parts[0].geometry;
+const shape = (look: Look): THREE.BufferGeometry => look.parts[0].geometry;
+/** Triangles sent for a plant `away` metres off. */
+const sent = (look: Look, away: number): number => fromAfar(shape(look), away, look.whole!).drawRange.count / 3;
 const row = (look: Look) => FLORA_SPECIES.find((s) => s.id === look.species[0])!;
 const plant = (id: string, more: Partial<Plant> = {}): Plant => ({ species: speciesIndex(id), x: 1990, y: 400, z: 540, size: 1, yaw: 0, u: 0.5, v: 0.5, ...more });
 
@@ -33,27 +35,41 @@ describe('plants of the páramo and the cloud forest', () => {
   });
 
   it('keeps every shape in budget, sound and the same each time', () => {
-    full.forEach((look, i) => look.lods.forEach((_, level) => {
-      const g = shape(look, level), id = `${look.species[0]} ${look.piece ?? ''} ${level}`;
-      assert.ok(triangles(g) <= LIMITS[look.species[0]][level], `${id}: ${triangles(g)} triangles`);
-      assert.ok(triangles(shape(low[i], level)) <= triangles(g), id);
-      assert.ok(((g.userData.shadowCount as number | undefined) ?? 0) <= g.index!.count, id);
-      for (const name of ['position', 'normal', 'uv', 'color', 'trait']) {
+    full.forEach((look, i) => {
+      const g = shape(look), id = `${look.species[0]} ${look.piece ?? ''}`, limits = LIMITS[look.species[0]];
+      assert.ok(sent(look, 0) <= limits[0], `${id}: ${sent(look, 0)} triangles`);
+      assert.ok(sent(look, COARSE) <= limits[1], `${id}: ${sent(look, COARSE)} triangles from afar`);
+      assert.ok(sent(low[i], 0) <= sent(look, 0), id);
+      for (const name of ['position', 'normal', 'uv', 'color', 'trait', 'thin']) {
         const a = g.getAttribute(name).array;
         assert.ok(a.every(Number.isFinite), `${id} ${name}`);
-        assert.deepEqual(a, shape(again[i], level).getAttribute(name).array, `${id} ${name} repeats`);
+        assert.deepEqual(a, shape(again[i]).getAttribute(name).array, `${id} ${name} repeats`);
       }
       assert.ok(g.getAttribute('uv').array.every((v) => v >= 0 && v <= 1), id);
       assert.ok(g.boundingBox!.min.y < 0, `${id} stands in the ground`);
-    }));
+    });
   });
 
-  it('frames each far card around its plant, and hands over between levels without a gap', () => {
+  it('is one plant at every distance: leaves only go one by one, wood stays', () => {
     for (const look of [...full, ...low]) {
-      const { lods, card } = look, box = shape(look, 0).boundingBox!;
-      assert.equal(lods[0].from, 0);
-      for (let i = 1; i < lods.length; i++) assert.equal(lods[i].from, lods[i - 1].to);
+      const { fine, coarse, shade } = runsOf(shape(look))!, thin = shape(look).getAttribute('thin'), index = shape(look).index!;
+      for (const { start, ranks } of [fine, coarse]) {
+        ranks.forEach((rank, t) => {
+          assert.ok(t === 0 || rank >= ranks[t - 1], look.species[0]);
+          for (let k = 0; k < 3; k++) assert.equal(thin.getW(index.getX(start + t * 3 + k)), Math.fround(rank));
+        });
+      }
+      assert.ok(shade[1] > 0 && shade[1] <= fine.ranks.length * 3);
+      // A band never lacks a leaf that the shader still shows at its near end.
+      for (let away = COARSE; away < look.to; away += 10) assert.ok(sent(look, away) >= sent(look, away + 10));
+    }
+  });
+
+  it('frames each far card around its plant, and lets it take over far away', () => {
+    for (const look of [...full, ...low]) {
+      const { card, to, fade } = look, box = shape(look).boundingBox!;
       if (!card) continue;
+      assert.ok(to - fade > (full.includes(look) ? 70 : 45), look.species[0]);
       assert.ok(box.max.y <= card.height + card.low, `${look.species[0]}: ${box.max.y.toFixed(2)} m tall`);
       assert.ok(box.min.y > card.low, `${look.species[0]}: the foot at ${box.min.y.toFixed(2)} m touches the next picture`);
       const wide = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
@@ -63,7 +79,7 @@ describe('plants of the páramo and the cloud forest', () => {
 
   it('fits every shape in the ball that decides whether it is in view', () => {
     for (const look of full) {
-      const { id, tall, wide, grid } = row(look), pos = shape(look, 0).getAttribute('position'), middle = tall / 2, ball = Math.hypot(middle, wide) * 1.25;
+      const { id, tall, wide, grid } = row(look), pos = shape(look).getAttribute('position'), middle = tall / 2, ball = Math.hypot(middle, wide) * 1.25;
       // Trees also differ in height for the same width.
       for (const k of grid === 'canopy' || id === 'arch' ? [0.85, 1.2] : [1]) for (let i = 0; i < pos.count; i++) {
         const far = Math.hypot(pos.getX(i), Math.max(0, pos.getY(i) * k) - middle, pos.getZ(i));
@@ -123,7 +139,7 @@ describe('the cloud forest over the trail', () => {
     for (const key of near) for (const p of plantCell(terrain, ...(key.split(',').map(Number) as [number, number]), ['canopy', 'shrub'])) {
       const { id } = SPECIES[p.species];
       if (!['encenillo', 'laurel', 'arch', 'tree-fern', 'yarumo'].includes(id)) continue;
-      const set = looks.filter((l) => l.species.includes(id)), part = set[set.length > 1 ? shapeOf(p, set.length) : 0].lods[1].parts[0], pos = part.geometry.getAttribute('position');
+      const set = looks.filter((l) => l.species.includes(id)), part = set[set.length > 1 ? shapeOf(p, set.length) : 0].parts[0], pos = part.geometry.getAttribute('position');
       part.place(p, o);
       o.updateMatrix();
       let lowest = Infinity;

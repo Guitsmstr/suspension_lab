@@ -12,6 +12,7 @@ import { GPU } from './blockUpload';
 import { CARD_EYE, groveField, singleField, type CardField } from './cardsView';
 import { SIGHT } from './dissolve';
 import { FencesView } from './fencesView';
+import { DRIVE_GRASS } from './driveGrass';
 import { DriveSky } from './driveSky';
 import { FordWaves } from './fordWaves';
 import { GroundView } from './groundView';
@@ -143,7 +144,7 @@ export class DriveWorld {
       heightAt: (x, z) => terrain.heightAt(x, z),
       soilAt: (x, z, out) => { driveSoil(x, z, soil); Object.assign(out, soil); },
     }, this.dirt, this.shade);
-    this.grass = new GrassField(this.plants, this.isReduced, this.shade);
+    this.grass = new GrassField(this.plants, this.isReduced, this.shade, DRIVE_GRASS(this.isReduced));
     this.sky.build(this.isReduced);
     this.detail.add(this.grass.group, this.effects.group);
   }
@@ -218,11 +219,12 @@ export class DriveWorld {
     this.air.follow(dt, this.trail.s, this.sky);
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    SIGHT.value.set(x, this.terrain.heightAt(x, z) + 1, z).applyMatrix4(camera.matrixWorldInverse);
+    const y = this.terrain.heightAt(x, z);
+    SIGHT.value.set(x, y + 1, z).applyMatrix4(camera.matrixWorldInverse);
     this.arrange(dt, x, z);
     this.fences.update(dt, this.anchor);
     this.waves.animate(dt, wheels);
-    this.grass.follow(x, z, wheels);
+    this.grass.follow(x, z, wheels, this.frustum, y);
   }
 
   clearVisit(): void {

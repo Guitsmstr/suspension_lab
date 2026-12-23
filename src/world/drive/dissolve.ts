@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DISSOLVE } from './looks';
+import { THIN_GLSL } from './thinning';
 
 /** The car, seen from the anchor of the drawing: distances of detail are measured from it. */
 export const PLANT_EYE = { value: new THREE.Vector2() };
@@ -13,6 +13,8 @@ export const SIGHT = { value: new THREE.Vector3() };
 const VEIL = [2.6, 3.7] as const;
 /** Crowns over the trail give way around the line of sight to the car too: gone inside, all there outside [m]. */
 const LANE = [0.9, 1.9] as const;
+/** Beyond this depth nothing can be in the way of the camera [m]. */
+const CLOSE = 14;
 const VEIL_GLSL = /* glsl */`uniform vec3 sight;
 float unveiled(vec3 p) {
   float along = dot(p, sight) / max(dot(sight, sight), .01);
@@ -21,27 +23,36 @@ float unveiled(vec3 p) {
 /** Distance to which even the smallest stone is drawn [m]. */
 export const SMALLEST = 22;
 
-/**
- * Lets an instanced plant fade in from `from` and out towards `to`, while the
- * level next to it does the opposite. With `perSize`, small ones shrink away
- * sooner: they are drawn to `SMALLEST` metres and `perSize` more per unit of size.
- */
-export function dissolve<T extends THREE.Material>(material: T, from: number, to: number, perSize = 0): T {
+/** How a plant changes with distance. */
+export interface Fading {
+  /** It is gone at this distance, and dissolves over the last `fade` metres. */
+  readonly to: number;
+  readonly fade: number;
+  /** Small ones shrink away sooner: they are drawn to `SMALLEST` metres and this much more per unit of size. */
+  readonly perSize?: number;
+  /** All its leaves are there up to this distance [m]; without, nothing thins out. */
+  readonly whole?: number;
+  /** How much the other leaves widen as some go: 0.5 keeps the area of round ones. */
+  readonly widen?: number;
+}
+
+export function dissolve<T extends THREE.Material>(material: T, { to, fade, perSize = 0, whole = 0, widen = 0.5 }: Fading): T {
   const before = material.onBeforeCompile, key = material.customProgramCacheKey();
-  const zone = { value: new THREE.Vector4(from - DISSOLVE / 2, to - DISSOLVE / 2, DISSOLVE, perSize) };
+  const zone = { value: new THREE.Vector3(to - fade, fade, perSize) }, thinOut = { value: new THREE.Vector2(whole, widen) };
   material.onBeforeCompile = (s, renderer) => {
     before.call(material, s, renderer);
     s.uniforms.plantEye = PLANT_EYE;
     s.uniforms.lodZone = zone;
+    s.uniforms.thinOut = thinOut;
     s.uniforms.sight = SIGHT;
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform vec2 plantEye; uniform vec4 lodZone; varying vec2 vLod;')
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nuniform vec2 plantEye; uniform vec3 lodZone; varying float vGone;${whole ? '\nattribute vec4 thin; uniform vec2 thinOut;' : ''}`)
       .replace('#include <begin_vertex>', /* glsl */`#include <begin_vertex>
         float lodFar = distance(instanceMatrix[3].xz, plantEye);
-        vLod = vec2(lodZone.x > 0. ? clamp((lodFar - lodZone.x) / lodZone.z, 0., 1.) : 1., clamp((lodFar - lodZone.y) / lodZone.z, 0., 1.));
-        if (lodZone.w > 0.) transformed *= smoothstep(1., .82, lodFar / (${SMALLEST}. + lodZone.w * length(instanceMatrix[1].xyz)));`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vLod;${DITHER_GLSL}${VEIL_GLSL}`)
-      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat grain = ditherNoise(); if (grain >= min(vLod.x, unveiled(-vViewPosition)) || grain < vLod.y) discard;');
+        vGone = clamp((lodFar - lodZone.x) / lodZone.y, 0., 1.);${whole ? THIN_GLSL : ''}
+        if (lodZone.z > 0.) transformed *= smoothstep(1., .75, lodFar / (${SMALLEST}. + lodZone.z * length(instanceMatrix[1].xyz)));`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vGone;${DITHER_GLSL}${VEIL_GLSL}`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nif (vGone > 0. && ditherNoise() < vGone) discard; if (vViewPosition.z < ${CLOSE}. && ditherNoise() >= unveiled(-vViewPosition)) discard;`);
   };
-  material.customProgramCacheKey = () => `${key}-lod`;
+  material.customProgramCacheKey = () => `${key}-far${whole ? '-thin' : ''}`;
   return material;
 }

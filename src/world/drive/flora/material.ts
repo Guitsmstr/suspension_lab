@@ -52,8 +52,7 @@ export function floraMaterial(open = 1): THREE.MeshLambertMaterial {
         // Keep the coverage of thin leaves when mips average their alpha.
         vec2 tx = fwidth(vMapUv) * vec2(textureSize(map, 0)); diffuseColor.a *= 1. + .20 * max(0., log2(max(tx.x, tx.y)));
         // What hangs against the lens would hide the car, and a spray turned edge-on would show as a blade: let both dissolve.
-        float lens = length(vViewPosition) / (vLeaf.y < .5 ? 2.6 : 1.3);
-        if (vLeaf.x > 0. && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) > smoothstep(.27, 1., lens)) discard;
+        if (vViewPosition.z < 3. && vLeaf.x > 0. && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) > smoothstep(.27, 1., length(vViewPosition) / (vLeaf.y < .5 ? 2.6 : 1.3))) discard;
         if (vLeaf.y < .5 && vLeaf.x > 0.) diffuseColor.a *= smoothstep(.06, .34, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))));`)
       .replace('#include <normal_fragment_begin>', /* glsl */`
         float back = vLeaf.y > .5 && !gl_FrontFacing ? -1. : 1.;
@@ -63,7 +62,9 @@ export function floraMaterial(open = 1): THREE.MeshLambertMaterial {
         float sheen = bump.z, wool = max(0., 1. - sheen * 2.), hand = sign(ux.x * uy.y - ux.y * uy.x) * back;
         // Wool hides the green of the leaf, most of all underneath.
         diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb, vec3(.25, .65, .10)) * vec3(1.16, 1.18, 1.10), wool * wool * (gl_FrontFacing ? .40 : .90));
-        normal = normalize(normal + (normalize(px * uy.y - py * ux.y) * tilt.x + normalize(py * ux.x - px * uy.x) * tilt.y) * hand * .85);`)
+        // From afar the veins of a leaf even out.
+        float close = 1. - smoothstep(26., 42., vViewPosition.z);
+        if (close > 0.) normal = normalize(normal + (normalize(px * uy.y - py * ux.y) * tilt.x + normalize(py * ux.x - px * uy.x) * tilt.y) * hand * .85 * close);`)
       .replace('#include <lights_fragment_maps>', `float leafThrough = vLeaf.x, leafOpen = ${open.toFixed(2)}, leafGlaze = vLeaf.x == 0. ? .5 : vLeaf.y > .5 ? 1. : .08;${LEAF_LIGHT_GLSL}`);
   };
   m.customProgramCacheKey = () => `drive-flora-${open}`;
