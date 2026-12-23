@@ -33,6 +33,8 @@ export interface GroundBody {
   readonly refine?: string;
   /** Vertex stage: statements that may move `gl_Position.z`. */
   readonly depth?: string;
+  /** Fragment stage: gives `forest` in [0,1] from `vExtra.y`, when trees stand on most of it. */
+  readonly woods?: string;
   /** The high moor grows here: its share comes in `vExtra.w`. */
   readonly moor?: boolean;
 }
@@ -114,7 +116,7 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         float relief = smoothstep(60., 260., dist) * (1. - .85 * smoothstep(500., 1100., dist));
         vec2 slope = (fold.xy * vec2(.75, -.75) * away + (fine.xy * vec2(.5, -.5)) * TURN * (.25 * near + .75 * relief)) * smoothstep(.01, .10, steep);
         float gully = (fold.z * away + fine.z * .6 * max(near, relief)) * smoothstep(.01, .08, steep);
-        float forest = smoothstep(.30, .62, vExtra.y + (n1.r - .5) * .35 + gully * .9 * smoothstep(.04, .3, vExtra.y + away * .22) * (1. - .85 * smoothstep(.6, 1., vExtra.y)));
+        float forest; ${body.woods ?? 'forest = smoothstep(.30, .62, vExtra.y + (n1.r - .5) * .35 + gully * .9 * smoothstep(.04, .3, vExtra.y + away * .22) * (1. - .85 * smoothstep(.6, 1., vExtra.y)));'}
 
         // Crowns are only seen from afar; close by this is the floor under them.
         float under = forest * (1. - smoothstep(55., 150., dist)); forest -= under;

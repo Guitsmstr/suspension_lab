@@ -170,7 +170,14 @@ export function cardGeometry(): THREE.InstancedBufferGeometry {
 }
 
 /** How a card finds its place: declarations, and statements that set `at` and `look`. */
-export interface CardSource { readonly key: string; readonly head: string; readonly fetch: string; readonly uniforms: Record<string, THREE.IUniform> }
+export interface CardSource {
+  readonly key: string;
+  readonly head: string;
+  readonly fetch: string;
+  /** Vertex stage: statements that may change `vTint`. */
+  readonly tone?: string;
+  readonly uniforms: Record<string, THREE.IUniform>;
+}
 const PLAIN_CARDS: CardSource = { key: '', head: 'attribute vec4 at; attribute vec3 look;', fetch: '', uniforms: {} };
 
 /**
@@ -210,7 +217,8 @@ export function billboardMaterial(source: CardSource = PLAIN_CARDS): THREE.MeshL
         transformed.xz += vec2(${'-.78, .62'}) * position.y * at.w * .012 * (gustAt(at.xz) + .4 * sin(airTime * 1.7 + at.x));
         vec2 cell = vec2(position.x * look.z + .5, position.y);
         vCard = grove ? vec2((look.x + cell.x) * .5, .5 + cell.y * .5) : vec2((look.x - 2. + cell.x) * .25, cell.y * .5);
-        vTint = mix(vec3(.88, 1.04, 1.04), vec3(1.92, 2.02, 1.44), look.y) * farWood(distance(cameraPosition, at.xyz));`);
+        vTint = mix(vec3(.88, 1.04, 1.04), vec3(1.92, 2.02, 1.44), look.y) * farWood(distance(cameraPosition, at.xyz));
+        ${source.tone ?? ''}`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vCard; varying vec3 vTint, vRight, vFace; uniform sampler2D treesC, treesN;')
       .replace('#include <map_fragment>', /* glsl */`

@@ -61,7 +61,7 @@ export class DriveWorld {
   private readonly growth = new PlantsView(this.terrain, this.obstacles, this.anchor);
   private readonly groves = groveField();
   private readonly water = new WaterView(this.terrain);
-  private singles?: CardField;
+  private singles: readonly CardField[] = [];
   private impostors?: Impostors;
   private scans?: Scans;
   private renderer?: THREE.WebGLRenderer;
@@ -113,16 +113,17 @@ export class DriveWorld {
     if (!this.renderer || level !== this.isReduced || this.gone) return;
     this.impostors?.dispose();
     this.impostors = bakeImpostors(this.renderer, looks);
-    const singles = singleField(looks, this.impostors);
-    if (this.singles) {
-      this.singles.dispose();
-      this.singles.mesh.removeFromParent();
-      this.streams.splice(this.streams.indexOf(this.singles), 1);
+    for (const old of this.singles) {
+      old.dispose();
+      old.mesh.removeFromParent();
+      this.streams.splice(this.streams.indexOf(old), 1);
     }
-    this.singles = singles;
-    this.pool.own('singles', singles);
-    this.streams.push(singles);
-    this.group.add(singles.mesh);
+    this.singles = [singleField(looks, this.impostors), singleField(looks, this.impostors, true)];
+    for (const field of this.singles) {
+      this.pool.own(field.kind, field);
+      this.streams.push(field);
+      this.group.add(field.mesh);
+    }
   }
 
   private buildDetail(): void {
@@ -184,7 +185,7 @@ export class DriveWorld {
     this.water.update(x, z);
     this.growth.update(x, z, this.frustum);
     this.groves.update(x, z, this.frustum);
-    this.singles?.update(x, z, this.frustum);
+    for (const field of this.singles) field.update(x, z, this.frustum);
   }
 
   animate(dt: number, x: number, z: number, _speed: number, wheels: readonly Readonly<TrailWheelSample>[], camera: THREE.Camera): void {
@@ -220,7 +221,7 @@ export class DriveWorld {
     this.growth.dispose();
     this.groves.dispose();
     this.water.dispose();
-    this.singles?.dispose();
+    for (const field of this.singles) field.dispose();
     this.impostors?.dispose();
     disposeTree(this.detail);
     this.group.removeFromParent();
