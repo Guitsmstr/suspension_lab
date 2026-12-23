@@ -180,6 +180,27 @@ check('todo el ambiente se trae tras el primer fotograma (R6)',
   deferredAts.every((t) => t > audioState.firstFrameAt),
   `${deferredAts.length} capas tras t=${Math.round(audioState.firstFrameAt)} ms`);
 
+// --- 2c. E4-S1 R1/R4/R12: the PC game opens on the start screen, stopped ---
+const screenIs = (want) => page.waitForFunction((s) => window.__sim.screen() === s, want, { timeout: 8000 })
+  .then(() => true, () => false);
+const homeState = () => page.evaluate(() => {
+  const p = window.__sim.vehicle.position;
+  return { screen: window.__sim.screen(), paused: window.__sim.paused(), clock: document.getElementById('lap-time').textContent,
+    x: p.x, z: p.z, focus: document.activeElement?.id };
+});
+const homeBefore = await homeState();
+await page.keyboard.down('w');
+await page.waitForTimeout(700);
+await page.keyboard.up('w');
+const homeAfter = await homeState();
+check('PC: start screen open, clock stopped, driving keys do nothing (R1/R12)',
+  homeBefore.screen === 'home' && homeAfter.paused && homeAfter.clock === '0:00.0'
+  && homeAfter.x === homeBefore.x && homeAfter.z === homeBefore.z && homeBefore.focus === 'btn-drive', JSON.stringify(homeAfter));
+await page.screenshot({ path: `${OUT}/02b-start.png` });
+await page.keyboard.press('Enter');
+check('PC: Enter starts driving (R4)', await screenIs('driving') && !await page.evaluate(() => window.__sim.paused()));
+await page.waitForTimeout(1200);
+
 // --- 3. la cámara de persecución debe quedar DETRÁS del coche ---
 const cam = await page.evaluate(() => {
   const sim = window.__sim;
@@ -232,35 +253,56 @@ check('el coche acelera con W', Number.isFinite(speedAfter) && speedAfter > 10 &
   `${before.hud} → ${after.hud} km/h · avance ${advanced.toFixed(1)} m`);
 await page.screenshot({ path: `${OUT}/03-driving.png` });
 
-// --- 3b. HUD a 1/4 de pantalla y minimapa abajo a la derecha ---
-const hudQ = await page.evaluate(() => {
-  const r = document.getElementById('hud')?.getBoundingClientRect();
-  if (!r) return null;
-  return { cx: r.left + r.width / 2, vw: window.innerWidth };
+// --- 3b. E4-S1 R6/R10/R23: HUD corners and no overlaps at three window sizes ---
+const hudIds = ['hud', 'lap-hud', 'minimap', 'hud-pause', 'key-help', 'trial-hud', 'trial-score', 'fps', 'race-warn', 'hud-notice', 'panel'];
+/** Visible HUD boxes that touch each other or leave the window. */
+const hudClashes = () => page.evaluate((ids) => {
+  const boxes = ids.map((id) => [id, document.getElementById(id)]).filter(([, el]) => el && !el.hidden)
+    .map(([id, el]) => [id, el.getBoundingClientRect(), getComputedStyle(el).visibility])
+    .filter(([, r, v]) => r.width > 0 && v === 'visible');
+  const bad = boxes.filter(([, r]) => r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).map(([id]) => `${id} outside`);
+  boxes.forEach(([a, p], i) => boxes.slice(i + 1).forEach(([b, q]) => {
+    if (p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom) bad.push(`${a}+${b}`);
+  }));
+  return { bad, count: boxes.length };
+}, hudIds);
+const SIZES = [[1280, 720], [2560, 1440], [1440, 900]];
+const clashesAtSizes = async () => {
+  const out = [];
+  for (const [width, height] of SIZES) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(350);
+    const { bad, count } = await hudClashes();
+    out.push(...bad.map((b) => `${width}×${height} ${b}`));
+    if (count < 4) out.push(`${width}×${height}: only ${count} boxes`);
+  }
+  return out;
+};
+const corners = await page.evaluate(() => {
+  const r = (id) => document.getElementById(id).getBoundingClientRect();
+  return { hud: [innerWidth - r('hud').right, innerHeight - r('hud').bottom], map: [r('minimap').left, innerHeight - r('minimap').bottom],
+    laps: [r('lap-hud').left, r('lap-hud').top] };
 });
-check('velocidad centrada a 1/4 de pantalla', hudQ !== null && Math.abs(hudQ.cx - hudQ.vw * 0.25) < hudQ.vw * 0.05,
-  JSON.stringify(hudQ));
-const mini = await page.evaluate(() => {
-  const c = document.getElementById('minimap');
-  if (!c) return null;
-  const r = c.getBoundingClientRect();
-  return {
-    w: Math.round(r.width),
-    h: Math.round(r.height),
-    right: Math.round(window.innerWidth - r.right),
-    bottom: Math.round(window.innerHeight - r.bottom),
-  };
+check('PC: speed bottom right, map bottom left, laps top left (R6)',
+  Object.values(corners).flat().every((v) => v >= 0 && v < 40), JSON.stringify(corners));
+// Every message at once is the worst case for the centre strip.
+await page.evaluate(() => {
+  for (const [id, text] of [['race-warn', 'Vuelta no válida — trazada incompleta'], ['hud-notice', 'Detén el vehículo para engranar o soltar la reductora (4L)']]) {
+    const el = document.getElementById(id);
+    el.textContent = text;
+    el.hidden = false;
+  }
+  document.getElementById('key-help').hidden = false;
+  window.__sim.settings.set('fps', true);
+  window.__sim.hold(true);
 });
-check('minimapa visible abajo a la derecha', mini !== null && mini.w > 100 && mini.h > 100 && mini.right < 30 && mini.bottom < 30,
-  JSON.stringify(mini));
-const overlap = await page.evaluate(() => {
-  const p = document.getElementById('panel')?.getBoundingClientRect();
-  const m = document.getElementById('minimap')?.getBoundingClientRect();
-  if (!p || !m) return null;
-  return { panelBottom: Math.round(p.bottom), miniTop: Math.round(m.top) };
+const roadClashes = await clashesAtSizes();
+await page.evaluate(() => {
+  for (const id of ['race-warn', 'hud-notice', 'key-help']) document.getElementById(id).hidden = true;
+  window.__sim.settings.set('fps', false);
+  window.__sim.hold(false);
 });
-check('el panel no tapa el minimapa', overlap !== null && overlap.panelBottom <= overlap.miniTop + 2,
-  JSON.stringify(overlap));
+check('PC: HUD boxes never overlap at 1280, 1440 and 2560 px (R10/R23)', roadClashes.length === 0, roadClashes.join(' | '));
 
 // --- 4b. la cámara no se aleja más del 5 % (+ retroceso con velocidad) ---
 // A 33 km/h el retardo del suavizado la dejaría ~2 m atrás (+26 %); el tope lo impide.
@@ -523,49 +565,22 @@ try {
   // se deja que el check falle con el estado real
 }
 const menuState = await page.evaluate(() => ({
-  open: !document.getElementById('menu')?.classList.contains('hidden'),
-  cars: document.querySelectorAll('#menu-cars .menu-card').length,
-  road: document.querySelectorAll('#menu-road .menu-card').length,
-  dirt: document.querySelectorAll('#menu-dirt .menu-card').length,
-  cams: document.querySelectorAll('#menu-cams .menu-card').length,
+  open: window.__sim.screen() === 'home' && !document.getElementById('menu').classList.contains('hidden'),
+  paused: window.__sim.paused(),
+  cars: [...document.querySelectorAll('#menu-cars .card')].map((el) => el.dataset.car),
+  tracks: [...document.querySelectorAll('#menu-tracks .card')].map((el) => [el.dataset.track, el.querySelector('b').textContent]),
+  images: [...document.querySelectorAll('#menu-cars img')].every((img) => img.complete && img.naturalWidth > 0),
+  outlines: [...document.querySelectorAll('#menu-tracks path')].every((p) => p.getTotalLength() > 60),
+  clipped: [...document.querySelectorAll('#menu .card :is(b, span)')].filter((el) => el.scrollWidth > el.clientWidth + 1).length,
 }));
-check('M abre el menú', menuState.open, JSON.stringify(menuState));
-// Conteos derivados del estado vivo (R13): asfalto/tierra del `tracks()`
-// (reutiliza el oráculo de la rotación T), coches de `roster()` (E3-S3) y
-// cámaras de los `cameraRig.mode` distintos observados al pulsar C.
-const rosterLength = await page.evaluate(() => window.__sim.roster().length);
-const expectedRoad = trackOracle.filter((t) => t.surface === 'asfalto').length;
-const expectedDirt = trackOracle.filter((t) => t.surface === 'tierra').length;
-const startCamMode = await page.evaluate(() => window.__sim.cameraRig.mode);
-const observedCamModes = [startCamMode];
-for (let i = 0; i < 6; i++) {
-  await page.keyboard.press('c');
-  try {
-    await page.waitForFunction((p) => window.__sim.cameraRig.mode !== p,
-      observedCamModes[observedCamModes.length - 1], { timeout: 3000 });
-  } catch {
-    // se deja que el check falle con el estado real
-  }
-  const camMode = await page.evaluate(() => window.__sim.cameraRig.mode);
-  if (camMode === startCamMode) break;
-  if (!observedCamModes.includes(camMode)) observedCamModes.push(camMode);
-}
-check(`el menú ofrece ${rosterLength} coches y ${trackOracle.length} circuitos`,
-  menuState.cars === rosterLength && menuState.road === expectedRoad &&
-  menuState.dirt === expectedDirt && menuState.cams === observedCamModes.length,
-  `${menuState.cars} coches · ${menuState.road + menuState.dirt} circuitos · ${menuState.cams} cámaras`);
-// Contra-oráculo del DOM: los títulos de las tarjetas deben igualar las
-// insignias del `tracks()` por superficie (dos lecturas vivas de acuerdo).
-const menuTitles = await page.evaluate(() => ({
-  road: [...document.querySelectorAll('#menu-road .menu-card-title')].map((el) => el.textContent ?? ''),
-  dirt: [...document.querySelectorAll('#menu-dirt .menu-card-title')].map((el) => el.textContent ?? ''),
-}));
-const oracleRoadBadges = trackOracle.filter((t) => t.surface === 'asfalto').map((t) => t.badge);
-const oracleDirtBadges = trackOracle.filter((t) => t.surface === 'tierra').map((t) => t.badge);
-check('el menú lista los circuitos del oráculo',
-  JSON.stringify(menuTitles.road) === JSON.stringify(oracleRoadBadges) &&
-  JSON.stringify(menuTitles.dirt) === JSON.stringify(oracleDirtBadges),
-  `${menuTitles.road.join(' | ')} / ${menuTitles.dirt.join(' | ')}`);
+check('M abre el menú y detiene la simulación', menuState.open && menuState.paused);
+check(`el menú ofrece los ${roster.length} coches con foto (R2)`,
+  menuState.cars.join() === roster.join() && menuState.images, menuState.cars.join(' · '));
+// Two live readings must agree: the cards against the `tracks()` oracle; the ring has its own entry.
+check('el menú lista los circuitos del oráculo con su trazado (R2)',
+  trackOracle.every((t) => menuState.tracks.some(([id, name]) => id === t.id && t.badge.includes(name)))
+  && menuState.tracks.length === trackOracle.length + 1 && menuState.outlines && menuState.clipped === 0,
+  menuState.tracks.map(([, name]) => name).join(' | '));
 await page.screenshot({ path: `${OUT}/05c-menu.png` });
 // Se elige el segundo coche de la lista + el primer tierra del oráculo.
 const menuTargetCar = roster[1];
@@ -575,7 +590,7 @@ await page.evaluate((id) => {
 }, menuTargetCar);
 await page.waitForTimeout(300);
 await page.evaluate((id) => {
-  document.querySelector(`#menu-dirt [data-track="${id}"]`)?.click();
+  document.querySelector(`#menu-tracks [data-track="${id}"]`)?.click();
 }, menuTargetTrack);
 await page.waitForTimeout(400);
 const menuPick = await page.evaluate(() => ({
@@ -607,27 +622,86 @@ await page.waitForTimeout(300);
 await page.keyboard.press('t');
 await page.waitForTimeout(300);
 
-// --- 5f. panel contraíble con O (esperas amplias: a 3 fps por software
-// un fotograma tarda ~330 ms y la pulsación se procesa en el siguiente) ---
-await page.keyboard.press('o');
-await page.waitForTimeout(600);
-const collapsed = await page.evaluate(() => ({
-  cls: document.getElementById('panel')?.classList.contains('collapsed') ?? false,
-  hidden: getComputedStyle(document.getElementById('params')).display === 'none',
-  teleHidden: getComputedStyle(document.getElementById('telemetry-panel')).display === 'none',
+// --- 5f. E4-S1 R20: tuning drawer with O, closed at start, car still running ---
+const drawer = () => page.evaluate(() => ({
+  shown: document.getElementById('params').offsetParent !== null,
+  telemetry: document.querySelectorAll('#panel #wheel-bars .wheel-row').length,
+  paused: window.__sim.paused(),
 }));
-check('O contrae el panel', collapsed.cls && collapsed.hidden, JSON.stringify(collapsed));
-check('O oculta la telemetría con el panel', collapsed.teleHidden, JSON.stringify(collapsed));
-await page.screenshot({ path: `${OUT}/05-collapsed.png` });
+const drawerBefore = await drawer();
 await page.keyboard.press('o');
-await page.waitForTimeout(600);
-const restored = await page.evaluate(() => ({
-  cls: document.getElementById('panel')?.classList.contains('collapsed') ?? true,
-  shown: getComputedStyle(document.getElementById('params')).display !== 'none',
-  teleShown: getComputedStyle(document.getElementById('telemetry-panel')).display !== 'none',
-}));
-check('O restaura el panel', !restored.cls && restored.shown, JSON.stringify(restored));
-check('O restaura la telemetría con el panel', restored.teleShown, JSON.stringify(restored));
+const drawerOpened = await screenIs('tune');
+const drawerOpen = await drawer();
+check('O abre la puesta a punto con la telemetría y el coche sigue en marcha (R20)',
+  !drawerBefore.shown && drawerOpened && drawerOpen.shown && drawerOpen.telemetry === 4 && !drawerOpen.paused, JSON.stringify(drawerOpen));
+await page.screenshot({ path: `${OUT}/05-tune.png` });
+const drawerClashes = await clashesAtSizes();
+check('PC: the HUD makes room for the drawer (R10/R23)', drawerClashes.length === 0, drawerClashes.join(' | '));
+{
+  const readTune = () => page.evaluate(() => ['fSpring', 'tireMu', 'roughness'].map((k) => window.__sim.params.get(k)));
+  const factory = await readTune();
+  await page.locator('#params [data-key="fSpring"] input').focus();
+  const steerBefore = await page.evaluate(() => window.__sim.params.get('fSpring'));
+  await page.keyboard.press('ArrowRight');
+  const moved = await page.evaluate(() => window.__sim.params.get('fSpring'));
+  await page.evaluate(() => window.__sim.params.set('tireMu', 0.5));
+  await page.locator('#btn-restore').click();
+  const restoredTune = await readTune();
+  check('PC: a focused slider takes the arrow keys; restore brings the car values back (R21/R22)',
+    moved > steerBefore && restoredTune.join() === factory.join(), `${steerBefore} → ${moved}; ${restoredTune.join()}`);
+}
+await page.keyboard.press('o');
+check('O cierra la puesta a punto', await screenIs('driving') && !(await drawer()).shown);
+
+// --- 5i. E4-S1 R11–R19: pause, settings, one-step Esc and graphics level ---
+{
+  const live = () => page.evaluate(() => {
+    const p = window.__sim.vehicle.position;
+    const w = window.__sim.world();
+    return { x: p.x, z: p.z, clock: document.getElementById('lap-time').textContent, shadows: w.shadows, ink: w.contours, dpr: w.dpr, draws: w.drawCalls };
+  });
+  await page.keyboard.press('Escape');
+  const paused = await screenIs('pause');
+  const p0 = await live();
+  await page.waitForTimeout(600);
+  const p1 = await live();
+  const items = await page.locator('#pause button').allInnerTexts();
+  check('PC: Esc pauses; car and clock stand still; the menu has its six entries (R11)',
+    paused && p0.x === p1.x && p0.z === p1.z && p0.clock === p1.clock
+    && ['Continuar', 'Reiniciar', 'Cambiar coche o pista', 'Puesta a punto', 'Ajustes', 'Controles'].every((t, i) => items[i]?.startsWith(t)),
+    items.map((t) => t.split('\n')[0]).join(' · '));
+  await page.screenshot({ path: `${OUT}/05d-pause.png` });
+  // Keyboard only: Tab down to Ajustes, Enter, then across the sheet to Baja.
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  const inSettings = await screenIs('settings');
+  const ring = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await renderedFrame(page);
+  const low = await live();
+  check('PC: settings reached and Baja chosen with the keyboard alone, focus visible (R15/R22)',
+    inSettings && ring === 'solid' && await page.evaluate(() => window.__sim.settings.get('graphics')) === 'low', `outline=${ring}`);
+  check('PC: Baja drops shadows, outlines and draws without moving the car (R16/R17)',
+    p1.shadows && !low.shadows && !low.ink && low.dpr <= 1 && low.draws < p1.draws && low.x === p1.x && low.z === p1.z && low.clock === p1.clock,
+    `draws ${p1.draws} → ${low.draws}`);
+  await page.screenshot({ path: `${OUT}/05e-settings.png` });
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('suspension-lab:settings:v1')));
+  check('PC: the choice is stored for the next visit (R5)', stored?.graphics === 'low' && stored.car === await page.evaluate(() => window.__sim.carId()), JSON.stringify(stored));
+  await page.locator('[data-set="graphics"][data-value="high"]').click();
+  await renderedFrame(page);
+  const high = await live();
+  check('PC: Alta restores the full picture (R16)', high.shadows && high.draws === p1.draws, `draws=${high.draws}`);
+  await page.keyboard.press('Escape');
+  const back1 = await screenIs('pause');
+  await page.keyboard.press('Escape');
+  check('PC: Esc goes back one step at a time (R13)', back1 && await screenIs('driving'));
+  await page.keyboard.press('h');
+  const keysOpen = await screenIs('settings') && await page.locator('#page-keys').isVisible();
+  await page.keyboard.press('h');
+  check('PC: H shows the controls (R24)', keysOpen && await screenIs('driving'));
+}
 
 // --- 5b. vista de órbita para revisar el coche en tres cuartos ---
 // (la entrada es por flanco: hay que dejar pasar un fotograma entre pulsaciones)
@@ -727,6 +801,10 @@ const switchCar = async (id) => {
   }
   throw new Error(`Could not select car ${id}`);
 };
+// The aid and transfer controls live in the drawer: keep it open, every section unfolded.
+await page.keyboard.press('o');
+await screenIs('tune');
+await page.evaluate(() => document.querySelectorAll('#panel details').forEach((d) => { d.open = true; }));
 await page.keyboard.press('r');
 for (const id of ['sport', 'offroad']) {
   await switchCar(id);
@@ -790,7 +868,7 @@ await switchCar('jimny');
   // Pause physics, not input or rendering: the exact scripted speed then survives
   // until the frame that consumes L, even under slow software rendering.
   const setPaused = async (want) => {
-    if ((await page.evaluate(() => window.__sim.paused())) !== want) await page.keyboard.press('p');
+    await page.evaluate((on) => window.__sim.hold(on), want);
     await page.waitForFunction((paused) => window.__sim.paused() === paused, want, { timeout: transferTimeout });
   };
   const wasPaused = await page.evaluate(() => window.__sim.paused());
@@ -883,6 +961,8 @@ await switchCar('jimny');
     `antes=${before} ahora=${back.badge}`);
 }
 
+await page.keyboard.press('o');
+await screenIs('driving');
 // E2-S12 T4: exercise the menu, closed/open map, delegates, reset and re-entry.
 {
   const menuForWorld = async () => {
@@ -910,7 +990,7 @@ await switchCar('jimny');
   const oldMenuEntry = await page.locator('#menu [data-track="stadium"]').count();
   const card = await page.locator('#menu [data-track="cocora"]').innerText();
   check('Cocora: reemplaza al Estadio y se anuncia como prueba de habilidad',
-    !!trailEntry && !oracleIds.includes('stadium') && oldMenuEntry === 0 && card.includes('Prueba de habilidad')
+    !!trailEntry && !oracleIds.includes('stadium') && oldMenuEntry === 0 && card.includes('Prueba 4x4')
     && card.includes('Trocha del Cocora'), card.replaceAll('\n', ' · '));
   await select('monaco');
   const smallBefore = await snap();
@@ -964,13 +1044,15 @@ await switchCar('jimny');
     `${(driven.z - entered.z).toFixed(2)} m · mapa abierto=${driven.openMap} · puerta=${gatePaint} · cronómetro oculto=${driven.lapHidden}`);
   const hudOverlap = await page.evaluate(() => {
     const hud = document.getElementById('trial-hud').getBoundingClientRect();
-    return ['help', 'telemetry-panel', 'panel', 'minimap'].filter((id) => {
+    return ['trial-score', 'hud', 'hud-pause', 'minimap'].filter((id) => {
       const r = document.getElementById(id).getBoundingClientRect();
       return r.width > 0 && r.height > 0 && r.left < hud.right && r.right > hud.left && r.top < hud.bottom && r.bottom > hud.top;
     });
   });
-  check('Cocora: el HUD de la prueba no queda cubierto en escritorio', hudOverlap.length === 0,
-    `solapes=${hudOverlap.length}`);
+  const trailClashes = await clashesAtSizes();
+  const steps = await page.locator('.trial-steps i').evaluateAll((els) => els.map((el) => el.className || '-').join(''));
+  check('Cocora: el HUD de la prueba no queda cubierto en escritorio', hudOverlap.length === 0 && trailClashes.length === 0
+    && steps === 'now------', `solapes=${hudOverlap.length} ${trailClashes.join(' | ')} · ${steps}`);
   await mkdir(COCORA_SHOTS, { recursive: true });
   const desktopShot = join(COCORA_SHOTS, 'cocora-desktop.png');
   await page.screenshot({ path: desktopShot });
@@ -978,10 +1060,11 @@ await switchCar('jimny');
 
   await page.keyboard.press('r');
   await page.waitForFunction(() => window.__sim.world().trial?.resets === 1);
-  await page.locator('#btn-reset').click();
+  await page.keyboard.press('Escape');
+  await page.locator('#pause [data-do="restart"]').click();
   await page.waitForFunction(() => window.__sim.world().trial?.resets === 2);
   const reset = await snap();
-  check('Cocora: R y panel reinician una vez cada uno, conservando 4L',
+  check('Cocora: R y el menú de pausa reinician una vez cada uno, conservando 4L',
     reset.mode4wd === 2 && reset.trial.resets === 2 && reset.trial.points === 0 && Math.abs(reset.z + 92) < 0.08,
     `reinicios=${reset.trial.resets} · z=${reset.z.toFixed(2)}`);
   await switchCar('sport');
@@ -1019,6 +1102,21 @@ await switchCar('jimny');
       && s.fogColor === smallBefore.fogColor)
       && JSON.stringify(visit.trailScenery) === JSON.stringify(entered.trailScenery);
     revisitCalls.push(await renderedFrame(page));
+  }
+  // E4-S1 R16–R18: the level changes mid-trial; the run, terrain and obstacles stay.
+  {
+    const before = await snap();
+    await page.evaluate(() => window.__sim.settings.set('graphics', 'low'));
+    const lowCalls = await renderedFrame(page);
+    const low = await snap();
+    await page.evaluate(() => window.__sim.settings.set('graphics', 'high'));
+    await renderedFrame(page);
+    const high = await snap();
+    check('Cocora desktop: Baja and back to Alta mid-trial keep the run and rebuild the scenery (R16/R17/R18)',
+      low.trailScenery.reduced && !low.trailScenery.shafts && !low.shadows && low.trailGroup === before.trailGroup
+      && JSON.stringify(low.trial) === JSON.stringify(before.trial) && low.trailSampler && lowCalls <= 100
+      && JSON.stringify(high.trailScenery) === JSON.stringify(before.trailScenery) && high.trailMeshes === before.trailMeshes && high.shadows,
+      `instances ${before.trailScenery.instances} → ${low.trailScenery.instances}; draws=${lowCalls}`);
   }
   const views = await reviewCocora(page, check, COCORA_SHOTS);
   const desktopCounts = [initialCalls, driven.drawCalls, ...revisitCalls, ...views];

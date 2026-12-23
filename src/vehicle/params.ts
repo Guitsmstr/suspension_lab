@@ -11,6 +11,8 @@ export interface ParamSpec {
   step: number;
   def: number;
   group: string;
+  /** What moving the control does, in plain words (PC tuning drawer). */
+  help?: string;
   /**
    * UI control: 'range' slider (default), 0/1 'toggle' checkbox or 'select'
    * (value = index into `options`).
@@ -42,6 +44,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.5,
     def: 30,
     group: 'Suspensión delantera',
+    help: 'Más duro: responde antes. Más blando: absorbe mejor.',
   },
   {
     key: 'fBump',
@@ -52,6 +55,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 50,
     def: 3100,
     group: 'Suspensión delantera',
+    help: 'Frena la rueda al subir por un bache.',
   },
   {
     key: 'fRebound',
@@ -62,6 +66,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 50,
     def: 4800,
     group: 'Suspensión delantera',
+    help: 'Frena la rueda al volver a bajar.',
   },
   {
     key: 'fArb',
@@ -72,6 +77,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.5,
     def: 20,
     group: 'Suspensión delantera',
+    help: 'Más dura: se inclina menos en curva, pero gira menos.',
   },
   {
     key: 'fPreload',
@@ -82,6 +88,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 1,
     def: 0,
     group: 'Suspensión delantera',
+    help: 'Sube o baja la parte delantera.',
   },
 
   // ---- Suspensión trasera ----
@@ -94,6 +101,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.5,
     def: 38,
     group: 'Suspensión trasera',
+    help: 'Más duro: la cola se mueve antes. Más blando: absorbe mejor.',
   },
   {
     key: 'rBump',
@@ -104,6 +112,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 50,
     def: 2900,
     group: 'Suspensión trasera',
+    help: 'Frena la rueda al subir por un bache.',
   },
   {
     key: 'rRebound',
@@ -114,6 +123,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 50,
     def: 4550,
     group: 'Suspensión trasera',
+    help: 'Frena la rueda al volver a bajar.',
   },
   {
     key: 'rArb',
@@ -124,6 +134,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.5,
     def: 15,
     group: 'Suspensión trasera',
+    help: 'Más dura: se inclina menos, pero la cola derrapa antes.',
   },
   {
     key: 'rPreload',
@@ -134,6 +145,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 1,
     def: 0,
     group: 'Suspensión trasera',
+    help: 'Sube o baja la parte trasera.',
   },
 
   // ---- Neumáticos (compuesto; la superficie multiplica aparte: ver surface.ts) ----
@@ -146,6 +158,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.01,
     def: 1.05,
     group: 'Neumáticos',
+    help: 'Más alto: se agarra más. Más bajo: patina antes.',
   },
   {
     key: 'tireVertStiff',
@@ -188,6 +201,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.05,
     def: 1,
     group: 'Tren motriz',
+    help: 'Multiplica la fuerza del motor.',
   },
   {
     key: 'driveBias',
@@ -198,6 +212,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.01,
     def: 0,
     group: 'Tren motriz',
+    help: '0 empuja solo atrás; 1 empuja solo adelante.',
     // Hidden for cars with a transfer case: the mode sets the split (R63).
     capability: 'noTransfer',
   },
@@ -225,6 +240,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.05,
     def: 1,
     group: 'Tren motriz',
+    help: 'Más alto: frena más, pero bloquea antes.',
   },
 
   // ---- Dirección y entorno ----
@@ -237,6 +253,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 1,
     def: 32,
     group: 'Dirección y entorno',
+    help: 'Cuánto giran las ruedas como máximo.',
   },
   {
     key: 'roughness',
@@ -247,6 +264,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.05,
     def: 0.5,
     group: 'Dirección y entorno',
+    help: 'Más alto: más baches en el terreno.',
   },
 
   // ---- Driver aids (E2-S2 R27): 0/1 toggles, global default off; aid-equipped

@@ -27,7 +27,7 @@ Arcade web racers fake weight transfer. Suspension Lab simulates it: spring/damp
 2. Garage: 4 cars (sport/Tesla-like, offroad 4x4, Kwid FWD, and Suzuki Jimny JB74 4x4 with part-time 4WD), each with distinct mass, aero, and drivetrain.
 3. Circuits: 3 small-world tracks (Monaco/Barranquilla asphalt, Baja/Stadium dirt) + Nürburgring Nordschleife 1:1 streaming world.
 4. Desktop input (keyboard/mouse orbit+zoom) and phone input (touch buttons + accelerometer tilt steering, phone-only UI).
-5. Live tuning panel generated from `PARAM_SPECS`, telemetry HUD, minimap, race director (laps/timers), granular game audio.
+5. PC start screen, pause and settings with a manual graphics level (Alta/Baja); live tuning drawer generated from `PARAM_SPECS` with telemetry; driving HUD, minimap, race director (laps/timers), granular game audio.
 6. Deterministic validation: headless physics suite, launch suite, touch suite.
 
 ### Out
@@ -38,7 +38,7 @@ Arcade web racers fake weight transfer. Suspension Lab simulates it: spring/damp
 
 ## 5. Functional requirements
 
-- **FR-01 — Driving:** keyboard drive (WASD/arrows, space handbrake, shift test mode, R reset with countdown, C camera, P pause, T track, V car, M menu, O collapse, N sound, L transfer-mode cycle on transfer-equipped cars).
+- **FR-01 — Driving:** keyboard drive (WASD/arrows, space handbrake, shift test mode, R reset with countdown, C camera, Esc or P pause, T track, V car, M start screen, O tuning drawer, H controls, N sound, L transfer-mode cycle on transfer-equipped cars).
 - **FR-02 — Phone driving:** touch buttons (steer/gas/brake/handbrake/reset/pause/menu/camera/fullscreen) visible on coarse-pointer devices only; tilt-to-steer with permission flow, center calibration, and invert toggle; persisted chase camera while driving. The transfer button is visible only on coarse-pointer devices with a transfer-equipped car selected, shows the current mode, and follows the keyboard cycle without covering driving controls.
 - **FR-03 — Garage:** V cycles through the 4 cars. Switching rebuilds the visual shell live, applies the setup preset, and respawns at the active track start.
 - **FR-04 — Tracks:** track switch swaps the active world (small 320 m vs streaming ring), respawns the car, and updates badge/minimap/race director.

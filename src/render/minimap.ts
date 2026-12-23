@@ -28,6 +28,8 @@ export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
   private pts: readonly MapPoint[] = [];
   private isOpen = false;
+  /** Car marker size; the PC map is drawn smaller on screen. */
+  markerScale = 1;
 
   get openRoute(): boolean { return this.isOpen; }
   private minX = 0;
@@ -107,16 +109,6 @@ export class Minimap {
       ctx.arc(mapX(finish.x, ox, s), mapZ(finish.z, oz, s), 4, 0, Math.PI * 2);
       ctx.fillStyle = '#f0e2ca';
       ctx.fill();
-      if (gate) {
-        const wx = gate.tz * gate.halfWidth;
-        const wz = gate.tx * gate.halfWidth;
-        ctx.beginPath();
-        ctx.moveTo(mapX(gate.x - wx, ox, s), mapZ(gate.z + wz, oz, s));
-        ctx.lineTo(mapX(gate.x + wx, ox, s), mapZ(gate.z - wz, oz, s));
-        ctx.strokeStyle = '#ffc44d';
-        ctx.lineWidth = 4;
-        ctx.stroke();
-      }
     }
 
     // Coche: triángulo orientado según el avance.
@@ -124,9 +116,10 @@ export class Minimap {
     ctx.translate(mapX(x, ox, s), mapZ(z, oz, s));
     ctx.rotate(Math.atan2(hx, -hz));
     ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(5.5, 6);
-    ctx.lineTo(-5.5, 6);
+    const k = this.markerScale;
+    ctx.moveTo(0, -8 * k);
+    ctx.lineTo(5.5 * k, 6 * k);
+    ctx.lineTo(-5.5 * k, 6 * k);
     ctx.closePath();
     ctx.fillStyle = '#ffb454';
     ctx.fill();
@@ -134,5 +127,17 @@ export class Minimap {
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
     ctx.stroke();
     ctx.restore();
+
+    // Next gate last: the car marker must not hide it.
+    if (this.isOpen && gate) {
+      const wx = gate.tz * gate.halfWidth;
+      const wz = gate.tx * gate.halfWidth;
+      ctx.beginPath();
+      ctx.moveTo(mapX(gate.x - wx, ox, s), mapZ(gate.z + wz, oz, s));
+      ctx.lineTo(mapX(gate.x + wx, ox, s), mapZ(gate.z - wz, oz, s));
+      ctx.strokeStyle = '#ffc44d';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
   }
 }

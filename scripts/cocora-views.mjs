@@ -17,12 +17,8 @@ const views = [
 /** Staged visual witnesses, not live trial runs or physics acceptance tests. */
 export async function reviewCocora(page, check, shots, mobile = false) {
   const startPaused = await page.evaluate(() => window.__sim.paused());
-  if (!startPaused) await page.keyboard.press('p');
+  await page.evaluate(() => window.__sim.hold(true));
   await page.waitForFunction(() => window.__sim.paused());
-  const hud = await page.evaluate(() => ({ help: !document.getElementById('help').classList.contains('hidden'),
-    panel: !document.getElementById('panel').classList.contains('collapsed') }));
-  if (!mobile && hud.help) await page.keyboard.press('h');
-  if (!mobile && hud.panel) await page.keyboard.press('o');
   const counts = [];
   for (const [view, x, z, azimuth, polar, distance] of views) {
     const pose = await page.evaluate(({ x, z, azimuth, polar, distance, view }) => {
@@ -49,8 +45,6 @@ export async function reviewCocora(page, check, shots, mobile = false) {
       console.log(`  Cocora review capture: ${path}`);
     }
   }
-  if (!mobile && hud.help) await page.keyboard.press('h');
-  if (!mobile && hud.panel) await page.keyboard.press('o');
-  if (!startPaused) await page.keyboard.press('p');
+  if (!startPaused) await page.evaluate(() => window.__sim.hold(false));
   return counts;
 }

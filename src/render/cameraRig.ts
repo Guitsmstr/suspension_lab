@@ -12,6 +12,9 @@ const MODE_LABEL: Record<CameraMode, string> = {
   orbit: 'órbita',
 };
 
+const SHOWCASE_ANGLE = 0.78;
+const SHOWCASE_DISTANCE = 6.4;
+
 export class CameraRig {
   mode: CameraMode = 'chase';
   distance = 8.2;
@@ -36,6 +39,8 @@ export class CameraRig {
   private readonly frameDelta = new THREE.Vector3();
   private chaseInit = false;
   private snap = false;
+  /** Start screen view: front three-quarter, car right of the centre. */
+  showcase = false;
 
   /** A world/respawn discontinuity is not steering or camera travel. */
   snapAtNextFrame(): void {
@@ -84,6 +89,16 @@ export class CameraRig {
     this.snap = false;
     const forward = this.tmp.copy(this.up).set(0, 0, 1).applyQuaternion(this.carQuat);
     const speed = vehicle.velocity.length();
+
+    if (this.showcase) {
+      const yaw = Math.atan2(forward.x, forward.z);
+      const sin = Math.sin(yaw + SHOWCASE_ANGLE);
+      const cos = Math.cos(yaw + SHOWCASE_ANGLE);
+      camera.position.set(pos.x + sin * SHOWCASE_DISTANCE, pos.y + 1.15, pos.z + cos * SHOWCASE_DISTANCE);
+      // Aim left of the car and below it: the text and the cards stay clear.
+      camera.lookAt(this.look.set(pos.x - cos * 0.75, pos.y - 0.55, pos.z + sin * 0.75));
+      return;
+    }
 
     if (this.mode === 'hood') {
       // POV de conductor con guías visuales: cámara un poco más atrás y

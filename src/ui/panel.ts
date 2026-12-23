@@ -97,6 +97,11 @@ export class Panel {
   private readonly hudRpm: HTMLElement | null;
   private readonly hudRpmFill: HTMLElement | null;
   private readonly hudSurface: HTMLElement | null;
+  private shownSpeed = NaN;
+  private shownGear = NaN;
+  private shownRpm = NaN;
+  /** Live telemetry is written only while its view can be seen. */
+  telemetryVisible = true;
   private lastTelemetry: VehicleTelemetry | null = null;
 
   constructor(
@@ -111,9 +116,10 @@ export class Panel {
     for (const spec of PARAM_SPECS) {
       if (spec.group !== currentGroup || group === null) {
         currentGroup = spec.group;
-        const g = document.createElement('div');
+        const g = document.createElement('details');
         g.className = 'group';
-        g.innerHTML = `<h2>${spec.group}</h2>`;
+        g.open = this.groupEls.length === 0;
+        g.innerHTML = `<summary>${spec.group}</summary>`;
         container.appendChild(g);
         group = { header: g, params: [] };
         this.groupEls.push(group);
@@ -122,7 +128,7 @@ export class Panel {
       paramEl.dataset.key = spec.key;
       group.params.push(paramEl);
       if (spec.capability) this.capabilityEls.push({ el: paramEl, cap: spec.capability });
-      container.appendChild(paramEl);
+      group.header.appendChild(paramEl);
     }
 
     this.buildTelemetry();
@@ -164,8 +170,9 @@ export class Panel {
   }
 
   private buildParam(spec: ParamSpec): HTMLElement {
-    const wrap = document.createElement('div');
+    const wrap = document.createElement('label');
     wrap.className = 'param';
+    if (spec.help) wrap.dataset.help = spec.help;
 
     const row = document.createElement('div');
     row.className = 'row';
@@ -328,7 +335,7 @@ export class Panel {
   private buildWheelBars(): void {
     const host = document.getElementById('wheel-bars');
     if (!host) return;
-    const names = ['Del. izq.', 'Del. der.', 'Tras. izq.', 'Tras. der.'];
+    const names = ['Delantera izq.', 'Delantera der.', 'Trasera izq.', 'Trasera der.'];
     for (let i = 0; i < 4; i++) {
       const row = document.createElement('div');
       row.className = 'wheel-row';
@@ -445,9 +452,14 @@ export class Panel {
     this.lastTelemetry = t;
 
     // HUD: velocidad, marcha y régimen
-    if (this.hudSpeed) this.hudSpeed.textContent = String(Math.round(t.speedKph));
-    if (this.hudGear) this.hudGear.textContent = t.gear <= 0 ? 'R' : String(t.gear);
-    if (this.hudRpm) this.hudRpm.textContent = String(Math.round(t.rpm));
+    const speed = Math.round(t.speedKph);
+    if (this.hudSpeed && speed !== this.shownSpeed) this.hudSpeed.textContent = String((this.shownSpeed = speed));
+    if (this.hudGear && t.gear !== this.shownGear) {
+      this.shownGear = t.gear;
+      this.hudGear.textContent = t.gear <= 0 ? 'R' : String(t.gear);
+    }
+    const rpm = Math.round(t.rpm);
+    if (this.hudRpm && rpm !== this.shownRpm) this.hudRpm.textContent = String((this.shownRpm = rpm));
     if (this.hudRpmFill) {
       this.hudRpmFill.style.width = `${tachFill(this.hud, t.rpm)}%`;
     }
@@ -466,9 +478,11 @@ export class Panel {
     if (this.hudTransfer && t.transferMode !== this.transferShown) {
       this.transferShown = t.transferMode;
       this.hudTransfer.textContent = TRANSFER_LABELS[t.transferMode] ?? '2H';
+      this.hudTransfer.classList.toggle('road', t.transferMode === 0);
     }
     if (this.hudSurface) this.hudSurface.textContent = SURFACE_BADGE[t.surface] ?? t.surface;
 
+    if (!this.telemetryVisible) return;
     const set = (key: string, text: string) => {
       const el = this.statEls.get(key);
       if (el) el.textContent = text;

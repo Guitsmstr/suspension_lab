@@ -18,6 +18,10 @@ export interface InputState {
 const STEER_RATE = 3.2; // unidades/s hacia el objetivo
 const STEER_RETURN = 5.0; // unidades/s al centrar
 
+function isControl(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest('input, select, button, summary') !== null;
+}
+
 export class Input {
   readonly state: InputState = {
     throttle: 0,
@@ -26,6 +30,9 @@ export class Input {
     handbrake: false,
     testMode: false,
   };
+
+  /** A menu is open: keys reach its buttons and never the car. */
+  menuOpen = false;
 
   private keys = new Set<string>();
   private pressed = new Set<string>(); // flanco de pulsación (una vez por tecla)
@@ -54,6 +61,8 @@ export class Input {
     window.addEventListener('keydown', (e) => {
       // Evita el scroll con las flechas / espacio
       if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        // A focused control (tuning drawer, menus) keeps its own arrows and space.
+        if (this.menuOpen || isControl(e.target)) return;
         e.preventDefault();
       }
       if (e.repeat) return; // el auto-repeat del sistema no re-dispara acciones
@@ -65,7 +74,7 @@ export class Input {
   }
 
   private down(...codes: string[]): boolean {
-    return codes.some((c) => this.keys.has(c));
+    return !this.menuOpen && codes.some((c) => this.keys.has(c));
   }
 
   /** Llamar cada frame con dt en segundos. */
@@ -93,6 +102,11 @@ export class Input {
     const step = rate * dt;
     s.steer += Math.abs(diff) <= step ? diff : Math.sign(diff) * step;
     s.steer = Math.max(-1, Math.min(1, s.steer));
+  }
+
+  /** Forgets unused presses so a key hit in a menu cannot act later. */
+  clearPresses(): void {
+    this.pressed.clear();
   }
 
   /** Devuelve true una sola vez cuando se pulsa la tecla (flanco). */

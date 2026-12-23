@@ -46,7 +46,6 @@ export class WheelEffects {
   readonly spacing: number;
   readonly particles: THREE.InstancedMesh;
   readonly marks: THREE.Mesh;
-  readonly dirt = { value: 0 };
   private readonly position: Float32Array;
   private readonly velocity: Float32Array;
   private readonly expires: Float64Array;
@@ -69,7 +68,12 @@ export class WheelEffects {
   private peak = 0;
   private readonly emitted = new Uint32Array(3);
 
-  constructor(reduced: boolean, private readonly ground: { heightAt(x: number, z: number): number }) {
+  constructor(
+    reduced: boolean,
+    private readonly ground: { heightAt(x: number, z: number): number },
+    /** Mud on the car; its materials keep this object, so the owner may share it. */
+    readonly dirt = { value: 0 },
+  ) {
     this.group.name = 'cocora-wheel-effects';
     this.particleCap = reduced ? 96 : 256;
     this.markCap = reduced ? 192 : 512;

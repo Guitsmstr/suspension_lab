@@ -7,3 +7,4 @@ import './engineRate.test.ts';
 import './tire.test.ts';
 import './tach.test.ts';
 import './synth.test.ts';
+import './ui.test.ts';

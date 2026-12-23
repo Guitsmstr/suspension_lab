@@ -80,6 +80,12 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+/** Stored master volume, or null when none is saved (a first visit is not muted). */
+export function savedVolume(raw: string | null): number | null {
+  if (raw === null || raw.trim() === '' || !Number.isFinite(Number(raw))) return null;
+  return clamp(Number(raw), 0, 1);
+}
+
 /** Normalised engine rpm for the per-car audio map (pure, allocation-free). */
 export function engineRpmN(ea: EngineAudioSpec, rpm: number): number {
   return clamp((rpm - ea.rpmIdle) / (ea.rpmMax - ea.rpmIdle), -0.1, 1.15);
@@ -304,8 +310,7 @@ export class GameAudio {
       this.master.gain.value = MIX.master;
       this.master.connect(this.ctx.destination);
       try {
-        const saved = Number(globalThis.localStorage?.getItem(VOLUME_KEY));
-        if (Number.isFinite(saved)) this.volume = clamp(saved, 0, 1);
+        this.volume = savedVolume(globalThis.localStorage?.getItem(VOLUME_KEY) ?? null) ?? this.volume;
       } catch {
         // sin almacenamiento: volumen por defecto
       }

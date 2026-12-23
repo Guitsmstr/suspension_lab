@@ -18,6 +18,8 @@ export class TrialHud {
   private readonly stuck = document.getElementById('trial-stuck')!;
   private readonly resets = document.getElementById('trial-resets')!;
   private readonly points = document.getElementById('trial-points')!;
+  /** One mark per section (PC layout only). */
+  private readonly steps = Array.from(this.root.querySelectorAll('.trial-steps i'));
   private lastSection = -1;
   private lastHint = '';
   private lastClean = -1;
@@ -38,6 +40,7 @@ export class TrialHud {
       this.lastSection = i;
       this.label.textContent = trial.finished ? FINISH : TITLE[i];
       this.progress.textContent = PROGRESS[i];
+      for (let k = 0; k < this.steps.length; k++) this.steps[k].className = k < i ? 'done' : k === i ? 'now' : '';
     }
     const hint = trial.finished ? '' : trial.needsReentry ? REENTRY : trial.isStuck ? STUCK : COCORA_SECTIONS[i].hint;
     if (hint !== this.lastHint) this.hint.textContent = this.lastHint = hint;

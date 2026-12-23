@@ -91,6 +91,9 @@ export class RaceDirector {
   /** Décima mostrada (minuto empaquetado + décima redondeada del resto). */
   private shownTenth = -1;
 
+  /** HUD text for the number of closed laps; the PC names the lap under way. */
+  lapText: (closed: number) => string = (closed) => `V${closed}`;
+
   private readonly elTime: HTMLElement | null;
   private readonly elLast: HTMLElement | null;
   private readonly elBest: HTMLElement | null;
@@ -242,7 +245,7 @@ export class RaceDirector {
     if (force) {
       if (this.elLast) this.elLast.textContent = fmtTime(this.last);
       if (this.elBest) this.elBest.textContent = fmtTime(this.best);
-      if (this.elLap) this.elLap.textContent = this.lapCount > 0 ? `V${this.lapCount}` : 'V0';
+      if (this.elLap) this.elLap.textContent = this.lapText(this.lapCount);
     }
     if (this.elWarn) {
       let msg: string | null = null;
