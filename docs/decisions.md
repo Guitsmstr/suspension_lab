@@ -241,3 +241,9 @@ The stakeholder approved a realistic Valle de Cocora whose pieces can later dres
 At full Retina density the valley took 18–20 ms per frame uncapped, over the 16.7 ms budget, even after gating the shader and drawing ground and sky last. Alta in Cocora therefore caps pixel density at 1.5 (2 elsewhere). The browser suites still render in software by default; `CHECK_GPU=1` uses the Mac's GPU, because the launch suite takes 7.5 minutes in software with the new valley. The software wait for the first Cocora drive grew from 18 s to 120 s for that reason.
 
 E2-S15, the long drive, will replace the scored seven-section trial in the menu (stakeholder, 2026-12-22).
+
+## D54 — Living Cocora: own light, recorded water, rule-driven tyre effects · 2026-12-23 · accepted
+
+The stakeholder drove towards one more step in graphics and sound for Cocora (E2-S16) and asked to send the prototype to `main`. Cocora now sets its own sun, reflections and haze on entry and restores the shared ones on exit, because the race-track sky did not match its overcast. The synthesised splash of D51 gives way to public-domain recordings that load only in Cocora. Dust and spray follow pure rules of speed, slip, load and soil, because the trail and the grass both report `gravel` and dust appeared as soon as a wheel moved.
+
+The Cocora asset limit rises from 5 to 7 MB. The far mountains change shape; hills within 112 m and the corridor do not. No free recording of a car in water was good enough, so the wash is built from a person wading and the splashes from a bathtub.
