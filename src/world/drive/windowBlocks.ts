@@ -5,6 +5,7 @@ import { newHit } from './curve';
 import { hillHeight } from './land';
 import { trailHalfWidth, trailIndex, WIDEST_HALF, wrapDistance } from './route';
 import { driveSoil, newSoil } from './soil';
+import { rank } from './species';
 import type { DriveTerrain } from './terrain';
 
 /** Blocks of the maps that travel with the car: where grass grows, and the still shade. */
@@ -28,6 +29,7 @@ export function buildPlants(terrain: DriveTerrain, bx: number, bz: number, out: 
     out[k] = terrain.heightAt(x, z);
     out[k + 1] = smooth((free - 0.15) / 0.6);
     out[k + 2] = edge < 0 ? 0.35 : 0.55 + 0.9 * valueNoise(x / 6, z / 6) ** 2 + 0.55 * smooth(1 - Math.abs(edge - 1.3) / 1.2);
+    out[k + 2] += 0.85 * smooth((valueNoise(x / 1.6, z / 1.6 + 80) - 0.66) / 0.12) * rank(x, z);
     out[k + 3] = soil.forest - soil.moor;
   }
   // Blades do not stand on a bare face, but hang long over its edge.

@@ -4,6 +4,7 @@ import { Vehicle, type TransferMode } from '../src/vehicle/vehicle';
 import type { Projection, TrailPoint } from '../src/world/drive/contract';
 import { OBSTACLES, obstacleAt, type Obstacle } from '../src/world/drive/features';
 import { CELL, plantCell, plantSolids } from '../src/world/drive/cells';
+import { SPAN, SPANS, fenceSpan, postSolids } from '../src/world/drive/fences';
 import { drivePoint, wrapDistance } from '../src/world/drive/route';
 import { LINE } from '../src/world/drive/shapes';
 import type { DriveTerrain } from '../src/world/drive/terrain';
@@ -49,6 +50,7 @@ export function cellsAlong(from: number, length: number): readonly (readonly [nu
 export function solidsAlong(terrain: DriveTerrain, from: number, length: number): SolidStore {
   const store = new SolidStore();
   for (const [i, j] of cellsAlong(from, length)) store.add(`${i},${j}`, plantSolids(plantCell(terrain, i, j)));
+  for (let k = Math.floor(from / SPAN); k <= Math.floor((from + length) / SPAN); k++) store.add(`fence-${k}`, postSolids(fenceSpan(terrain, (k + SPANS) % SPANS)));
   return store;
 }
 

@@ -10,6 +10,7 @@ import { SolidStore } from '../solids';
 import { AirView } from './airView';
 import { CARD_EYE, groveField, singleField, type CardField } from './cardsView';
 import { SIGHT } from './dissolve';
+import { FencesView } from './fencesView';
 import { DriveSky } from './driveSky';
 import { GroundView } from './groundView';
 import { bakeImpostors, type Impostors } from './impostors';
@@ -61,6 +62,7 @@ export class DriveWorld {
   private readonly nearest = trailIndex(400, 64);
   private readonly hit = newHit();
   private readonly growth = new PlantsView(this.terrain, this.obstacles, this.anchor);
+  private readonly fences = new FencesView(this.terrain, this.obstacles);
   private readonly groves = groveField();
   private readonly water = new WaterView(this.terrain);
   private readonly sky = new DriveSky();
@@ -92,7 +94,7 @@ export class DriveWorld {
     this.pool.own('stream', this.water);
     this.pool.own('relief', this.sky);
     this.detail.name = 'drive-detail';
-    this.group.add(this.growth.group, this.trail.group, this.ground.mesh, this.groves.mesh, this.water.group, this.sky.group, this.detail);
+    this.group.add(this.growth.group, this.fences.group, this.trail.group, this.ground.mesh, this.groves.mesh, this.water.group, this.sky.group, this.detail);
     this.buildDetail();
   }
 
@@ -113,6 +115,7 @@ export class DriveWorld {
   private async dress(scans: Scans): Promise<void> {
     const level = this.isReduced, looks = buildLooks(level, scans);
     this.growth.setLooks(looks);
+    this.fences.setLevel(this.reduced);
     // The shapes ask for their textures: only then is there something to wait for, and to picture.
     await texturesArrived();
     if (!this.renderer || level !== this.isReduced || this.gone) return;
@@ -167,7 +170,10 @@ export class DriveWorld {
       if (!this.scans) await this.dress(this.scans = scans);
     }
     this.locate(x, z);
-    if (call === this.preparing) this.growth.stream(x, z, true);
+    if (call === this.preparing) {
+      this.growth.stream(x, z, true);
+      this.fences.stream(this.trail.s, true);
+    }
     // A later call takes over: this one then ends without waiting for its place.
     while (call === this.preparing) {
       while (this.pool.room && this.order(x, z));
@@ -202,12 +208,14 @@ export class DriveWorld {
     while (pool.collect() && performance.now() - start < INTAKE);
     while (pool.room && this.order(x, z));
     this.growth.stream(x, z);
+    this.fences.stream(this.trail.s);
     AIR.airTime.value += dt;
     this.air.follow(dt, this.trail.s, this.sky);
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     SIGHT.value.set(x, this.terrain.heightAt(x, z) + 1, z).applyMatrix4(camera.matrixWorldInverse);
     this.arrange(dt, x, z);
+    this.fences.update(dt, this.anchor);
     this.grass.follow(x, z, wheels);
   }
 
@@ -235,6 +243,7 @@ export class DriveWorld {
     this.shade.texture.dispose();
     this.plants.texture.dispose();
     this.growth.dispose();
+    this.fences.dispose();
     this.groves.dispose();
     this.water.dispose();
     for (const field of this.singles) field.dispose();

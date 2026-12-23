@@ -89,7 +89,8 @@ export function buildCocoraScenery(
   scatterScan(group, 'rock_moss_set_02', 'mossy-rocks', 7, rocks, ROCK_SINK, 1, 1.05, !reduced);
   scatterScan(group, 'fern_02', 'fern-clumps', 4, ferns, 0.03, 1.1, 0.95, false);
 
-  const fence = new FenceView(placement.posts, !reduced);
+  const fence = new FenceView(placement.posts.length, !reduced);
+  fence.show(placement.posts);
   group.add(fence.posts, fence.wire);
   group.userData.fence = fence;
 

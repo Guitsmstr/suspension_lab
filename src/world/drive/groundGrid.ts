@@ -84,7 +84,7 @@ export function buildTile(terrain: DriveTerrain, level: number, i: number, j: nu
     const far = packNormal((real[k + 2] - real[k - 2]) / (4 * cell), (real[k + 2 * WIDE] - real[k - 2 * WIDE]) / (4 * cell));
     out[v + 1] = (near | far << 16) >>> 0;
     biomeAt(x, z, biome);
-    landSoil(x, z, biome, soil);
+    landSoil(x, z, biome, soil, cell);
     out[v + 2] = packShares(soil.clay, soil.stones, soil.pebbles, soil.rock);
     // Colour wanders a little from place to place, so no two slopes match.
     out[v + 3] = packShares(soil.wet, soil.forest, turf(terrain.belowTrail(x, z, real[k]), terrain.beyondEdge(x, z)), soil.moor * (0.85 + 0.15 * valueNoise(x / 40, z / 40)));

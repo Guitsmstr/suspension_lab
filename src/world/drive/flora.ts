@@ -64,7 +64,7 @@ export function floraLooks(reduced: boolean): Look[] {
     look('cushion', cushion, 50, 20, 60, low, {}, false),
     look('mossy-log', mossyLog, 131, 26, 90, lying, {}, false, UNDER),
     ...[110, 111].map((seed, piece) => look('bromeliad', bromeliad, seed, 16, 55, low, { piece, perSize: 40 }, false, UNDER)),
-    ...[40, 41, 42].map((seed, piece) => look('tussock', tussock, seed, 14, 78, low, { piece, perSize: 62 }, false)),
+    ...[40, 41, 42].map((seed, piece) => look('tussock', tussock, seed, 14, 78, low, { species: ['tussock', 'clump'], piece, perSize: 62 }, false)),
     look('fern-clump', ferns, 121, 16, 55, low, { perSize: 40 }, false, UNDER),
   ];
 }

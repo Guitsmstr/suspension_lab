@@ -3,6 +3,7 @@ import { DRIVE_LENGTH, drivePoint, wrapDistance } from '../src/world/drive/route
 import { SPECIES } from '../src/world/drive/species';
 import { DriveTerrain } from '../src/world/drive/terrain';
 import { plantCell, plantSolids } from '../src/world/drive/cells';
+import { SPANS, fenceSpan } from '../src/world/drive/fences';
 import { DT, cellsAlong, park, place, solidsAlong, spot } from './drive-driver';
 import { CLEAR, cross } from './drive-obstacles';
 
@@ -25,7 +26,14 @@ function checkClear(terrain: DriveTerrain, report: Report): void {
     if (loose && obstacleAt(s) >= 0 && from >= CLEAR) flank++;
     else wrong.push(`${SPECIES[p.species].id} at ${s.toFixed(0)}/${o.toFixed(1)}`);
   }
-  report('Drive: nothing solid stands on the trail', solids > 50000 && wrong.length === 0, wrong.length > 0 ? wrong.slice(0, 8).join('; ') : `${solids} solids along the lap; ${flank} belong to rocks that flank an obstacle and leave its way free`);
+  let posts = 0;
+  for (let k = 0; k < SPANS; k++) for (const p of fenceSpan(terrain, k)) {
+    posts++;
+    terrain.project(p.x, p.z, q);
+    // Clear of this stretch, and of any other that passes near.
+    if (q.span < 0 || Math.sqrt(q.distanceSq) < q.halfWidth + 1.5) wrong.push(`post at ${q.s.toFixed(0)}`);
+  }
+  report('Drive: nothing solid stands on the trail', posts > 2000 && solids > 50000 && wrong.length === 0, wrong.length > 0 ? wrong.slice(0, 8).join('; ') : `${solids} solids and ${posts} fence posts along the lap; ${flank} belong to rocks that flank an obstacle and leave its way free`);
 }
 
 /** Each loose object stops a car aimed at it; and a car on either line of its obstacle never touches it. */

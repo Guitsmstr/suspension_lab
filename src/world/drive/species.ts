@@ -1,4 +1,5 @@
 import type { SolidSpec } from '../../vehicle/solidContacts';
+import { smooth, valueNoise } from '../cocora/route';
 import type { Occluder } from '../cocora/shadePainter';
 import { addRockSolids, palmSolid, ROCK_SHAPES, shrubSolid, treeSolid } from '../cocora/solidShapes';
 import type { Biome } from './contract';
@@ -61,7 +62,6 @@ export interface Species {
 }
 export interface Tint { r: number; g: number; b: number }
 
-const smooth = (t: number): number => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
 
 export function hsl(h: number, s: number, l: number, out: Tint): void {
   const q = l <= 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
@@ -76,6 +76,10 @@ export function hsl(h: number, s: number, l: number, out: Tint): void {
 const grey = (v: number, out: Tint): void => { out.r = out.g = out.b = v; };
 
 /** Trees gather along the banks of the streams. */
+/** Where cattle leave rank clumps standing [0, 1]; they graze the rest short. */
+export const rank = (x: number, z: number): number => smooth((valueNoise(x / 26, z / 26 + 11) - 0.40) / 0.25);
+/** Fields where stones lie strewn over the pasture. */
+const strewn = ({ x, z }: Readonly<Site>): number => smooth((valueNoise(x / 31 + 9, z / 31) - 0.62) / 0.14);
 const bank = (s: Readonly<Site>): number => smooth((s.shore - 0.5) / 2) * smooth((12 - s.shore) / 7) * (1 - s.biome.moor);
 const leafTint = (p: Readonly<Plant>, out: Tint): void => hsl(0.13 + p.v * 0.10, 0.22, 0.52 + p.u * 0.36, out);
 /** Taller or squatter crowns of the same tree. */
@@ -115,18 +119,24 @@ export const SPECIES: readonly Species[] = [
   },
   {
     id: 'boulder', grid: 'shrub', clear: [0.25, 1.15], shore: -20, tall: 0.8, wide: 0.9, shade: 'rock',
-    share: ({ biome: b }) => 0.16 * b.rock + 0.14 * b.stones + 0.004 * b.pasture + 0.012 * b.moor + 0.006 * b.forest,
+    share: (s) => 0.16 * s.biome.rock + 0.14 * s.biome.stones + (0.003 + 0.030 * strewn(s)) * s.biome.pasture + 0.012 * s.biome.moor + 0.006 * s.biome.forest,
     size: (u, s) => (s.biome.stones > 0.5 ? 0.22 + u ** 2.2 * 1.1 : 0.35 + u * u * (1.1 + 1.2 * s.biome.rock)), tint: rockTint, solids: rockSolids,
   },
   {
     id: 'stone', grid: 'floor', clear: [0.05, 1.2], shore: -20, tall: 0.8, wide: 0.9, shade: null,
-    share: ({ biome: b, trail }) => 0.34 * b.stones + 0.05 * b.rock + 0.03 * smooth((1.6 - trail) / 1.2),
+    share: (s) => 0.34 * s.biome.stones + 0.05 * s.biome.rock + 0.11 * strewn(s) * s.biome.pasture + 0.03 * smooth((1.6 - s.trail) / 1.2),
     size: (u) => 0.08 + u * u * 0.26, tint: rockTint, solids: rockSolids,
   },
   {
     id: 'fern', grid: 'floor', clear: [0.25, 0.5], shore: 0.1, tall: 0.7, wide: 0.7, shade: null,
     share: (s) => (0.07 + 0.20 * smooth((3.5 - s.trail) / 3)) * s.biome.forest + 0.05 * bank(s) + 0.004 * s.biome.pasture,
     size: (u) => 0.7 + u * 0.8, tint: (p, out) => grey(0.95 * (0.8 + p.v * 0.4), out),
+  },
+  {
+    // Rank grass that cattle leave standing: the same patches as in `windowBlocks`.
+    id: 'clump', grid: 'floor', clear: [0.05, 0.35], shore: 0.1, tall: 0.95, wide: 0.75, shade: null,
+    share: ({ x, z, biome: b }) => 0.17 * b.pasture * (1 - b.stones) * (1 - b.moor) * rank(x, z),
+    size: (u) => 0.50 + 0.55 * u, tint: (p, out) => { out.r = 0.60 + 0.14 * p.v; out.g = 0.70 + 0.12 * p.v; out.b = 0.44; },
   },
 ];
 

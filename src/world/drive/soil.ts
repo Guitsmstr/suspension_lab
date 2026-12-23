@@ -39,14 +39,29 @@ function look(key: 'stones' | 'wet' | 'crown', s: number): number {
   return own;
 }
 
-/** Natural ground away from the trail. */
-export function landSoil(x: number, z: number, b: Readonly<Biome>, out: DriveSoil): void {
+/** Cattle keep to the same winding, forking lines: earth laid bare on pasture [0, 1]. `cell` is the spacing of the samples [m], so a path fades before it breaks up. */
+export function cattlePath(x: number, z: number, cell = 0.25): number {
+  const used = smooth((valueNoise(x / 120 + 30, z / 120) - 0.36) / 0.18);
+  if (used === 0) return 0;
+  const line = (px: number, pz: number): number => valueNoise(px / 110 + 7, pz / 110) + 0.22 * valueNoise(px / 24, pz / 24 + 50);
+  const here = line(x, z) - 0.61, away = Math.abs(here) / Math.max(0.002, Math.hypot(line(x + 0.6, z) - here - 0.61, line(x, z + 0.6) - here - 0.61) / 0.6);
+  return used * smooth(1 - (away - 0.10) / (0.30 + 0.6 * cell)) * Math.min(1, 0.7 / (0.45 + cell)) * (0.55 + 0.6 * valueNoise(x / 3, z / 3 + 21));
+}
+
+/** Natural ground away from the trail; `cell` as in `cattlePath`. */
+export function landSoil(x: number, z: number, b: Readonly<Biome>, out: DriveSoil, cell?: number): void {
   out.pebbles = b.stones;
   out.rock = Math.max(b.rock, fallRock(x, z) * (1 - b.stones));
   // Peat shows between the tussocks, and earth where cattle gather on the damp floor.
   const bare = smooth((valueNoise(x / 7 + 40, z / 7) - 0.62) / 0.16);
   out.clay = (0.55 * b.moor * bare + 0.35 * b.pasture * b.wet * bare) * (1 - b.stones) * (1 - out.rock);
   out.stones = 0.35 * b.moor * smooth((valueNoise(x / 11, z / 11 + 9) - 0.66) / 0.14);
+  const grazed = b.pasture * (1 - b.stones) * (1 - b.forest) * (1 - out.rock);
+  if (grazed > 0.05) {
+    const path = Math.min(1, cattlePath(x, z, cell)) * grazed;
+    out.clay = Math.max(out.clay, 0.46 * path);
+    out.stones = Math.max(out.stones, 0.20 * path);
+  }
   out.bark = out.edge = 0;
   out.wet = Math.min(1, (b.stones > 0 ? soaked(x, z) : 0) + 0.34 * b.wet * (1 - b.stones) + 0.2 * b.stones * smooth((valueNoise(x * 0.8, z * 0.8) - 0.4) * 3));
   out.forest = b.forest;
