@@ -73,6 +73,12 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 - [ ] **E2-S13 · Driving realism: traction, launch and water** · `in progress` (T1–T5 done; pending: independent validation and stakeholder review)
   - Launch clutch, road-speed shifting, traction control that keeps the engine pulling, realistic Cocora ford. Spec, design and tasks approved 2026-12-22 (D51). Artifacts: `docs/specs/e2-s13-driving-realism/`. Branch stacked on E4-S1.
 
+- [ ] **E2-S14 · Realistic Valle de Cocora** · `in progress` (spec, design and tasks approved 2026-12-22)
+  - Valley, photographic ground, wax palms, grass, forest, stream and clouds. Artifacts: `docs/specs/e2-s14-cocora-realism/`. Branch stacked on E2-S13.
+
+- [ ] **E2-S15 · Long scenic off-road drive through Cocora** · `draft`
+  - Stakeholder idea (2026-12-22): a drive almost as long as the 28 km Nordschleife, without scored tests. The land itself leads the car through obstacles (crossed ruts several times, a stony climb, fords, mud), and the ride is also a visual experience that never looks repeated. Decided 2026-12-22: it replaces the scored seven-section trial in the menu. Depends on E2-S14.
+
 ## E4 — Interface
 
 - [ ] **E4-S1 · PC interface** · `in progress` (T1–T7 done; pending: independent validation and stakeholder review)
