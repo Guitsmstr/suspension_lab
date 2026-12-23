@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SUN_WAY } from '../cocora/weather';
 import type { SolidStore } from '../solids';
 import { CELL, plantCell, plantSolids } from './cells';
 import { dissolve, PLANT_EYE, SMALLEST } from './dissolve';
@@ -11,8 +12,10 @@ import type { DriveTerrain } from './terrain';
 const NEAR = 128, FORGET = 175;
 /** Solids this close are never missing, whatever the frame costs [m]. */
 const SURE = 34;
-/** Everything within this distance keeps casting its shadow when it leaves the view [m]. */
-const SHADOWS = 48;
+/** Plants within this distance cast a shadow, also from outside the view when it falls into it [m]. */
+const SHADOWS = 42;
+/** Way of a shadow along the ground per metre of height. */
+const CAST_X = -SUN_WAY.x / SUN_WAY.y, CAST_Z = -SUN_WAY.z / SUN_WAY.y;
 /** Room around a plant for wind and lean. */
 const LOOSE = 1.25;
 /** Most plants of one shape at once. */
@@ -32,7 +35,7 @@ interface Group {
   /** By level and part. */
   readonly matrices: readonly (readonly Float32Array[])[];
 }
-interface Cell { readonly i: number; readonly j: number; readonly plants: readonly Plant[]; readonly box: THREE.Box3; groups: Group[] }
+interface Cell { readonly i: number; readonly j: number; readonly plants: readonly Plant[]; readonly box: THREE.Box3; groups: Group[]; away: number }
 
 const cellKey = (i: number, j: number): number => (i + 512) * 1024 + j + 512;
 const stamp = new THREE.Object3D(), tint: Tint = { r: 1, g: 1, b: 1 };
@@ -41,6 +44,8 @@ const stamp = new THREE.Object3D(), tint: Tint = { r: 1, g: 1, b: 1 };
 export class PlantsView {
   readonly group = new THREE.Group();
   private readonly cells = new Map<number, Cell>();
+  /** The same cells, nearest first: what stands in front is drawn before what it hides. */
+  private readonly order: Cell[] = [];
   private looks: readonly Look[] = [];
   /** By look, level and part. */
   private batches: Batch[][][] = [];
@@ -61,6 +66,8 @@ export class PlantsView {
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3).fill(1), 3).setUsage(THREE.DynamicDrawUsage);
       mesh.name = `drive-${look.species[0]}-${k}-${l}`;
       mesh.frustumCulled = false;
+      // Before the ground, whose pixels cost more than leaves.
+      mesh.renderOrder = -1;
       mesh.castShadow = lod.shadow;
       mesh.receiveShadow = true;
       const batch: Batch = { mesh, seen: 0, count: 0 };
@@ -104,6 +111,7 @@ export class PlantsView {
   private readonly forget = ({ i, j }: Cell, key: number): void => {
     if (Math.max(Math.abs((i + 0.5) * CELL - this.here.x), Math.abs((j + 0.5) * CELL - this.here.z)) < FORGET) return;
     this.solids.remove(key);
+    this.order.splice(this.order.indexOf(this.cells.get(key)!), 1);
     this.cells.delete(key);
   };
 
@@ -115,7 +123,9 @@ export class PlantsView {
       box.expandByPoint(corner.set(p.x + w, p.y + s.tall * p.size * LOOSE + 1, p.z + w));
     }
     this.solids.add(key, plantSolids(plants));
-    this.cells.set(key, { i, j, plants, box, groups: this.sort(plants) });
+    const cell: Cell = { i, j, plants, box, groups: this.sort(plants), away: 0 };
+    this.cells.set(key, cell);
+    this.order.push(cell);
   }
 
   private sort(plants: readonly Plant[]): Group[] {
@@ -157,9 +167,9 @@ export class PlantsView {
     const { batches, anchor, looks } = this, { planes } = frustum;
     PLANT_EYE.value.set(x - anchor.x, z - anchor.z);
     for (const levels of batches) for (const parts of levels) for (const b of parts) b.seen = b.count = 0;
-    for (let pass = 0; pass < 2; pass++) for (const { box, groups } of this.cells.values()) {
-      const dx = Math.max(box.min.x - x, 0, x - box.max.x), dz = Math.max(box.min.z - z, 0, z - box.max.z);
-      if (pass === 1 && dx * dx + dz * dz > SHADOWS * SHADOWS) continue;
+    this.arrange(x, z);
+    for (let pass = 0; pass < 2; pass++) for (const { box, groups, away: cell } of this.order) {
+      if (pass === 1 && cell > SHADOWS) break;
       const inView = frustum.intersectsBox(box);
       if (pass === 0 && !inView) continue;
       for (const g of groups) {
@@ -170,6 +180,12 @@ export class PlantsView {
           let seen = inView;
           for (let q = 0; q < 6 && seen; q++) seen = planes[q].normal.x * px + planes[q].normal.y * py + planes[q].normal.z * pz + planes[q].constant > -r;
           if (seen === (pass === 1)) continue;
+          if (pass === 1) {
+            // The middle of the shadow, and a sphere around all of it.
+            const sx = px + CAST_X * r, sz = pz + CAST_Z * r, wide = r * 1.9;
+            for (let q = 0; q < 6 && !seen; q++) seen = planes[q].normal.x * sx + planes[q].normal.y * (py - r * 0.5) + planes[q].normal.z * sz + planes[q].constant <= -wide;
+            if (seen) continue;
+          }
           for (let l = 0; l < lods.length; l++) {
             const { from, to, parts, shadow } = lods[l];
             if (away < from - DISSOLVE / 2 || away > to + DISSOLVE / 2 || (pass === 1 && !shadow)) continue;
@@ -185,6 +201,18 @@ export class PlantsView {
       mesh.position.copy(anchor);
       refresh(mesh.instanceMatrix, count * 16);
       refresh(mesh.instanceColor!, count * 3);
+    }
+  }
+
+  /** Keeps the cells in order of distance; few change places from one frame to the next. */
+  private arrange(x: number, z: number): void {
+    const { order } = this;
+    for (let k = 0; k < order.length; k++) {
+      const cell = order[k], { min, max } = cell.box, dx = Math.max(min.x - x, 0, x - max.x), dz = Math.max(min.z - z, 0, z - max.z);
+      cell.away = Math.sqrt(dx * dx + dz * dz);
+      let i = k;
+      for (; i > 0 && order[i - 1].away > cell.away; i--) order[i] = order[i - 1];
+      order[i] = cell;
     }
   }
 
