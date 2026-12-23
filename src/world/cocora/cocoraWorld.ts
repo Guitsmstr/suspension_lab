@@ -21,6 +21,7 @@ export class CocoraWorld {
   /** Quality-dependent visuals, rebuilt by `setReduced`; the rest never changes. */
   effects!: WheelEffects;
   water!: FordWater;
+  readonly wind = { value: 0 };
   private readonly detail = new THREE.Group();
   private readonly dirt = { value: 0 };
   private framePeak = 0;
@@ -60,7 +61,7 @@ export class CocoraWorld {
     const reduced = this.isReduced;
     this.effects = new WheelEffects(reduced, this.terrain, this.dirt);
     this.water = new FordWater(reduced);
-    this.detail.add(buildCocoraScenery(this.terrain, reduced));
+    this.detail.add(buildCocoraScenery(this.terrain, reduced, undefined, this.wind));
     if (!reduced) this.detail.add(buildCocoraShafts(this.sunDirection));
     this.detail.add(this.water.mesh, this.effects.group);
   }
