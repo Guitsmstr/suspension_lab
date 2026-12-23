@@ -4,7 +4,6 @@ Everything is modelled here leaf by leaf except the bark and the moss sprigs, wh
 Poly Haven: <src> holds bark_willow_{diff,disp,nor_gl}_1k.jpg and the 1k glTF of moss_01.
   1. blender -b --factory-startup -P scripts/drive_flora.py -- <src> public/assets/drive   (Cycles passes to <src>/bake)
   2. python3 scripts/drive_flora.py <src> public/assets/drive                              (composes flora_c and flora_n)
-  3. CHECK_GPU=1 node scripts/drive-cards.mjs <src>, then step 2 again                    (far cards: cards_c and cards_n)
 Cells of the atlas: src/world/drive/flora/cells.json, in texels of a 2048 square, origin at the top left.
 """
 import json, math, os, random, sys
@@ -754,11 +753,6 @@ def compose():
     os.makedirs(OUT, exist_ok=True)
     save('flora_c', colour, 82)
     save('flora_n', shrink(normal, SIZE // 2, SIZE // 2), 78)
-    if os.path.exists(f'{RAW}/cards_colour.bin'):
-        c, n = (np.fromfile(f'{RAW}/cards_{k}.bin', np.uint8).reshape(SIZE // 2, SIZE, 4).astype(np.float32) / 255 for k in ('colour', 'relief'))
-        a = c[..., 3:]
-        save('cards_c', np.concatenate([bleed(c[..., :3] * a, a), a], -1), 82)
-        save('cards_n', shrink(bleed(n[..., :3] * a, a), SIZE // 2, SIZE // 4), 78)
 
 
 try:

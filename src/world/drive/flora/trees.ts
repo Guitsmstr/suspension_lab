@@ -15,13 +15,21 @@ export interface TreeForm {
   /** How far the crown stands out towards +X [m]. */
   reach: number;
   limbs: number;
+  /** Height kept free under the crown where it stands out over the trail [m]. */
+  clear: number;
   leaf: 'small' | 'broad';
 }
 /** Encenillo, Weinmannia: small compound leaves, low and twisted. */
-export const ENCENILLO: TreeForm = { height: 8.2, girth: 0.27, reach: 3.0, limbs: 6, leaf: 'small' };
+export const ENCENILLO: TreeForm = { height: 8.2, girth: 0.27, reach: 3.7, limbs: 6, clear: 3.9, leaf: 'small' };
 /** A broad-leaved tree of the laurel kind: taller, darker, glossy. */
-export const LAUREL: TreeForm = { height: 10.6, girth: 0.33, reach: 3.6, limbs: 7, leaf: 'broad' };
+export const LAUREL: TreeForm = { height: 10.6, girth: 0.33, reach: 4.3, limbs: 7, clear: 4.2, leaf: 'broad' };
 
+/** Trees that grew out over the trail for its light. */
+export const ARCH: TreeForm = { height: 7.4, girth: 0.22, reach: 5.4, limbs: 6, clear: 5.0, leaf: 'small' };
+export const BROAD_ARCH: TreeForm = { ...ARCH, height: 8.0, leaf: 'broad' };
+
+/** Old man's beard in the shade of the wood: grey with a breath of green. */
+const GREY: Rgb = [0.46, 0.53, 0.40];
 /** Rings of bark in one tile, and their spacing [m]. */
 const PER = 3, STEP = 1 / 3;
 /** Trunks start this far below the ground, for steep banks [m]. */
@@ -44,11 +52,20 @@ function grow(rand: () => number, start: THREE.Vector3, heading: THREE.Vector3, 
   return path;
 }
 
+/** Bends a path up to its free height as it leaves the foot of the tree. */
+function lift(path: THREE.Vector3[], clear: number): void {
+  for (const p of path) {
+    const out = Math.min(1, Math.max(0, (Math.hypot(p.x, p.z) - 0.35) / 1.9));
+    p.y += Math.max(0, clear - p.y) * out * out * (3 - 2 * out);
+  }
+}
+
 export function forestTree(seed: number, form: TreeForm, detail: Detail, reduced = false): THREE.BufferGeometry {
   const rand = rng(seed ^ 0xf07e57), w = new Weave(), near = detail === 'near', { height, girth, reach, leaf } = form;
   // Both levels grow the same tree; mid only skips rings.
   const thin = (path: THREE.Vector3[]): THREE.Vector3[] => (near ? path : path.filter((_, i) => i % 3 === 0 || i === path.length - 1));
   const trunk = grow(rand, new THREE.Vector3(0.12, ROOTS, 0), way.set(-0.25 + 0.2 * rand(), 1, (rand() - 0.5) * 0.4).clone(), height * 0.60 - ROOTS, STEP, 1.15, new THREE.Vector3(reach * 0.055, 0.10, 0));
+  lift(trunk, form.clear);
   const limbs: Limb[] = [{ path: thin(trunk), from: girth, to: girth * 0.42, sides: near ? (reduced ? 7 : 11) : 5 }];
   const tips: { at: THREE.Vector3; way: THREE.Vector3; size: number }[] = [];
 
@@ -57,6 +74,7 @@ export function forestTree(seed: number, form: TreeForm, detail: Detail, reduced
     const k = i / (form.limbs - 1), node = Math.round((0.46 + 0.54 * k) * (trunk.length - 1)), a = (i % 2 ? 1 : -1) * (0.25 + 1.15 * rand()) + (i % 3 === 2 ? Math.PI : 0);
     const out = i % 3 === 2 ? reach * 0.62 : reach, rise = 0.35 + 0.75 * k;
     const path = grow(rand, trunk[node], way.set(Math.cos(a), rise, Math.sin(a)).clone(), out * (0.82 + 0.3 * rand()), STEP, 1.9, new THREE.Vector3(0.06, 0.02 + 0.10 * k, 0));
+    lift(path, form.clear);
     const thick = girth * (0.42 - 0.10 * k);
     limbs.push({ path: thin(path), from: thick, to: thick * 0.34, sides: near ? (reduced ? 4 : 6) : 3 });
     // Boughs carry the pads of leaves.
@@ -64,6 +82,7 @@ export function forestTree(seed: number, form: TreeForm, detail: Detail, reduced
       const t = 0.42 + 0.29 * j, from = path[Math.min(path.length - 1, Math.round(t * (path.length - 1)))], side = (j % 2 ? 1 : -1) * (0.6 + 0.6 * rand());
       const b = Math.atan2(path[path.length - 1].z - path[0].z, path[path.length - 1].x - path[0].x) + side;
       const bough = grow(rand, from, way.set(Math.cos(b), 0.45 + 0.4 * rand(), Math.sin(b)).clone(), 1.0 + 0.5 * rand(), 0.5, 1.6, new THREE.Vector3(0, 0.12, 0));
+      lift(bough, form.clear);
       if (near) limbs.push({ path: bough, from: thick * 0.40, to: 0.012, sides: 3 });
       tips.push({ at: bough[bough.length - 1], way: bough[bough.length - 1].clone().sub(from).normalize(), size: 1.0 + 0.35 * rand() });
     }
@@ -72,7 +91,8 @@ export function forestTree(seed: number, form: TreeForm, detail: Detail, reduced
 
   for (const [n, limb] of limbs.entries()) wood(w, rand, limb, n === 0 ? girth : 0, near);
   crown(w, rand, tips, leaf, near, reduced);
-  moss(w, rand, limbs, near, reduced);
+  w.unshadowed();
+  moss(w, rand, limbs, form.clear, near, reduced);
   if (near) guests(w, rand, limbs, reduced);
   return w.build();
 }
@@ -95,7 +115,7 @@ function wood(w: Weave, rand: () => number, { path, from, to, sides }: Limb, roo
 
 /** Pads of leafy shoots at the ends of the boughs, flat above and dark below. */
 function crown(w: Weave, rand: () => number, tips: readonly { at: THREE.Vector3; way: THREE.Vector3; size: number }[], leaf: TreeForm['leaf'], near: boolean, reduced: boolean): void {
-  const shoots = near ? (reduced ? 6 : 13) : 3, out = new THREE.Vector3();
+  const shoots = near ? (reduced ? 7 : 16) : 7, out = new THREE.Vector3();
   const top = Math.max(...tips.map((t) => t.at.y)), low = Math.min(...tips.map((t) => t.at.y));
   for (const tip of tips) {
     const high = 0.62 + 0.38 * (tip.at.y - low) / Math.max(0.1, top - low);
@@ -104,7 +124,7 @@ function crown(w: Weave, rand: () => number, tips: readonly { at: THREE.Vector3;
       aim(turn, spread, way, face);
       out.copy(way);
       way.addScaledVector(tip.way, 0.7).normalize();
-      const size = tip.size * (inner ? 1.10 : near ? 0.70 + 0.28 * rand() : 1.45);
+      const size = tip.size * (inner ? 1.15 : near ? 0.70 + 0.28 * rand() : 1.02 + 0.25 * rand());
       at.copy(tip.at).addScaledVector(out, inner ? 0 : (0.06 + 0.40 * rand()) * tip.size);
       if (inner) {
         // A dense ball of leaves in the shade closes the pad.
@@ -124,7 +144,7 @@ function crown(w: Weave, rand: () => number, tips: readonly { at: THREE.Vector3;
 }
 
 /** Moss fringes under every limb, and beards that hang from them. */
-function moss(w: Weave, rand: () => number, limbs: readonly Limb[], near: boolean, reduced: boolean): void {
+function moss(w: Weave, rand: () => number, limbs: readonly Limb[], clear: number, near: boolean, reduced: boolean): void {
   for (const [n, { path, from, to }] of limbs.entries()) {
     const last = path.length - 1;
     for (let i = n ? 0 : 5; i < last; i++) {
@@ -139,12 +159,14 @@ function moss(w: Weave, rand: () => number, limbs: readonly Limb[], near: boolea
         const tone = 0.75 + 0.4 * rand();
         w.leaf({ cell: 'fringe', hang: true, at, way: way.set(0, -1, 0), along, face, length: 0.14 + 0.16 * rand(), width: length * 1.12, segments: 1, root: dim([0.8, 0.8, 0.8], tone), tip: dim([1.1, 1.1, 1.0], tone), sway: swing(a.y), flutter: 0.015, through: 0.4, twoSided: true });
       }
-      const chance = (n === 0 ? 0.10 : 0.44) * level * (reduced ? 0.6 : 1) * (near ? 1 : 0.8);
+      const chance = (n === 0 ? 0.10 : 0.44) * level * (reduced ? 0.6 : 1) * (near ? 1 : 0.6);
       if (rand() > chance || a.y < 2.6) continue;
-      const pale = rand() < 0.55, long = Math.min(a.y - 2.2, (pale ? 0.60 : 0.80) * (0.5 + 0.9 * rand())), turn = rand() * 3.14, tone = 0.80 + 0.35 * rand();
-      for (let c = 0; c < (near ? 2 : 1); c++) {
-        face.set(Math.cos(turn + c * 1.4), 0, Math.sin(turn + c * 1.4));
-        w.leaf({ cell: pale ? 'beard0' : 'beard1', hang: true, at: at.copy(a).setY(a.y - radius * 0.5), way: way.set((rand() - 0.5) * 0.1, -1, (rand() - 0.5) * 0.1), face, length: long, width: long * 0.36, segments: near ? 2 : 1, root: dim([0.75, 0.75, 0.75], tone), tip: dim([1, 1, 1], tone), sway: swing(a.y), flutter: 0.14, through: 0.45, twoSided: true });
+      // Over the trail it ends well above the cars.
+      const free = Math.hypot(a.x, a.z) > 1.4 ? clear - 0.75 : 2.2;
+      const pale = rand() < 0.55, long = Math.min(a.y - free, (pale ? 0.62 : 0.78) * (0.45 + 0.9 * rand())), turn = rand() * 3.14, tone = 0.80 + 0.35 * rand();
+      for (let c = 0; c < (near ? 3 : 1); c++) {
+        face.set(Math.cos(turn + c * 1.05), 0, Math.sin(turn + c * 1.05));
+        w.leaf({ cell: pale ? 'beard0' : 'beard1', hang: true, at: at.copy(a).setY(a.y - radius * 0.5), way: way.set((rand() - 0.5) * 0.1, -1, (rand() - 0.5) * 0.1), face, length: long, width: long * (near ? 0.22 : 0.30), segments: near ? 2 : 1, root: dim(pale ? GREY : [0.75, 0.75, 0.75], tone * (pale ? 0.8 : 1)), tip: dim(pale ? GREY : [1, 1, 1], tone), sway: swing(a.y), flutter: 0.14, through: 0.45, twoSided: true });
       }
     }
   }

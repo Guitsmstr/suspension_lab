@@ -15,13 +15,21 @@ export function cellUv(cell: Cell): readonly [number, number, number, number] {
 }
 
 const cache = new Map<string, THREE.Texture>();
+const arrivals: Promise<void>[] = [];
+
+/** Asks for the atlas and resolves when it is in: the far cards are pictured with it. */
+export const floraArrived = (): Promise<unknown> => {
+  floraTexture('flora_c');
+  floraTexture('flora_n');
+  return Promise.all(arrivals);
+};
 
 /** Shared for the life of the page, like the Cocora textures; plants stay invisible until the file arrives. */
-export function floraTexture(name: 'flora_c' | 'flora_n' | 'cards_c' | 'cards_n'): THREE.Texture {
+export function floraTexture(name: 'flora_c' | 'flora_n'): THREE.Texture {
   const known = cache.get(name);
   if (known) return known;
   const texture = new THREE.Texture();
-  if (name.endsWith('_c')) {
+  if (name === 'flora_c') {
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
   }
@@ -33,10 +41,10 @@ export function floraTexture(name: 'flora_c' | 'flora_n' | 'cards_c' | 'cards_n'
   blank.width = blank.height = 1;
   texture.image = blank;
   texture.needsUpdate = true;
-  new THREE.ImageLoader().load(`/assets/drive/${name}.webp`, (image) => {
+  arrivals.push(new THREE.ImageLoader().loadAsync(`/assets/drive/${name}.webp`).then((image) => {
     texture.dispose();
     texture.image = image;
     texture.needsUpdate = true;
-  });
+  }));
   return texture;
 }

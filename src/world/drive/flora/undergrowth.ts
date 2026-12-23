@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { rng } from '../../cocora/random';
+import { LOG } from '../floraSpecies';
 import { GOLDEN, Weave, aim, dim, type Detail, type Rgb } from './weave';
 
 /** Plants of the cloud-forest floor and of its trunks: bromeliads, ferns, tree ferns, yarumos and mossy logs. */
@@ -146,4 +147,3 @@ export function mossyLog(seed: number, detail: Detail, reduced = false): THREE.B
   bromeliadOn(w, rand, new THREE.Vector3(p.x, p.y + LOG.radius * 0.85, p.z), 0.34, reduced ? 9 : 14, !!(seed & 1), 0, 0.65);
   return w.build();
 }
-export const LOG = { length: 5.4, radius: 0.36 } as const;

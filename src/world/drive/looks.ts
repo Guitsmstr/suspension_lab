@@ -4,6 +4,9 @@ import { foliage, palmCrown, treeGeometry, trunkGeometry } from '../cocora/folia
 import { loadScan } from '../cocora/scenery';
 import { ROCK_SINK } from '../cocora/solidShapes';
 import { cocoraTexture } from '../cocora/textures';
+import { floraLooks } from './flora';
+import { floraArrived } from './flora/atlas';
+import { shapeOf } from './floraSpecies';
 import { palmCrownSize, palmGirth, rockShape, stretch, type Plant } from './species';
 
 /** One mesh of a plant: the same shape and material for all of its kind. */
@@ -86,7 +89,7 @@ const scan = (species: string[], mesh: THREE.Mesh, piece: number, to: number, pe
 export interface Scans { readonly rocks: readonly THREE.Mesh[]; readonly ferns: readonly THREE.Mesh[] }
 
 export async function loadScans(): Promise<Scans> {
-  const [rocks, ferns] = await Promise.all([loadScan('rock_moss_set_02'), loadScan('fern_02')]);
+  const [rocks, ferns] = await Promise.all([loadScan('rock_moss_set_02'), loadScan('fern_02'), floraArrived()]);
   return { rocks, ferns };
 }
 
@@ -126,8 +129,9 @@ export function buildLooks(reduced: boolean, { rocks, ferns }: Scans): Look[] {
     { species: ['shrub'], lods: [{ from: 0, to: reduced ? 70 : 105, shadow, parts: tree(2, reduced ? 38 : 74, 'shrub') }] },
     ...rocks.map((mesh, piece) => scan(['boulder', 'stone'], mesh, piece, 115, 90, ROCK_SINK, 1, shadow)),
     ...ferns.map((mesh, piece) => scan(['fern'], mesh, piece, reduced ? 34 : 60, 34, 0.03, 1.1, false)),
+    ...floraLooks(reduced),
   ];
 }
 
 /** Which shape of a set a plant takes. */
-export const pieceOf = (species: string, pieces: number, p: Readonly<Plant>): number => species === 'fern' ? Math.floor(p.u * pieces) : rockShape(p);
+export const pieceOf = (species: string, pieces: number, p: Readonly<Plant>): number => species === 'boulder' || species === 'stone' ? rockShape(p) : shapeOf(p, pieces);

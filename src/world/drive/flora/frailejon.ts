@@ -11,12 +11,14 @@ export type Age = 'young' | 'adult' | 'old';
 
 interface Build { column: readonly [number, number]; girth: number; leaf: number; leaves: number; hanging: number }
 const BUILD: Record<Age, Build> = {
-  young: { column: [0, 0.05], girth: 0.10, leaf: 0.40, leaves: 58, hanging: 14 },
-  adult: { column: [0.75, 1.35], girth: 0.155, leaf: 0.44, leaves: 78, hanging: 36 },
-  old: { column: [2.7, 3.7], girth: 0.165, leaf: 0.41, leaves: 72, hanging: 34 },
+  young: { column: [0, 0.05], girth: 0.10, leaf: 0.44, leaves: 80, hanging: 14 },
+  adult: { column: [0.70, 1.25], girth: 0.19, leaf: 0.55, leaves: 118, hanging: 34 },
+  old: { column: [2.2, 3.2], girth: 0.21, leaf: 0.60, leaves: 118, hanging: 34 },
 };
 /** Side of the dry-leaf tile [m], and rings of the column in it. */
 const COAT = 1.2;
+/** Wool takes the green out of the full leaves. */
+const SILVER: Rgb = [1.18, 1.10, 1.30];
 /** Old leaves weather to grey. */
 const DRY: Rgb = [0.90, 0.93, 0.95];
 
@@ -27,21 +29,21 @@ const lean = (turn: number, tilt: number): void => aim(turn, tilt, way, face);
 export function frailejon(seed: number, age: Age, detail: Detail, reduced = false): THREE.BufferGeometry {
   const rand = rng(seed ^ 0xe59e1), w = new Weave(), b = BUILD[age], near = detail === 'near';
   const height = b.column[0] + (b.column[1] - b.column[0]) * rand(), top = height + (age === 'young' ? 0.06 : 0.02);
-  const share = near ? (reduced ? 0.62 : 1) : 0.36, wide = near ? (reduced ? 1.25 : 1) : 1.75;
+  const share = near ? (reduced ? 0.55 : 1) : 0.44, wide = near ? (reduced ? 1.35 : 1) : 1.70;
   const live = Math.round(b.leaves * share), hanging = Math.round(b.hanging * share);
   const sway = (y: number): number => 0.018 * Math.max(0, y) ** 1.5 / 3;
 
   // The living dome, from the pale bud at the centre to the full leaves of the rim.
   for (let i = 0; i < live; i++) {
-    const k = i / (live - 1), turn = i * GOLDEN + rand() * 0.25, tilt = 0.08 + 1.36 * k ** 0.92 + (rand() - 0.5) * 0.14;
+    const k = i / (live - 1), turn = i * GOLDEN + rand() * 0.25, tilt = 0.06 + 1.42 * k ** 0.92 + (rand() - 0.5) * 0.14;
     const length = b.leaf * (0.52 + 0.48 * Math.min(1, k * 2.6)) * (0.92 + 0.16 * rand());
     lean(turn, tilt);
     at.set(Math.cos(turn) * (0.018 + 0.05 * k), top + 0.08 - 0.13 * k, Math.sin(turn) * (0.018 + 0.05 * k));
-    const light = 0.80 + 0.24 * rand(), full = mix([1.12, 1.08, 0.98], [0.86, 0.93, 0.84], Math.min(1, k * 1.7));
+    const light = 0.80 + 0.24 * rand(), full = mix([1.30, 1.22, 1.32], SILVER, Math.min(1, k * 1.7));
     w.leaf({
-      cell: 'leaf', at, way, face, length, width: length * 0.25 * wide * (0.94 + 0.16 * rand()), segments: near ? (reduced ? 2 : 3) : 1,
+      cell: 'leaf', at, way, face, length, width: length * 0.29 * wide * (0.94 + 0.16 * rand()), segments: near ? (reduced ? 2 : 3) : 1,
       fold: near ? 0.15 - 0.05 * k : 0, curl: near ? -0.42 + 0.85 * k + (rand() - 0.5) * 0.35 : 0,
-      root: dim(full, light * (0.46 + 0.10 * k)), tip: dim(full, light), sway: sway(top), flutter: 0.008, through: 0.20, twoSided: true,
+      root: dim(full, light * (0.46 + 0.10 * k)), tip: dim(full, light), sway: sway(top), flutter: 0.008, through: 0.08, twoSided: true,
     });
   }
   // Leaves past their time fold down over the column and dry.
@@ -79,6 +81,7 @@ function column(w: Weave, rand: () => number, height: number, girth: number, nea
   });
   const lumps = Array.from({ length: (count + 1) * 16 }, () => 0.90 + 0.22 * rand());
   w.tube('thatch', rings, sides, 1, per, (a, i) => lumps[i * 16 + Math.round(a / (Math.PI * 2) * sides) % sides]);
+  w.unshadowed();
   if (!near) return;
   // Layers of dry leaves that stand off the coat, each over the one below, give it depth and a ragged outline.
   const layers = Math.floor((height - 0.10) / (reduced ? 0.30 : 0.17)), panels = reduced ? 5 : 7;

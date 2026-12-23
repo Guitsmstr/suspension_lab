@@ -67,6 +67,7 @@ export class Weave {
   private readonly col: number[] = [];
   private readonly trait: number[] = [];
   private readonly index: number[] = [];
+  private shadowCount = 0;
 
   get vertices(): number {
     return this.pos.length / 3;
@@ -162,6 +163,11 @@ export class Weave {
     }
   }
 
+  /** What is made from here on throws no shadow. */
+  unshadowed(): void {
+    this.shadowCount = this.index.length;
+  }
+
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
@@ -170,6 +176,7 @@ export class Weave {
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.setAttribute('trait', new THREE.Float32BufferAttribute(this.trait, 4));
     g.setIndex(this.index);
+    if (this.shadowCount) g.userData.shadowCount = this.shadowCount;
     g.computeBoundingSphere();
     g.computeBoundingBox();
     return g;
