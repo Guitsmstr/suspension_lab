@@ -38,7 +38,7 @@ import { ChapterMenu } from './ui/chapterMenu';
 import { TrackLoading } from './ui/trackLoading';
 import { ringSpawn } from './world/ring/ringDef';
 import { CarVisual } from './render/carMesh';
-import { JimnyCabin } from './render/jimnyCabin';
+import { CarCabin } from './render/carCabin';
 import { CameraRig, type CameraMode } from './render/cameraRig';
 import { Minimap } from './render/minimap';
 import { RaceDirector } from './world/race';
@@ -85,7 +85,7 @@ export interface SimDebug {
   settings: SettingsStore;
   cameraRig: CameraRig;
   /** Cabin of the selected car once loaded, or null. */
-  cabin: () => JimnyCabin | null;
+  cabin: () => CarCabin | null;
   minimap: Minimap;
   scenery: SceneryHandle;
   ring: RingWorld;
@@ -366,7 +366,7 @@ async function boot(): Promise<void> {
     let car = await CarVisual.create(carId);
     let carMounted = true;
     /** Only while a car that has one is selected (E2-S18). */
-    let cabin: JimnyCabin | null = null;
+    let cabin: CarCabin | null = null;
     scene.add(car.group);
 
     // Crono y reglas: vive del eje del circuito activo.
@@ -716,7 +716,7 @@ async function boot(): Promise<void> {
       cameraRig.seat = null;
     };
     const fitCabin = async (visual: CarVisual, spec: CarSpec, gen: number): Promise<void> => {
-      const loaded = await JimnyCabin.load(visual, spec.hud.redZoneRpm);
+      const loaded = await CarCabin.load(visual, spec);
       if (gen !== carGen) return loaded?.dispose();
       cabin = loaded;
       if (loaded) cameraRig.seat = spec.driverEye;

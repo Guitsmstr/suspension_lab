@@ -8,7 +8,7 @@ As a driver, I want the real Prado's cabin around me, and to turn my head with t
 
 R1: WHILE in Conductor, WHEN the player drags with a mouse button held, THE SYSTEM SHALL turn the driver's head and never leave the seat. Right looks right and up looks up, within 150° to each side, 35° up and 50° down, with a soft stop. Cars without a cabin keep dragging into the free camera.
 
-R2: WHEN looking beyond about 65° to a side, THE SYSTEM SHALL lean the eye towards that window without entering glass, pillar or headrest.
+R2: WHEN looking beyond about 65° to a side, THE SYSTEM SHALL lean the eye towards that window and past its pillar without entering glass, pillar or headrest.
 
 R3: WHILE the car stands still or a mouse button is held, THE SYSTEM SHALL keep the view where it was left. WHEN it drives above 8 km/h and the mouse was let go 2 s ago, THE SYSTEM SHALL turn gently back to the road. A double click, a camera change, a reset and a chapter jump look ahead again at once.
 
@@ -29,6 +29,12 @@ R9: WHILE driving, THE SYSTEM SHALL show only true values: wheel turn, speed, en
 R10: THE SYSTEM SHALL keep both cabins original, reproducible from a script and within 1.2 MB (Prado) and 900 KB (Jimny). Reference photographs shall not ship.
 
 R11: ON every track in Alta and Baja, THE SYSTEM SHALL keep a clean console, deterministic physics and no allocations per frame (RNF-02/RNF-04).
+
+## Trim shown
+
+Panama, TX-H 2.8 diesel automatic, from the importer's catalogue: 12.3-inch centre screen, 7-inch instrument display, two-zone climate, leather seats, sunroof, electric front seats, no multi-terrain monitor and no wireless charger. The catalogue shows the dashboard of a higher trim, so the 7-inch display, the console and the stitching follow the Australian GXL, which shares engine, gearbox and both screens. Not confirmed for the TX-H: the exact keys of the console, silver or black bezels on the wheel, seat perforation, headliner colour and third row. The mode names are the game's (4H, 4H BLOQ, 4L); the car's keys read H4 and L4.
+
+What the game cannot know is not invented: there is no P nor N, so the selector rests in D or R. The game burns no fuel and starts with a warm engine, so both side gauges stand still. The centre screen shows a still home page with generic icons.
 
 ## Acceptance evidence
 

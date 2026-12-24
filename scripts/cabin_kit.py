@@ -113,7 +113,7 @@ def cushion(spine, half, thick, mat, x=0.0, wing=0.0, r=0.04, seg=28, rows=7):
         for k in range(seg):
             a = 2 * math.pi * (k + 0.5) / seg
             across, out = (math.copysign(abs(v) ** 0.45, v) for v in (math.cos(a), math.sin(a)))
-            raised = wing * max(out, 0) * smooth(0.6, 0.85, abs(across))
+            raised = wing * (1 - inset / r) * max(out, 0) * smooth(0.6, 0.85, abs(across))
             d = out * (thick / 2 - inset) - thick / 2 + raised
             verts.append((x + across * (w - inset), mid.x - t.y * d, Z(mid.y + t.x * d)))
     n = len(stations)
@@ -138,6 +138,125 @@ def lined(fn, outer, hole, mat, inner, glass, eye):
         return face if (b - a).cross(c - a).dot(Vector(point) - a) > 0 else face[::-1]
     faces = [facing(f, eye) for f in faces] + [facing(f, middle) for f in sides]
     return finish(Part("Lined").add((verts, faces), mat).build(recalc=False), angle=35)
+
+
+def bend(path, r, n=4):
+    """Rounds the corners of an open line of points."""
+    out = [tuple(path[0])]
+    for a, p, b in zip(path, path[1:], path[2:]):
+        a, p, b = Vector(a), Vector(p), Vector(b)
+        d = min(r, (a - p).length * 0.45, (b - p).length * 0.45)
+        p0, p1 = p + (a - p).normalized() * d, p + (b - p).normalized() * d
+        out += [tuple((1 - t) ** 2 * p0 + 2 * t * (1 - t) * p + t * t * p1) for t in (k / n for k in range(n + 1))]
+    return out + [tuple(path[-1])]
+
+
+def circle(r, n=24, u=0.0, v=0.0):
+    return [(u + r * math.cos(math.tau * k / n), v + r * math.sin(math.tau * k / n)) for k in range(n)]
+
+
+def frame(x, y, h, tilt=0.0, turn=0.0):
+    """A plane that faces the back of the car: (left, up, towards the cabin) -> (x, y, z).
+    `tilt` [rad] turns its face up, `turn` to the left."""
+    ct, st, cy, sy = math.cos(tilt), math.sin(tilt), math.cos(turn), math.sin(turn)
+
+    def at(u, v, d=0.0):
+        back = d * ct - v * st
+        return (x + u * cy + back * sy, y - u * sy + back * cy, Z(h) + v * ct + d * st)
+    return at
+
+
+def plate(at, outline, back, front, mat, r=0.003, seg=2, holes=()):
+    """A thick plate on a `frame`, with rounded edges and openings. It has no back: nobody sees it."""
+    n, count = len(outline), len(outline) + sum(map(len, holes))
+    flat = [p for ring in (outline, *holes) for p in ring]
+    verts = [at(u, v, d) for d in (back, front) for u, v in flat]
+    if holes:
+        face = [tuple(f) for f in tessellate_polygon([[(u, v, 0) for u, v in ring] for ring in (outline, *holes)])]
+    else:
+        face = [tuple(range(n))]
+    faces = [tuple(count + i for i in f[::-1]) for f in face]
+    start = 0
+    for ring in (outline, *holes):
+        m = len(ring)
+        faces += [(start + i, start + (i + 1) % m, count + start + (i + 1) % m, count + start + i) for i in range(m)]
+        start += m
+    return finish(Part("Plate").add((verts, faces), mat).build(), r, seg)
+
+
+def rings(at, loops, mat, smooth=35, bottom=False):
+    """A surface through closed outlines [(outline, depth), ...] of equal length on a `frame`.
+    It faces outwards; `look_at` turns a recess."""
+    n = len(loops[0][0])
+    verts = [at(u, v, d) for ring, d in loops for u, v in ring]
+    faces = [(i * n + k, i * n + (k + 1) % n, (i + 1) * n + (k + 1) % n, (i + 1) * n + k) for i in range(len(loops) - 1) for k in range(n)]
+    if bottom:
+        faces.append(tuple(range((len(loops) - 1) * n, len(loops) * n)))
+    return Part("Rings").add((verts, faces), mat).build(smooth_angle=smooth)
+
+
+def look_at(ob, eye):
+    """Turns an open surface so that its face is the side seen from `eye`."""
+    eye = Vector(eye)
+    if sum((eye - p.center).dot(p.normal) * p.area for p in ob.data.polygons) < 0:
+        ob.data.flip_normals()
+    return ob
+
+
+def stitches(targets, path, towards, mat="Stitch", length=0.0105, gap=0.0060, width=0.0014):
+    """A row of stitches laid on the meshes of `targets` along `path`, seen from `towards`."""
+    tree, way = scene_tree(targets), Vector(towards).normalized()
+    verts, faces = [], []
+    for a, b in zip(path, path[1:]):
+        a, b = Vector(a), Vector(b)
+        step = (b - a).normalized()
+        for k in range(int((b - a).length / (length + gap))):
+            ends = []
+            for along in (0, length):
+                hit, normal, _, _ = tree.ray_cast(a + step * (k * (length + gap) + along) + way * 0.12, -way, 0.24)
+                if hit is None:
+                    break
+                normal = normal if normal.dot(way) > 0 else -normal
+                side = normal.cross(step).normalized() * width / 2
+                ends += [hit + normal * 0.0006 - side, hit + normal * 0.0006 + side]
+            if len(ends) == 4:
+                i = len(verts)
+                verts += ends
+                faces.append((i, i + 2, i + 3, i + 1))
+    return look_at(Part("Stitches").add((verts, faces), mat).build(recalc=False), Vector(path[0]) + way)
+
+
+class Labels:
+    """Printed words and signs: one mesh whose picture the game paints once from the list
+    kept with its node, `[text or SVG path, x, y, width, height, colour]` in pixels."""
+    DENSITY = 5500  # pixels per metre
+
+    def __init__(self, name, size):
+        self.name, self.size = name, size
+        self.part, self.uvs, self.list = Part("Labels"), [], []
+        self.x = self.y = self.row = 0
+
+    def add(self, at, u, v, width, height, what, colour="#e8eaec", d=0.0006):
+        """`what`: words with line breaks, or an SVG path on a 24 x 24 grid. Text reads towards the car's right."""
+        w, h = max(8, round(width * self.DENSITY)), max(8, round(height * self.DENSITY))
+        if self.x + w > self.size:
+            self.x, self.y, self.row = 0, self.y + self.row + 4, 0
+        self.list.append([what, self.x, self.y, w, h, colour])
+        corners = ((1, -1), (-1, -1), (-1, 1), (1, 1))
+        self.part.add(([at(u + a * width / 2, v + b * height / 2, d) for a, b in corners], [(0, 1, 2, 3)]), "Print")
+        self.uvs += [((self.x + (0.5 - a / 2) * w) / self.size, 1 - (self.y + (0.5 - b / 2) * h) / self.size) for a, b in corners]
+        self.x, self.row = self.x + w + 4, max(self.row, h)
+        assert self.y + self.row <= self.size, "the sheet of labels is full"
+
+    def build(self):
+        ob = self.part.build(recalc=False)
+        layer = ob.data.uv_layers.new(name="UVMap")
+        for loop in ob.data.loops:
+            layer.data[loop.index].uv = self.uvs[loop.vertex_index]
+        ob["labels"] = json.dumps(self.list, ensure_ascii=False, separators=(",", ":"))
+        ob["sheet"] = self.size
+        ob.name = ob.data.name = self.name
+        return ob
 
 
 def mirrored(make):
@@ -245,15 +364,25 @@ def hang(ob, parent):
 
 
 def pack(path):
-    """Rewrites normals as bytes and occlusion as byte colours (KHR_mesh_quantization, read natively by three.js)."""
+    """Rewrites positions as 16-bit fractions of the reach of each mesh, which becomes the scale of
+    its node, normals as bytes and occlusion as byte colours (KHR_mesh_quantization, read natively
+    by three.js)."""
     data = path.read_bytes()
     size = struct.unpack_from("<I", data, 12)[0]
     gltf, blob = json.loads(data[20:20 + size]), data[28 + size:]
-    kinds = {}
-    for mesh in gltf["meshes"]:
-        for prim in mesh["primitives"]:
-            kinds[prim["attributes"]["NORMAL"]] = "NORMAL"
-            kinds[prim["attributes"]["COLOR_0"]] = "COLOR"
+    kinds, reach = {}, {}
+    for node in gltf["nodes"]:
+        if "mesh" not in node:
+            continue
+        prims = [prim["attributes"] for prim in gltf["meshes"][node["mesh"]]["primitives"]]
+        far = max(abs(v) for p in prims for end in ("min", "max") for v in gltf["accessors"][p["POSITION"]][end])
+        for p in prims:
+            kinds[p["NORMAL"]], kinds[p["COLOR_0"]], reach[p["POSITION"]] = "NORMAL", "COLOR", far
+        node["scale"] = [far] * 3
+    for node in gltf["nodes"]:
+        for child in (gltf["nodes"][i] for i in node.get("children", []) if "scale" in node):
+            child["scale"] = [v / node["scale"][0] for v in child.get("scale", [1, 1, 1])]
+            child["translation"] = [v / node["scale"][0] for v in child.get("translation", [0, 0, 0])]
     out, views = bytearray(), []
     for i, acc in enumerate(gltf["accessors"]):
         view = gltf["bufferViews"][acc["bufferView"]]
@@ -269,6 +398,10 @@ def pack(path):
                     else struct.pack("<3Bx", *(round(v / 257) for v in values[k:k + 3]))
             acc.update(componentType=5120 if normal else 5121, type="VEC3", normalized=True)
             raw, new["byteStride"] = bytes(packed), 4
+        elif i in reach:
+            values = [round(v / reach[i] * 32767) for v in struct.unpack("<%df" % (acc["count"] * 3), raw)]
+            raw, new["byteStride"] = b"".join(struct.pack("<3h2x", *values[k:k + 3]) for k in range(0, len(values), 3)), 8
+            acc.update(componentType=5122, normalized=True, min=[min(values[k::3]) for k in range(3)], max=[max(values[k::3]) for k in range(3)])
         if "target" in view:
             new["target"] = view["target"]
         new["byteLength"] = len(raw)
@@ -284,7 +417,7 @@ def pack(path):
                      + struct.pack("<I4s", len(out), b"BIN\0") + out)
 
 
-def export(path, shaded, blockers):
+def export(path, shaded, blockers, printed=False):
     """Shades `shaded` by what the meshes of `blockers` hide, then writes the scene."""
     bpy.context.view_layer.update()
     tree, rays = scene_tree(blockers), hemisphere()
@@ -292,7 +425,7 @@ def export(path, shaded, blockers):
         shade(ob, tree, rays)
     bpy.ops.export_scene.gltf(
         filepath=str(path), export_format="GLB", use_selection=False, export_yup=True, export_materials="EXPORT",
-        export_texcoords=False, export_normals=True, export_apply=True, export_vertex_color="ACTIVE",
+        export_texcoords=printed, export_extras=printed, export_normals=True, export_apply=True, export_vertex_color="ACTIVE",
         export_all_vertex_colors=False)
     pack(path)
     tris = sum(len(p.vertices) - 2 for ob in bpy.data.objects if ob.type == "MESH" for p in ob.data.polygons)

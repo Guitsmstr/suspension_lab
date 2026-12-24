@@ -5,6 +5,7 @@
  * when a value changes, move texture coordinates.
  */
 import * as THREE from 'three';
+import { AtlasQuads, type Box, canvas, FONT, litMaterial } from './cabinDisplay';
 
 const DIAL_X = 0.087;
 const DIAL_RADIUS = 0.0545;
@@ -15,29 +16,10 @@ const SPEEDO_MAX = 180;
 const ZERO = (-135 * Math.PI) / 180;
 const SWEEP = (225 * Math.PI) / 180;
 const RED = '#ff5a2a';
-const FONT = "'Avenir Next', 'Segoe UI', Roboto, Arial, sans-serif";
 
 const DIAL_PX = 512;
 const ATLAS = { width: 1024, height: 512, face: 220, digitW: 76, digitH: 120, modeW: 170, modeH: 90 };
 const TRANSFER_NAMES = ['2H', '4H', '4L'];
-
-function canvas(width: number, height: number): CanvasRenderingContext2D {
-  const el = document.createElement('canvas');
-  el.width = width;
-  el.height = height;
-  const ctx = el.getContext('2d');
-  if (!ctx) throw new Error('No 2D canvas for the cabin instruments');
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  return ctx;
-}
-
-function litMaterial(ctx: CanvasRenderingContext2D): THREE.MeshBasicMaterial {
-  const map = new THREE.CanvasTexture(ctx.canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
-  return new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false });
-}
 
 interface DialScale {
   max: number;
@@ -125,62 +107,36 @@ function displayAtlas(): THREE.MeshBasicMaterial {
 const QUAD = { face: 0, hundreds: 1, tens: 2, units: 3, gear: 4, transfer: 5 } as const;
 
 class Display {
-  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
-  private readonly uv: THREE.BufferAttribute;
+  private readonly quads: AtlasQuads;
   private speed = -1;
   private gear = -1;
   private transfer = -1;
 
   constructor() {
-    const count = Object.keys(QUAD).length;
-    const position = new Float32Array(count * 12);
-    const index: number[] = [];
+    const { width, height, face, digitW, digitH, modeW, modeH } = ATLAS;
     // Pixels of the still face, from its top left corner, to metres.
-    const px = DISPLAY.width / ATLAS.face;
-    const place = (quad: number, x: number, y: number, w: number, h: number): void => {
-      const left = x * px - DISPLAY.width / 2;
-      const top = DISPLAY.height / 2 - (y * DISPLAY.height) / ATLAS.height;
-      const right = left + w * px;
-      const bottom = top - (h * DISPLAY.height) / ATLAS.height;
-      const z = quad === QUAD.face ? 0 : 0.0003;
-      position.set([left, top, z, right, top, z, left, bottom, z, right, bottom, z], quad * 12);
-      const v = quad * 4;
-      index.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
-    };
-    const { face, height, digitW, digitH, modeW, modeH } = ATLAS;
-    const speedX = (face - 3 * 68) / 2;
-    place(QUAD.face, 0, 0, face, height);
-    for (let i = 0; i < 3; i++) place(QUAD.hundreds + i, speedX + i * 68 - 4, 142, digitW, digitH);
-    place(QUAD.gear, (face - digitW) / 2, 342, digitW, digitH);
-    place(QUAD.transfer, (face - modeW) / 2, 16, modeW, modeH);
-    const geometry = new THREE.BufferGeometry();
-    this.uv = new THREE.BufferAttribute(new Float32Array(count * 8), 2);
-    this.uv.setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-    geometry.setAttribute('uv', this.uv);
-    geometry.setIndex(index);
-    this.pick(QUAD.face, 0, 0, face, height);
-    this.mesh = new THREE.Mesh(geometry, displayAtlas());
+    const px = DISPLAY.width / face;
+    const py = DISPLAY.height / height;
+    const place = (x: number, y: number, w: number, h: number): Box => [x * px - DISPLAY.width / 2, y * py - DISPLAY.height / 2, w * px, h * py];
+    const speedX = (face - 3 * 68) / 2 - 4;
+    this.quads = new AtlasQuads(displayAtlas(), width, height, [
+      place(0, 0, face, height),
+      ...[0, 1, 2].map((i) => place(speedX + i * 68, 142, digitW, digitH)),
+      place((face - digitW) / 2, 342, digitW, digitH),
+      place((face - modeW) / 2, 16, modeW, modeH),
+    ]);
+    this.quads.pick(QUAD.face, 0, 0, face, height);
     this.show(0, 1, 0);
   }
 
-  private pick(quad: number, x: number, y: number, w: number, h: number): void {
-    const u0 = x / ATLAS.width;
-    const u1 = (x + w) / ATLAS.width;
-    const v0 = 1 - y / ATLAS.height;
-    const v1 = 1 - (y + h) / ATLAS.height;
-    const at = quad * 4;
-    this.uv.setXY(at, u0, v0);
-    this.uv.setXY(at + 1, u1, v0);
-    this.uv.setXY(at + 2, u0, v1);
-    this.uv.setXY(at + 3, u1, v1);
-    this.uv.needsUpdate = true;
+  get mesh(): THREE.Mesh {
+    return this.quads.mesh;
   }
 
   /** `digit` below zero leaves the place empty. */
   private pickDigit(quad: number, digit: number): void {
-    if (digit < 0) this.pick(quad, ATLAS.width - 8, ATLAS.height - 8, 4, 4);
-    else this.pick(quad, ATLAS.face + digit * ATLAS.digitW, 0, ATLAS.digitW, ATLAS.digitH);
+    if (digit < 0) this.quads.pick(quad, ATLAS.width - 8, ATLAS.height - 8, 4, 4);
+    else this.quads.pick(quad, ATLAS.face + digit * ATLAS.digitW, 0, ATLAS.digitW, ATLAS.digitH);
   }
 
   show(speed: number, gear: number, transfer: number): void {
@@ -193,11 +149,11 @@ class Display {
     if (gear !== this.gear) {
       this.gear = gear;
       if (gear > 0) this.pickDigit(QUAD.gear, gear);
-      else this.pick(QUAD.gear, ATLAS.face, ATLAS.digitH, ATLAS.digitW, ATLAS.digitH);
+      else this.quads.pick(QUAD.gear, ATLAS.face, ATLAS.digitH, ATLAS.digitW, ATLAS.digitH);
     }
     if (transfer !== this.transfer) {
       this.transfer = transfer;
-      this.pick(QUAD.transfer, ATLAS.face + transfer * ATLAS.modeW, 2 * ATLAS.digitH, ATLAS.modeW, ATLAS.modeH);
+      this.quads.pick(QUAD.transfer, ATLAS.face + transfer * ATLAS.modeW, 2 * ATLAS.digitH, ATLAS.modeW, ATLAS.modeH);
     }
   }
 }

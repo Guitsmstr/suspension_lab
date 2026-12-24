@@ -115,7 +115,7 @@ const CAR_MODEL_URLS = {
   offroad: [],
   kwid: ['/assets/cars/kwid_body.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
   jimny: ['/assets/cars/jimny_body.glb', '/assets/cars/jimny_wheels.glb', '/assets/cars/jimny_cabin.glb'],
-  prado: ['/assets/cars/prado_body.glb', '/assets/cars/prado_wheels.glb'],
+  prado: ['/assets/cars/prado_body.glb', '/assets/cars/prado_wheels.glb', '/assets/cars/prado_cabin.glb'],
 };
 
 // --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---
@@ -968,7 +968,7 @@ await switchCar('jimny');
 // E2-S19: the Prado has its own files, transfer names and HUD.
 {
   await switchCar('prado');
-  await page.waitForFunction(() => window.__sim.carVisual.externalAttached, undefined, { timeout: transferTimeout });
+  await page.waitForFunction(() => window.__sim.carVisual.externalAttached && window.__sim.cabin(), undefined, { timeout: transferTimeout });
   const u = await transferUi();
   const options = await page.evaluate(() => [...document.querySelectorAll('#params .param[data-key="transferMode"] option')]
     .map((o) => o.textContent).join(','));
@@ -976,7 +976,7 @@ await switchCar('jimny');
     u.car === 'prado' && u.badge === '4H' && u.mode === 0 && options === '4H,4H BLOQ,4L' && u.hdc && !u.driveBias,
     `${u.badge} [${options}]`);
   const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name));
-  check('prado: its two models load when chosen (E2-S19)',
+  check('prado: its three models load when chosen (E2-S19/S20)',
     CAR_MODEL_URLS.prado.every((url) => loaded.some((name) => name.endsWith(url))));
   await page.screenshot({ path: `${OUT}/09f-prado-hud.png` });
   await switchCar('jimny');
@@ -984,15 +984,18 @@ await switchCar('jimny');
 
 await page.keyboard.press('o');
 await screenIs('driving');
-// --- 5e2. E2-S18: driver's view of the Jimny ---
+// --- 5e2. E2-S18/S20: driver's view of the Jimny and of the Prado ---
 {
   const seat = () => page.evaluate(() => {
     const { cabin, camera, cameraRig, vehicle, carVisual } = window.__sim;
     const c = cabin();
+    const { gauges, cluster } = c?.controls ?? {};
     const shell = [];
-    carVisual.bodyGroup.traverse((o) => { if (['Interior', 'Seat', 'Glass'].includes(o.material?.name)) shell.push(o.visible); });
+    carVisual.bodyGroup.traverse((o) => { if (['Interior', 'InteriorTrim', 'Seat', 'Glass'].includes(o.material?.name)) shell.push(o.visible); });
     return { mode: cameraRig.mode, shown: c?.visible ?? null, near: camera.near, far: camera.far, fov: camera.fov, shell,
-      wheel: c?.steeringWheel.rotation.z, tach: c?.gauges.tach.rotation.z, speedo: c?.gauges.speedo.rotation.z,
+      wheel: c?.steeringWheel.rotation.z, // engine and road speed as the car shows them, both growing
+      dials: gauges ? [-gauges.tach.rotation.z, -gauges.speedo.rotation.z] : cluster && [-cluster.pointer.rotation.z, cluster.shown.speed],
+      gear: !cluster || (cluster.shown.gear === vehicle.telemetry.gear && cluster.shown.mode === vehicle.transferMode),
       steer: vehicle.cornerStates[0].steer, option: document.querySelector('#settings [data-value="hood"] b').textContent };
   });
   const reach = (test, arg) => page.waitForFunction(test, arg, { timeout: 20000 }).then(() => true, () => false);
@@ -1029,32 +1032,35 @@ await screenIs('driving');
       turned && back && aside.mode === 'hood' && ahead.mode === 'hood' && aside.pitch < -0.1 && aside.fov < 50 && aside.hint,
       JSON.stringify({ aside, ahead }));
   };
-  await reach(() => window.__sim.cabin() !== null);
-  await chase();
-  await renderedFrame(page);
-  const outside = await seat();
-  await page.keyboard.press('c');
-  const entered = await reach(() => window.__sim.cabin()?.visible);
-  const inside = await seat();
-  check("jimny: C enters the driver's view, with the cabin in place of the plain boxes (E2-S18 R1/R2)",
-    entered && inside.mode === 'hood' && inside.option === 'Conductor' && inside.near < outside.near && inside.far === outside.far
-    && outside.shown === false && outside.shell.length >= 3 && outside.shell.every(Boolean) && !inside.shell.some(Boolean), JSON.stringify(inside));
-  await page.keyboard.down('d');
-  await page.keyboard.down('w');
-  const moving = await reach(() => window.__sim.cabin().steeringWheel.rotation.z > 0.5 && window.__sim.vehicle.telemetry.speedKph > 12);
-  await renderedFrame(page);
-  const driven = await seat();
-  await page.screenshot({ path: `${OUT}/09e-jimny-driver.png` });
-  await page.keyboard.up('w');
-  await page.keyboard.up('d');
-  check('jimny: steering wheel and both needles follow the car (E2-S18 R4)',
-    moving && driven.steer < 0 && driven.tach < inside.tach - 0.1 && driven.speedo < inside.speedo - 0.05, JSON.stringify(driven));
-  await lookAround('jimny');
-  await page.keyboard.press('c');
-  await reach(() => !window.__sim.cabin().visible);
-  const left = await seat();
-  check('jimny: leaving the seat restores the camera planes and the shell (E2-S18 R6)',
-    left.near === outside.near && left.far === outside.far && left.fov === outside.fov && left.shell.every(Boolean), JSON.stringify(left));
+  for (const car of ['jimny', 'prado']) {
+    if (car !== 'jimny') await switchCar(car);
+    await reach(() => window.__sim.cabin() !== null);
+    await chase();
+    await renderedFrame(page);
+    const outside = await seat();
+    await page.keyboard.press('c');
+    const entered = await reach(() => window.__sim.cabin()?.visible);
+    const inside = await seat();
+    check(`${car}: C enters the driver's view, with the cabin in place of the plain boxes (E2-S18 R1/R2, E2-S20)`,
+      entered && inside.mode === 'hood' && inside.option === 'Conductor' && inside.near < outside.near && inside.far === outside.far
+      && outside.shown === false && outside.shell.length >= 3 && outside.shell.every(Boolean) && !inside.shell.some(Boolean), JSON.stringify(inside));
+    await page.keyboard.down('d');
+    await page.keyboard.down('w');
+    const moving = await reach(() => window.__sim.cabin().steeringWheel.rotation.z > 0.5 && window.__sim.vehicle.telemetry.speedKph > 12);
+    await renderedFrame(page);
+    const driven = await seat();
+    await page.screenshot({ path: `${OUT}/09e-${car}-driver.png` });
+    await page.keyboard.up('w');
+    await page.keyboard.up('d');
+    check(`${car}: steering wheel and instruments follow the car (E2-S18 R4, E2-S20 R9)`,
+      moving && driven.steer < 0 && driven.gear && driven.dials.every((v, i) => v > inside.dials[i] + 0.05), JSON.stringify(driven));
+    await lookAround(car);
+    await page.keyboard.press('c');
+    await reach(() => !window.__sim.cabin().visible);
+    const left = await seat();
+    check(`${car}: leaving the seat restores the camera planes and the shell (E2-S18 R6)`,
+      left.near === outside.near && left.far === outside.far && left.fov === outside.fov && left.shell.every(Boolean), JSON.stringify(left));
+  }
   await switchCar('sport');
   const other = await seat();
   check('sport: no cabin, and the view on board is still «Capó» (E2-S18 R1/R6)', other.shown === null && other.option === 'Capó', JSON.stringify(other));

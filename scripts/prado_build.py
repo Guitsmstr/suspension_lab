@@ -1964,6 +1964,8 @@ def build_rails():
 # Cabin and underside
 # ---------------------------------------------------------------------------
 def build_cabin():
+    """Plain stand-in seen through the dark glass. `scripts/prado_cabin_build.py` replaces it
+    from the driver's seat, so its materials are its own."""
     z_sill = 1.215
     # Door cards and floor
     s = np.linspace(1.56, 4.62, 11)
@@ -1981,22 +1983,22 @@ def build_cabin():
     x = np.linspace(-0.78, 0.78, 13)
     dash = [(1.44, 1.235), (1.60, 1.232), (1.80, 1.205), (1.845, 1.185), (1.835, 1.120), (1.86, 1.060), (1.83, 0.92), (1.74, 0.80), (1.60, 0.66)]
     loft("Interior", [[(a, sv - 0.03 * (a / 0.78) ** 2 * (zv > 1.0), zv) for a in x] for sv, zv in dash], 35, False, out=lambda q: (0, 0.6, 0.8))
-    rbox("Trim", (0.0, 1.832, 1.222), (0.300, 0.026, 0.120), 0.006, mirror=False)
+    rbox("InteriorTrim", (0.0, 1.832, 1.222), (0.300, 0.026, 0.120), 0.006, mirror=False)
     rbox("Interior", (0.41, 1.790, 1.225), (0.36, 0.16, 0.075), 0.020, mirror=False)
     rbox("Interior", (0.0, 2.10, 0.86), (0.26, 0.62, 0.26), 0.030, mirror=False)
-    rbox("Trim", (0.0, 1.98, 1.010), (0.050, 0.050, 0.110), 0.014, mirror=False)
+    rbox("InteriorTrim", (0.0, 1.98, 1.010), (0.050, 0.050, 0.110), 0.014, mirror=False)
     ax = np.array([0, 0.90, 0.42])
     ax /= np.linalg.norm(ax)
     c = np.array([0.41, 1.985, 1.110])
     u, w = np.array([1.0, 0, 0]), np.cross(ax, (1, 0, 0))
     t = np.linspace(0, 2 * math.pi, 25)[:-1]
     ring = c + 0.183 * (np.cos(t)[:, None] * u + np.sin(t)[:, None] * w)
-    sweep("Trim", ring, circle(0.0145, 7), ax, closed=True, mirror=False)
-    rbox("Trim", c - ax * 0.012, (0.120, 0.040, 0.095), 0.012, axes=np.array([u, ax, w]), mirror=False)
+    sweep("InteriorTrim", ring, circle(0.0145, 7), ax, closed=True, mirror=False)
+    rbox("InteriorTrim", c - ax * 0.012, (0.120, 0.040, 0.095), 0.012, axes=np.array([u, ax, w]), mirror=False)
     for d, l in ((u, 0.115), (-u, 0.115), (-w if w[2] > 0 else w, 0.115)):
         m = c + d * l - ax * 0.008
         e = np.cross(ax, d)
-        rbox("Trim", m, (0.13, 0.016, 0.034), 0.004, axes=np.array([d, ax, e]), mirror=False)
+        rbox("InteriorTrim", m, (0.13, 0.016, 0.034), 0.004, axes=np.array([d, ax, e]), mirror=False)
     sweep("Interior", [c - ax * 0.02, c - ax * 0.20], circle(0.034, 8), (1, 0, 0), mirror=False)
     # Seats
     for xs in (0.385, -0.385):
@@ -2006,8 +2008,8 @@ def build_cabin():
     for xs in (0.33, -0.33):
         seat(xs, 4.06, 0.44, row=3)
     # Inside mirror
-    rbox("Trim", (0.0, 1.955, 1.655), (0.235, 0.030, 0.066), 0.010, mirror=False)
-    rbox("Trim", (0.0, 1.905, 1.690), (0.070, 0.080, 0.045), 0.010, mirror=False)
+    rbox("InteriorTrim", (0.0, 1.955, 1.655), (0.235, 0.030, 0.066), 0.010, mirror=False)
+    rbox("InteriorTrim", (0.0, 1.905, 1.690), (0.070, 0.080, 0.045), 0.010, mirror=False)
 
 
 def seat(x, s, w, row=1):
@@ -2027,7 +2029,7 @@ def seat(x, s, w, row=1):
     rbox("Interior", hr, (0.265 if row == 1 else 0.24, 0.095, 0.165), 0.035, axes=back, mirror=False)
     for d in (-0.055, 0.055):
         a = hr - back[2] * 0.07 + np.array([d, 0, 0])
-        sweep("Trim", [a, a - back[2] * 0.08], circle(0.006, 5), (1, 0, 0), mirror=False)
+        sweep("InteriorTrim", [a, a - back[2] * 0.08], circle(0.006, 5), (1, 0, 0), mirror=False)
 
 
 def build_under():
@@ -2085,6 +2087,7 @@ MATERIALS = {
     "Plate": ((0xF0, 0xF0, 0xEC), 0.45, 0.0, 0.0, 1.0, 0.0),
     "Mirror": ((0xC8, 0xD2, 0xD8), 0.04, 1.0, 0.0, 1.0, 0.0),
     "Interior": ((0x1A, 0x19, 0x18), 0.85, 0.0, 0.0, 1.0, 0.0),
+    "InteriorTrim": ((0x15, 0x16, 0x17), 0.36, 0.0, 0.0, 1.0, 0.0),
     "Under": ((0x07, 0x07, 0x08), 0.92, 0.0, 0.0, 1.0, 0.0),
 }
 

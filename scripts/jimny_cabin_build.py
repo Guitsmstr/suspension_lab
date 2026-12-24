@@ -35,7 +35,7 @@ import cabin_kit as kit  # noqa: E402
 import jimny_build as jb  # noqa: E402
 from cabin_kit import (  # noqa: E402
     beam, empty, finish, hang, join, land_behind, lathe, mirrored, rbox, rect, reflection, slab, slab_side, smooth, strip)
-from jimny_build import Part, Z, box, prism_x, revolve_y, round_poly, tube, x_side, y_ws  # noqa: E402
+from jimny_build import Part, Z, box, revolve_y, round_poly, tube, x_side, y_ws  # noqa: E402
 
 OUT = ROOT / "public" / "assets" / "cars" / "jimny_cabin.glb"
 SEAT_X = 0.335  # the driver's centre line
