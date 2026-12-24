@@ -30,7 +30,7 @@ A closed loop of 28 km (± 0.5), one direction suggested, in eight chapters. Eac
 - **R5** WHEN the player resets, THE SYSTEM SHALL put the car back on the trail near where it was, on safe ground, facing forward.
 - **R6** THE HUD SHALL show the chapter name on entry, distance driven and distance left. The pause menu SHALL let the player start from any chapter. The last chapter reached SHALL be remembered.
 - **R7** Trees, palms and boulders SHALL be solid (E2-S17).
-- **R8** THE SYSTEM SHALL keep 60 fps with display sync on the development PC in Alta and Baja, with no hitch over 33 ms while driving at up to 60 km/h, at most 180 draw calls, and bounded memory.
+- **R8** THE SYSTEM SHALL keep 60 fps with display sync on the development PC in Alta and Baja, with no hitch over 33 ms while driving at up to 60 km/h, at most 220 draw calls, and bounded memory. (Was 180: plants and grass are now drawn in bands of distance with one shape each, so nothing changes its look within 70 m in Alta; the bands cost calls, not frame time.)
 - **R9** Physics SHALL stay deterministic and allocation-free, with a query cost that does not grow with the length.
 - **R10** Assets added SHALL weigh 4 MB or less, CC0 or original, loaded only here. Other tracks SHALL NOT change.
 - **R11** Water sound, tyre effects, wind, mist and light of E2-S16 SHALL work along the whole loop.

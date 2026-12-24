@@ -1,8 +1,8 @@
 import * as THREE from 'three';
+import { orderByRank, rankOf } from '../thinning';
 import { cellUv, type Cell } from './atlas';
 
 export type Rgb = readonly [number, number, number];
-export type Detail = 'near' | 'mid';
 
 /** Turn between one leaf and the next around a stem [rad]. */
 export const GOLDEN = 2.39996;
@@ -53,11 +53,14 @@ export interface Leaf extends Trait {
   along?: THREE.Vector3;
   /** Normal shared by the whole sheet, for sprays that shade with their crown. */
   normal?: THREE.Vector3;
+  /** Part of a dense core that stays at every distance. */
+  fixed?: boolean;
 }
 
 export interface Ring { at: THREE.Vector3; radius: number; tone: Rgb; sway: number }
 
-const x = new THREE.Vector3(), way = new THREE.Vector3(), up = new THREE.Vector3(), at = new THREE.Vector3(), n = new THREE.Vector3(), across = new THREE.Vector3();
+const x = new THREE.Vector3(), way = new THREE.Vector3(), up = new THREE.Vector3(), at = new THREE.Vector3(), n = new THREE.Vector3(), across = new THREE.Vector3(), out = new THREE.Vector3(), middle = new THREE.Vector3();
+const NOWHERE = new THREE.Vector3();
 
 /** Gathers leaves, limbs and mats into one indexed geometry. */
 export class Weave {
@@ -66,37 +69,47 @@ export class Weave {
   private readonly uv: number[] = [];
   private readonly col: number[] = [];
   private readonly trait: number[] = [];
+  /** Way from the rib or middle of the leaf, and its rank (`thinning.ts`). */
+  private readonly thin: number[] = [];
   private readonly index: number[] = [];
-  private shadowCount = 0;
+  /** The same shape in fewer triangles, for plants far away. */
+  private readonly coarse: number[] = [];
+  private casting = Infinity;
+  private leaves = 0;
 
   get vertices(): number {
     return this.pos.length / 3;
   }
 
-  /** `swing` is the share of the flutter that reaches this vertex. */
-  vertex(p: THREE.Vector3, normal: THREE.Vector3, u: number, v: number, tone: Rgb, trait: Trait, swing = 1): number {
+  /** `swing` is the share of the flutter that reaches this vertex; one that belongs to no leaf stays at every distance. */
+  vertex(p: THREE.Vector3, normal: THREE.Vector3, u: number, v: number, tone: Rgb, trait: Trait, swing = 1, out = NOWHERE, rank = 0): number {
     this.pos.push(p.x, p.y, p.z);
     this.nor.push(normal.x, normal.y, normal.z);
     this.uv.push(u, v);
     this.col.push(...tone);
     this.trait.push(trait.sway ?? 0, (trait.flutter ?? 0) * swing, trait.through ?? 0, trait.lined ? 2 : trait.twoSided ? 1 : 0);
+    this.thin.push(out.x, out.y, out.z, rank);
     return this.pos.length / 3 - 1;
   }
 
   /** Triangles between vertices already made. */
   join(...corners: number[]): void {
     this.index.push(...corners);
+    this.coarse.push(...corners);
   }
 
   /** A strip that follows its own bend: a leaf, a spray, a beard. */
   leaf(l: Leaf): void {
     const [u0, v0, du, dv] = cellUv(l.cell);
-    const columns = l.fold ? [-1, 0, 1] : [-1, 1], m = columns.length, first = this.vertices;
+    const columns = l.fold ? [-1, 0, 1] : [-1, 1], m = columns.length, first = this.vertices, rank = l.fixed ? 0 : rankOf(this.leaves++);
+    // Long leaves narrow to their rib, broad sprays shrink to their middle.
+    const slim = l.length > 1.5 * l.width;
     way.copy(l.way).normalize();
     if (l.along) x.copy(l.along);
     else x.crossVectors(way, l.face).normalize();
     up.crossVectors(x, way).normalize();
     at.copy(l.at);
+    middle.copy(at).addScaledVector(way, l.length / 2);
     for (let i = 0; i <= l.segments; i++) {
       const t = i / l.segments;
       for (const s of columns) {
@@ -104,7 +117,7 @@ export class Weave {
         across.copy(at).addScaledVector(x, w).addScaledVector(up, lift);
         if (l.normal) n.copy(l.normal).addScaledVector(way, 0.25 * (t - 0.3)).normalize();
         else n.copy(up).addScaledVector(x, -s * 2 * (l.fold ?? 0)).normalize();
-        this.vertex(across, n, u0 + du * (l.half ? Math.abs(s) : (s + 1) / 2), v0 + dv * (l.hang ? 1 - t : t), mix(l.root, l.tip, t), l, t * t);
+        this.vertex(across, n, u0 + du * (l.half ? Math.abs(s) : (s + 1) / 2), v0 + dv * (l.hang ? 1 - t : t), mix(l.root, l.tip, t), l, t * t, l.fixed ? NOWHERE : out.copy(across).sub(slim ? at : middle), rank);
       }
       const turn = (l.curl ?? 0) / l.segments * (0.5 + t);
       at.addScaledVector(way, l.length / l.segments * Math.cos(turn / 2)).addScaledVector(up, -l.length / l.segments * Math.sin(turn / 2));
@@ -115,6 +128,9 @@ export class Weave {
       const a = first + i * m + k;
       this.index.push(a, a + 1, a + m, a + 1, a + m + 1, a + m);
     }
+    // From afar the edges alone, bent once.
+    const bent = [0, ...(l.segments > 1 ? [l.segments + 1 >> 1] : []), l.segments].map((i) => first + i * m);
+    for (let i = 0; i + 1 < bent.length; i++) this.coarse.push(bent[i], bent[i] + m - 1, bent[i + 1], bent[i] + m - 1, bent[i + 1] + m - 1, bent[i + 1]);
   }
 
   /**
@@ -145,27 +161,34 @@ export class Weave {
       made.set(key, v);
       return v;
     };
-    for (let i = 0; i < last; i++) for (let k = 0; k < around; k++) {
-      const c = k % per, r = i % perTile;
-      const a = corner(i, k % around, c, r), b = corner(i, (k + 1) % around, c + 1, r);
-      const d = corner(i + 1, k % around, c, r + 1), e = corner(i + 1, (k + 1) % around, c + 1, r + 1);
-      this.index.push(a, b, d, b, e, d);
-    }
+    const skin = (index: number[], up: number, round: number): void => {
+      for (let i = 0; i < last; i += up) for (let k = 0; k < around; k += round) {
+        const c = k % per, r = i % perTile, rise = Math.min(up, last - i);
+        const a = corner(i, k % around, c, r), b = corner(i, (k + round) % around, c + round, r);
+        const d = corner(i + rise, k % around, c, r + rise), e = corner(i + rise, (k + round) % around, c + round, r + rise);
+        index.push(a, b, d, b, e, d);
+      }
+    };
+    skin(this.index, 1, 1);
+    // From afar one ring to a tile, and every other side.
+    skin(this.coarse, perTile, per > 2 && per % 2 === 0 ? 2 : 1);
   }
 
   /** A round leaf held at its centre: `rim(angle, corner)` places each corner, `corner` times the half side away. */
-  disc(cell: Cell, hub: THREE.Vector3, axis: THREE.Vector3, corners: 4 | 8, rim: (angle: number, corner: number) => { p: THREE.Vector3; n: THREE.Vector3 }, tone: Rgb, trait: Trait): void {
-    const [u0, v0, du, dv] = cellUv(cell), centre = this.vertex(hub, axis, u0 + du / 2, v0 + dv / 2, dim(tone, 0.8), trait, 0.2);
+  disc(cell: Cell, hub: THREE.Vector3, axis: THREE.Vector3, rim: (angle: number, corner: number) => { p: THREE.Vector3; n: THREE.Vector3 }, tone: Rgb, trait: Trait): void {
+    const corners = 8, corner = 1 / Math.cos(Math.PI / corners), [u0, v0, du, dv] = cellUv(cell), centre = this.vertex(hub, axis, u0 + du / 2, v0 + dv / 2, dim(tone, 0.8), trait, 0.2, NOWHERE, rankOf(this.leaves));
     for (let k = 0; k < corners; k++) {
-      const a = (k + 0.5) / corners * Math.PI * 2, corner = corners === 8 ? 1.0 / Math.cos(Math.PI / 8) : Math.SQRT2, { p, n: normal } = rim(a, corner);
-      this.vertex(p, normal, u0 + du * (0.5 + 0.5 * corner * Math.cos(a)), v0 + dv * (0.5 + 0.5 * corner * Math.sin(a)), tone, trait);
+      const a = (k + 0.5) / corners * Math.PI * 2, { p, n: normal } = rim(a, corner);
+      this.vertex(p, normal, u0 + du * (0.5 + 0.5 * corner * Math.cos(a)), v0 + dv * (0.5 + 0.5 * corner * Math.sin(a)), tone, trait, 1, out.copy(p).sub(hub), rankOf(this.leaves));
       this.index.push(centre, centre + 1 + (k + 1) % corners, centre + 1 + k);
+      if (k % 2 === 0) this.coarse.push(centre, centre + 1 + (k + 2) % corners, centre + 1 + k);
     }
+    this.leaves++;
   }
 
   /** What is made from here on throws no shadow. */
   unshadowed(): void {
-    this.shadowCount = this.index.length;
+    this.casting = this.vertices;
   }
 
   build(): THREE.BufferGeometry {
@@ -175,10 +198,9 @@ export class Weave {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.setAttribute('trait', new THREE.Float32BufferAttribute(this.trait, 4));
-    g.setIndex(this.index);
-    if (this.shadowCount) g.userData.shadowCount = this.shadowCount;
+    g.setAttribute('thin', new THREE.Float32BufferAttribute(this.thin, 4));
     g.computeBoundingSphere();
     g.computeBoundingBox();
-    return g;
+    return orderByRank(g, this.index, this.coarse, (v) => this.thin[v * 4 + 3], (v) => v < this.casting);
   }
 }

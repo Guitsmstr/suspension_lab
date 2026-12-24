@@ -1,26 +1,15 @@
 import * as THREE from 'three';
 import { rng } from '../../cocora/random';
 import { cellUv } from './atlas';
-import { GOLDEN, Weave, aim, dim, type Detail, type Rgb } from './weave';
+import { GOLDEN, Weave, aim, dim, type Rgb } from './weave';
 
 /** What grows between the frailejones: tussock grass, hard cushions and wiry shrubs. */
 
 const at = new THREE.Vector3(), way = new THREE.Vector3(), face = new THREE.Vector3(), normal = new THREE.Vector3();
 
 /** Tussock of pajonal, Calamagrostis: a fountain of wiry leaves about 0.8 m tall. */
-export function tussock(seed: number, detail: Detail, reduced = false): THREE.BufferGeometry {
+export function tussock(seed: number, reduced = false): THREE.BufferGeometry {
   const rand = rng(seed ^ 0x7a55), w = new Weave();
-  if (detail === 'mid') {
-    // Three crossed pictures of a whole tussock, leaning out a little.
-    for (let i = 0; i < 3; i++) {
-      const a = i / 3 * Math.PI + rand() * 0.3;
-      way.set(Math.cos(a + 1.57) * 0.12 * (i % 2 ? 1 : -1), 1, Math.sin(a + 1.57) * 0.12 * (i % 2 ? 1 : -1));
-      face.set(Math.cos(a + 1.57), 0, Math.sin(a + 1.57));
-      normal.set(0, 1, 0);
-      w.leaf({ cell: i % 2 ? 'clump1' : 'clump0', at: at.set(0, -0.06, 0), way, face, length: 0.98, width: 1.12, segments: 1, root: [0.60, 0.62, 0.48], tip: [1.02, 1.08, 0.84], normal, sway: 0.01, flutter: 0.05, through: 0.5 });
-    }
-    return w.build();
-  }
   const count = reduced ? 20 : 34;
   for (let i = 0; i < count; i++) {
     const k = i / (count - 1), turn = i * GOLDEN + rand() * 0.5, tilt = 0.06 + 0.92 * k ** 0.75 + 0.14 * rand(), length = (0.86 - 0.16 * k) * (0.85 + 0.3 * rand());
@@ -39,7 +28,7 @@ export function tussock(seed: number, detail: Detail, reduced = false): THREE.Bu
 const ROSETTES = 0.4;
 
 /** Hard cushion plant: round lobes grown into each other, about a metre wide and 0.25 m high. */
-export function cushion(seed: number, detail: Detail, reduced = false): THREE.BufferGeometry {
+export function cushion(seed: number, reduced = false): THREE.BufferGeometry {
   const rand = rng(seed ^ 0xc054), w = new Weave(), [u0, v0, du, dv] = cellUv('cushion');
   const lobes = Array.from({ length: 9 }, (_, i) => {
     const r = i ? 0.16 + 0.26 * rand() : 0.05, a = i * GOLDEN + rand();
@@ -55,7 +44,7 @@ export function cushion(seed: number, detail: Detail, reduced = false): THREE.Bu
   };
   // Fine enough for the creases between lobes. The tile turns over instead of wrapping, which the atlas could not do,
   // and runs on down the flanks.
-  const step = detail === 'mid' ? 0.2 : reduced ? 0.1 : 0.0667, n = Math.round(0.6 / step), fold = (v: number, far: number): number => {
+  const step = reduced ? 0.1 : 0.0667, n = Math.round(0.6 / step), fold = (v: number, far: number): number => {
     const t = Math.abs(v * far) / ROSETTES % 2;
     return t > 1 ? 2 - t : t;
   };
@@ -81,17 +70,17 @@ export function cushion(seed: number, detail: Detail, reduced = false): THREE.Bu
 }
 
 /** Chite, Hypericum laricifolium: wiry red stems packed with needles; odd seeds flower yellow. */
-export function chite(seed: number, detail: Detail, reduced = false): THREE.BufferGeometry {
-  const rand = rng(seed ^ 0xc417e), w = new Weave(), near = detail === 'near', count = near ? (reduced ? 11 : 19) : 5;
+export function chite(seed: number, reduced = false): THREE.BufferGeometry {
+  const rand = rng(seed ^ 0xc417e), w = new Weave(), count = reduced ? 11 : 19;
   for (let i = 0; i < count; i++) {
-    const k = i / (count - 1), turn = i * GOLDEN + rand() * 0.5, tilt = 0.05 + 0.80 * k + 0.12 * rand(), length = (near ? 1.08 : 1.22) * (1 - 0.30 * k) * (0.85 + 0.25 * rand());
+    const k = i / (count - 1), turn = i * GOLDEN + rand() * 0.5, tilt = 0.05 + 0.80 * k + 0.12 * rand(), length = 1.08 * (1 - 0.30 * k) * (0.85 + 0.25 * rand());
     aim(turn, tilt, way, face);
     at.set(Math.cos(turn) * 0.10 * k, -0.06 + 0.16 * (1 - k) * rand(), Math.sin(turn) * 0.10 * k);
     normal.copy(way).setY(way.y * 0.6 + 0.45).normalize();
     const light = 0.80 + 0.35 * rand();
     w.leaf({
-      cell: seed & 1 && i % 3 ? 'sprig1' : 'sprig0', at, way, face: face.applyAxisAngle(way, (rand() - 0.5) * 1.6), length, width: length * 0.55 * (near ? 1 : 1.7), segments: near ? 2 : 1,
-      fold: near ? 0.16 : 0, curl: 0.15 - 0.4 * rand(), root: dim([1, 1, 1], light * 0.45), tip: dim([1.05, 1.05, 1], light), normal, sway: 0.02, flutter: 0.03, through: 0.5,
+      cell: seed & 1 && i % 3 ? 'sprig1' : 'sprig0', at, way, face: face.applyAxisAngle(way, (rand() - 0.5) * 1.6), length, width: length * 0.55, segments: 2,
+      fold: 0.16, curl: 0.15 - 0.4 * rand(), root: dim([1, 1, 1], light * 0.45), tip: dim([1.05, 1.05, 1], light), normal, sway: 0.02, flutter: 0.03, through: 0.5,
     });
   }
   return w.build();

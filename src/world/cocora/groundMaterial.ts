@@ -39,6 +39,8 @@ export interface GroundBody {
   readonly moor?: boolean;
   /** Steep cuts and rock faces are textured from the side, with layers, roots and moss. */
   readonly faces?: boolean;
+  /** Distances over which fine grain and relief give way to broader ones [m]. */
+  readonly fine?: readonly [number, number];
   /** Water stands in the wettest places: brown, smooth, and with the banks in its mirror. */
   readonly puddles?: boolean;
 }
@@ -155,7 +157,7 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         vec3 gN, gShade; float gRough${body.puddles ? ', gGloss = 1.' : ''};`)
       .replace('#include <color_fragment>', /* glsl */`
         vec2 p = vW.xz + groundAnchor.xz, dx = dFdx(vW.xz), dy = dFdy(vW.xz), rise = vec2(dFdx(vW.y), dFdy(vW.y)) / 7.;
-        float dist = length(vViewPosition), near = 1. - smoothstep(25., 110., dist), away = smoothstep(90., 420., dist);
+        float dist = length(vViewPosition), near = 1. - smoothstep(${(body.fine ?? [25, 110]).map((d) => d.toFixed(1)).join(', ')}, dist), away = smoothstep(90., 420., dist);
         vec3 wn = normalize(vWN);
         vec4 w = vSplat; float wet = vExtra.x, tree = vExtra.z;
         ${body.faces ? 'float bed = 0.;' : ''}
@@ -164,8 +166,8 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         vec4 n0 = texture2D(airNoise, p * .0078), n1 = texture2D(airNoise, p * .071 + .3);
         gShade = shadeAt(p);
         // Folds and gullies of the hillside, growing with distance from the trail.
-        vec3 fold = away > 0. ? textureGrad(slopes, p / 610., dx / 610., dy / 610.).xyz * 2. - 1. : vec3(0.);
-        vec3 fine = texture2D(slopes, TURN * p / 173.).xyz * 2. - 1.;
+        vec3 fold = away > 0. && steep > .01 ? textureGrad(slopes, p / 610., dx / 610., dy / 610.).xyz * 2. - 1. : vec3(0.);
+        vec3 fine = steep > .01 ? textureGrad(slopes, TURN * p / 173., TURN * dx / 173., TURN * dy / 173.).xyz * 2. - 1. : vec3(0.);
         // The small tile bows out where its repeats would show as a net.
         float relief = smoothstep(60., 260., dist) * (1. - .85 * smoothstep(500., 1100., dist));
         vec2 slope = (fold.xy * vec2(.75, -.75) * away + (fine.xy * vec2(.5, -.5)) * TURN * (.25 * near + .75 * relief)) * smoothstep(.01, .10, steep);

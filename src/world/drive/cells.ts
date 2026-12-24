@@ -33,9 +33,10 @@ export function trailDistance(x: number, z: number): number {
   return hit.curve < 0 ? TRAIL_NEAR : hit.distance - trailHalfWidth(wrapDistance(hit.s));
 }
 
-/** Lowest ground around the foot of a tree: on a steep face it would hang in the air on the lower side. */
-const footing = (t: DriveTerrain, x: number, z: number): number => Math.min(t.heightAt(x, z), t.heightAt(x - FOOT, z), t.heightAt(x + FOOT, z), t.heightAt(x, z - FOOT), t.heightAt(x, z + FOOT));
-const FOOT = 0.35;
+/** Lowest ground around the foot of a tree or under a rock: on a steep face it would hang in the air on the lower side. */
+const footing = (t: DriveTerrain, x: number, z: number, r: number): number => Math.min(t.heightAt(x, z), t.heightAt(x - r, z), t.heightAt(x + r, z), t.heightAt(x, z - r), t.heightAt(x, z + r));
+/** Reach of the foot of a trunk [m], and of a rock for its size. */
+const TRUNK_FOOT = 0.35, ROCK_FOOT = 0.6;
 
 /** The plant on a site of a lattice; returns whether there is one. */
 export function plantAt(terrain: DriveTerrain, grid: Grid, i: number, j: number, out: Plant): boolean {
@@ -55,7 +56,7 @@ export function plantAt(terrain: DriveTerrain, grid: Grid, i: number, j: number,
     out.species = index;
     out.x = x;
     out.z = z;
-    out.y = s.tall > 2 ? footing(terrain, x, z) : terrain.heightAt(x, z);
+    out.y = s.shade === 'rock' ? footing(terrain, x, z, ROCK_FOOT * size) : s.tall > 2 ? footing(terrain, x, z, TRUNK_FOOT) : terrain.heightAt(x, z);
     out.size = size;
     out.yaw = draw(5) * 2 * Math.PI;
     out.u = draw(6);

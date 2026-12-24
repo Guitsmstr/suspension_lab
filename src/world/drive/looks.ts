@@ -4,10 +4,12 @@ import { foliage, palmCrown, treeGeometry, trunkGeometry } from '../cocora/folia
 import { loadScan } from '../cocora/scenery';
 import { ROCK_SINK } from '../cocora/solidShapes';
 import { cocoraTexture } from '../cocora/textures';
+import type { Fading } from './dissolve';
 import { floraLooks } from './flora';
 import { floraArrived } from './flora/atlas';
 import { shapeOf } from './floraSpecies';
 import { palmCrownSize, palmGirth, rockShape, stretch, type Plant } from './species';
+import { coarsened, thinned } from './thinning';
 
 /** One mesh of a plant: the same shape and material for all of its kind. */
 export interface Part {
@@ -17,20 +19,10 @@ export interface Part {
   readonly place: (p: Readonly<Plant>, out: THREE.Object3D) => void;
   /** Wood and stone keep their own colour; leaves take the tint of the plant. */
   readonly tinted?: boolean;
-  /** Triangles in the shadow pass, when fewer are enough. */
-  readonly shadowCount?: number;
   /** Factor its material puts on the texture, for the pictures on the cards. */
   readonly gain?: THREE.Color;
   /** This part is the crown of a palm: its card stands on a trunk of its own. */
   readonly crown?: boolean;
-}
-
-/** A plant at one level of detail, drawn between two distances from the car [m]. */
-export interface Lod {
-  readonly from: number;
-  readonly to: number;
-  readonly parts: readonly Part[];
-  readonly shadow: boolean;
 }
 
 /** Frame of the picture around a plant of size 1 [m], and the colour of its border. */
@@ -41,21 +33,30 @@ export interface Card {
   readonly low: number;
   /** Only the crown is pictured, on top of a trunk as tall as the plant. */
   readonly crown?: boolean;
+  /** What the light of the cards takes from the colour of the plant, given back to its picture. Measured where the card takes over. */
+  readonly tone: readonly [number, number, number];
+  /** Share of sun that shines through its leaves. */
+  readonly through: number;
 }
 
-export interface Look {
+export interface Look extends Fading {
   readonly species: readonly string[];
   /** Which of several shapes it is; the looks of a set follow each other. */
   readonly piece?: number;
-  /** Small ones vanish sooner: metres of view per unit of size. */
-  readonly perSize?: number;
-  readonly lods: readonly Lod[];
-  /** Beyond its last level a card takes over. */
+  /** The same shapes at every distance; what is far has fewer and wider leaves (`thinning.ts`). */
+  readonly parts: readonly Part[];
+  readonly shadow: boolean;
+  /** Distance from which bends of a few centimetres in its leaves are left out [m]. */
+  readonly coarse?: number;
+  /** At the end of its reach a card takes over. */
   readonly card?: Card;
 }
-
-/** Distance over which one level of detail dissolves into the next [m]. */
-export const DISSOLVE = 5;
+/** Plants cast their own shadow to here [m]; beyond the live shadows the ground has them painted on. */
+export const SHADOWS = 42;
+/** Where fewer triangles are sent for a plant [m]: first coarser ones, then, when it loses leaves with distance, only those of the leaves that stay. */
+export const bandsOf = ({ whole, coarse, to }: Readonly<Look>): number[] => (whole ? [0, coarse ?? SHADOWS, coarse ? 50 : 76, 76].filter((d, i, all) => d < to * 0.85 && d !== all[i - 1]) : coarse ? [0, coarse] : [0]);
+/** Distance over which a tree dissolves into its card [m]. */
+const HANDOVER = 18;
 
 const upright = (sink: number) => (p: Readonly<Plant>, o: THREE.Object3D): void => {
   o.position.set(p.x, p.y - sink, p.z);
@@ -82,7 +83,7 @@ const scanned = (sink: number, scale: number) => (p: Readonly<Plant>, o: THREE.O
 };
 
 const scan = (species: string[], mesh: THREE.Mesh, piece: number, to: number, perSize: number, sink: number, scale: number, shadow: boolean): Look => ({
-  species, piece, perSize, lods: [{ from: 0, to, shadow, parts: [{ geometry: mesh.geometry, material: breathe((mesh.material as THREE.Material).clone()), place: scanned(sink, scale), tinted: true }] }],
+  species, piece, perSize, to, fade: 6, shadow, parts: [{ geometry: mesh.geometry, material: breathe((mesh.material as THREE.Material).clone()), place: scanned(sink, scale), tinted: true }],
 });
 
 export interface Scans { readonly rocks: readonly THREE.Mesh[]; readonly ferns: readonly THREE.Mesh[] }
@@ -96,41 +97,31 @@ export async function loadScans(): Promise<Scans> {
 export function buildLooks(reduced: boolean, { rocks, ferns }: Scans): Look[] {
   const bark = (): THREE.Material => breathe(new THREE.MeshStandardMaterial({ map: cocoraTexture('bark_c'), normalMap: cocoraTexture('bark_n', false), color: 0xb5babb, roughness: 0.92 }));
   const wood = (): THREE.Material => breathe(new THREE.MeshStandardMaterial({ map: cocoraTexture('bark_c'), color: 0x5d4f41, roughness: 1 }));
-  const palm = (sides: number, rings: number, fronds: number, segs: number, folded: boolean): Part[] => [
-    { geometry: trunkGeometry(sides, rings), material: bark(), place: palmTrunk },
-    { geometry: palmCrown(fronds, segs, folded, 0xc0c0a), material: foliage('frond', 0.13), place: palmTop, tinted: true, gain: new THREE.Color(0.86, 0.92, 0.86), crown: true },
-  ];
+  const crown = thinned(reduced ? palmCrown(14, 4, true, 0xc0c0a) : palmCrown(24, 7, true, 0xc0c0a), 0, 3);
   const tree = (seed: number, sprigs: number, shape: 'round' | 'tall' | 'shrub'): Part[] => {
     const { leaf, trunk } = treeGeometry(0xc0c0a + seed, sprigs, shape), shade = leaf.getAttribute('color').array;
     // The drive runs right under the crowns: light that comes through them reaches the inside too.
     for (let i = 0; i < shade.length; i++) shade[i] = 0.2 + 0.8 * shade[i];
-    const parts: Part[] = [{ geometry: leaf, material: foliage('leaves', 0.05), place: upright(0.15), tinted: true, shadowCount: leaf.userData.shadowCount as number, gain: new THREE.Color(2.05, 1.82, 1.62) }];
+    const parts: Part[] = [{ geometry: thinned(leaf, Math.ceil(sprigs * 0.13)), material: foliage('leaves', 0.05), place: upright(0.15), tinted: true, gain: new THREE.Color(2.05, 1.82, 1.62) }];
     if (trunk) parts.push({ geometry: trunk, material: wood(), place: upright(0.15) });
     return parts;
   };
-  const near = reduced ? 26 : 40, mid = reduced ? 70 : 96, shadow = !reduced;
+  const shadow = !reduced, to = reduced ? 72 : 98, whole = reduced ? 22 : 26;
   return [
     {
-      species: ['palm'], card: { width: 10.4, height: 8.6, low: -5, crown: true }, lods: [
-        { from: 0, to: near + 15, shadow, parts: reduced ? palm(7, 6, 14, 4, true) : palm(12, 6, 24, 7, true) },
-        { from: near + 15, to: mid + 30, shadow: false, parts: palm(5, 1, reduced ? 9 : 12, 3, false) },
+      species: ['palm'], card: { width: 10.4, height: 8.6, low: -5, crown: true, tone: [1.60, 1.40, 1.71], through: 1 }, to: to + 22, fade: HANDOVER, whole, widen: 0.75, shadow, parts: [
+        { geometry: reduced ? trunkGeometry(7, 6) : trunkGeometry(12, 6), material: bark(), place: palmTrunk },
+        { geometry: crown, material: foliage('frond', 0.13), place: palmTop, tinted: true, gain: new THREE.Color(0.86, 0.92, 0.86), crown: true },
       ],
     },
-    {
-      species: ['round'], card: { width: 9.4, height: 10, low: -0.3 }, lods: [
-        { from: 0, to: near, shadow, parts: tree(0, reduced ? 160 : 380, 'round') },
-        { from: near, to: mid, shadow: false, parts: tree(0, reduced ? 60 : 120, 'round') },
-      ],
-    },
-    {
-      species: ['tall'], card: { width: 7, height: 12.6, low: -0.3 }, lods: [
-        { from: 0, to: near, shadow, parts: tree(1, reduced ? 120 : 270, 'tall') },
-        { from: near, to: mid, shadow: false, parts: tree(1, reduced ? 50 : 100, 'tall') },
-      ],
-    },
-    { species: ['shrub'], lods: [{ from: 0, to: reduced ? 70 : 105, shadow, parts: tree(2, reduced ? 38 : 74, 'shrub') }] },
-    ...rocks.map((mesh, piece) => scan(['boulder', 'stone'], mesh, piece, 115, 90, ROCK_SINK, 1, shadow)),
-    ...ferns.map((mesh, piece) => scan(['fern'], mesh, piece, reduced ? 34 : 60, 34, 0.03, 1.1, false)),
+    { species: ['round'], card: { width: 9.4, height: 10, low: -0.3, tone: [1.06, 1.05, 1.15], through: 1 }, to, fade: HANDOVER, whole, shadow, parts: tree(0, reduced ? 160 : 380, 'round') },
+    { species: ['tall'], card: { width: 7, height: 12.6, low: -0.3, tone: [1.05, 1.04, 1.10], through: 1 }, to, fade: HANDOVER, whole, shadow, parts: tree(1, reduced ? 120 : 270, 'tall') },
+    { species: ['shrub'], to: to + 20, fade: 30, whole, shadow, parts: tree(2, reduced ? 38 : 74, 'shrub') },
+    ...rocks.map((mesh, piece) => scan(['boulder', 'stone'], mesh, piece, reduced ? 115 : 124, 110, ROCK_SINK, 1, shadow)),
+    ...ferns.map((mesh, piece): Look => {
+      const look = scan(['fern'], mesh, piece, reduced ? 54 : 84, 58, 0.03, 1.1, false);
+      return { ...look, coarse: 24, parts: [{ ...look.parts[0], geometry: coarsened(mesh.geometry, 0.09) }] };
+    }),
     ...floraLooks(reduced),
   ];
 }
