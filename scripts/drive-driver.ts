@@ -7,12 +7,13 @@ import { OBSTACLES, obstacleAt, type Obstacle } from '../src/world/drive/feature
 import { CELL, plantCell, plantSolids } from '../src/world/drive/cells';
 import { SPAN, SPANS, fenceSpan, postSolids } from '../src/world/drive/fences';
 import { LANDMARKS, landmarkSolids } from '../src/world/drive/landmarks';
-import { drivePoint, wrapDistance } from '../src/world/drive/route';
+import { DRIVE_BOUND, drivePoint, wrapDistance } from '../src/world/drive/route';
 import { LINE } from '../src/world/drive/shapes';
 import type { DriveTerrain } from '../src/world/drive/terrain';
 import { ObstacleField } from '../src/world/obstacles';
 import { SwitchableObstacles, SwitchableTerrain } from '../src/world/ring/ringWorld';
 import { SolidStore } from '../src/world/solids';
+import { enforceTrackBounds } from '../src/world/track';
 
 /** A sensible driver for the Paseo del Cocora: follows the trail, slows for bends and obstacles, backs up when stuck. */
 
@@ -143,7 +144,10 @@ export function driveTrail(terrain: DriveTerrain, from: number, length: number, 
     if (cruise.active) cruise.target = Math.max(CRUISE_MIN, Math.round(target * 3.6));
     const pedals = cruise.active && back <= 0;
     if (pedals) input.throttle = input.brake = 0;
-    for (let i = 0; i < 4; i++) v.step(DT, pedals ? cruise.step(DT, input, speed) : input);
+    for (let i = 0; i < 4; i++) {
+      v.step(DT, pedals ? cruise.step(DT, input, speed) : input);
+      enforceTrackBounds(v, DRIVE_BOUND);
+    }
     trip.time += tick;
     const knock = v.takeImpact();
     if (knock > 0) trip.knocks.push({ s: q.s, o: q.o, speed: knock });

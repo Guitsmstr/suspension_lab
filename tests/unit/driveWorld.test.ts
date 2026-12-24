@@ -6,7 +6,7 @@ import type { Solid } from '../../src/vehicle/solidContacts';
 import { CELL, plantCell } from '../../src/world/drive/cells';
 import { OBSTACLES } from '../../src/world/drive/features';
 import { floraLooks } from '../../src/world/drive/flora';
-import { DRIVE_LENGTH, drivePoint, trailHalfWidth } from '../../src/world/drive/route';
+import { DRIVE_BOUND, DRIVE_LENGTH, drivePoint, trailHalfWidth } from '../../src/world/drive/route';
 import { PlantsView } from '../../src/world/drive/plantsView';
 import { speciesIndex } from '../../src/world/drive/species';
 import { DriveTerrain } from '../../src/world/drive/terrain';
@@ -164,3 +164,12 @@ describe('plants around a moving car', () => {
 });
 
 it('the lap is a whole number of pieces', () => assert.equal(PIECES * PIECE, DRIVE_LENGTH));
+
+it('the wall around the world stays well away from the whole trail', () => {
+  let reach = 0;
+  for (let s = 0; s < DRIVE_LENGTH; s++) {
+    drivePoint(s, 0, at);
+    reach = Math.max(reach, Math.abs(at.x), Math.abs(at.z));
+  }
+  assert.ok(reach + 150 < DRIVE_BOUND, `the trail reaches ${reach.toFixed(0)} m`);
+});
