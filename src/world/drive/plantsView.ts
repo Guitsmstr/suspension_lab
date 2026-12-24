@@ -18,8 +18,8 @@ const SURE = 34;
 const CAST_X = -SUN_WAY.x / SUN_WAY.y, CAST_Z = -SUN_WAY.z / SUN_WAY.y;
 /** Room around a plant for wind and lean. */
 const LOOSE = 1.25;
-/** Most plants of one shape at once. */
-const CAPACITY = 1400;
+/** Most plants of one shape at once; over the whole lap it is some 410. */
+const CAPACITY = 640;
 
 /** One mesh with all plants of a shape that are drawn this frame: first those in view, then those that only cast a shadow. */
 interface Batch { readonly mesh: THREE.InstancedMesh; seen: number; count: number }
