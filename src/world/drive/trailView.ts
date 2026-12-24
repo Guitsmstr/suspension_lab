@@ -5,7 +5,7 @@ import { refresh } from '../refresh';
 import { DRAWN } from './drawOrder';
 import { BlockUpload } from './blockUpload';
 import { WORDS } from './groundGrid';
-import { UNPACK_GLSL, WOODS_GLSL } from './groundView';
+import { FINE, UNPACK_GLSL, WOODS_GLSL } from './groundView';
 import type { JobOwner, JobPool } from './jobPool';
 import type { Job } from './jobs';
 import { DRIVE_LENGTH } from './route';
@@ -30,7 +30,7 @@ export function lapDelta(a: number, b: number): number {
 }
 
 const STRIP: Omit<GroundBody, 'uniforms'> = {
-  key: 'strip', moor: true, woods: WOODS_GLSL, faces: true, puddles: true,
+  key: 'strip', fine: FINE, moor: true, woods: WOODS_GLSL, faces: true, puddles: true,
   head: /* glsl */`attribute vec4 piece; uniform highp usampler2DArray pieces; varying vec2 vTrail; varying float vAlong;${UNPACK_GLSL}
 uvec4 rowAt(vec2 g) { return texelFetch(pieces, ivec3(g, piece.w), 0); }`,
   place: /* glsl */`
@@ -58,7 +58,7 @@ bed = max(vExtra.z, 1. - smoothstep(1.7, 2.4, abs(vTrail.x - .5) * ${MAP_WIDTH.t
 };
 
 const LAP: Omit<GroundBody, 'uniforms'> = {
-  key: 'ribbon', moor: true, woods: WOODS_GLSL, faces: true, puddles: true,
+  key: 'ribbon', fine: FINE, moor: true, woods: WOODS_GLSL, faces: true, puddles: true,
   head: /* glsl */`attribute uvec4 where; attribute uvec3 what; uniform vec3 lapEye; uniform vec2 stripEnds;${UNPACK_GLSL}`,
   place: /* glsl */`
 vec3 gAt = vec3(uintBitsToFloat(where.x), uintBitsToFloat(where.y), uintBitsToFloat(where.z)), gUp = upFrom(bytesOf(what.x).xy);

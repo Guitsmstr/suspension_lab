@@ -100,9 +100,9 @@ export function landHeight(x: number, z: number): number {
   return cutWater(x, z, h);
 }
 
-/** What grows and lies at (x, z). */
+/** What grows and lies at (x, z). The moor keeps to the heights, wherever its mask strays. */
 export function biomeAt(x: number, z: number, out: Biome): void {
-  const y = hillHeight(x, z), moor = mask(MOOR, x, z), floor = mask(FLOOR, x, z), stones = stonesAt(x, z);
+  const y = hillHeight(x, z), moor = mask(MOOR, x, z) * smooth((y - 300) / 60), floor = mask(FLOOR, x, z), stones = stonesAt(x, z);
   const rock = outcrop(mask(ROCK, x, z), x, z) * (1 - stones);
   const forest = mask(FOREST, x, z) * (1 - stones) * (1 - 0.8 * rock);
   const pasture = Math.max(0, 1 - forest - moor) * (1 - stones) * (1 - rock);

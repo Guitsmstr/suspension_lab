@@ -34,7 +34,7 @@ const lying: Place = (p, o) => {
 const UNDER = 0.72;
 
 /** How far a plant is drawn, and how far with all its leaves [m]; `perSize` as in `Fading`. */
-type Reach = Pick<Look, 'to' | 'whole' | 'perSize' | 'widen' | 'card'>;
+type Reach = Pick<Look, 'to' | 'coarse' | 'whole' | 'perSize' | 'widen' | 'card'>;
 
 export function floraLooks(reduced: boolean): Look[] {
   const far = reduced ? 0.7 : 1, close = reduced ? 0.6 : 1;
@@ -50,12 +50,12 @@ export function floraLooks(reduced: boolean): Look[] {
   return [
     look('frailejon-old', aged('old'), 21, { to: 98, whole: 32, card: card(1.7, 3.8, 0.7, 0.08, [0.96, 0.92, 1.07]) }, upright),
     look('frailejon-adult', aged('adult'), 20, { to: 98, whole: 32, card: card(1.7, 1.9, 0.7, 0.08, [1.05, 1.00, 1.24]) }, upright),
-    look('encenillo', bent(ENCENILLO), 70, { to: 98, whole: 32, card: card(13.4, 8.4, 1.3, 0.75, [1.01, 1.01, 1.14]) }, reaching),
-    look('laurel', bent(LAUREL), 80, { to: 98, whole: 32, card: card(13.6, 11.2, 1.3, 0.75, [1.03, 1.03, 1.19]) }, reaching),
+    look('encenillo', bent(ENCENILLO), 70, { to: 98, coarse: 24, whole: 24, card: card(13.4, 8.4, 1.3, 0.75, [1.01, 1.01, 1.14]) }, reaching),
+    look('laurel', bent(LAUREL), 80, { to: 98, coarse: 24, whole: 24, card: card(13.6, 11.2, 1.3, 0.75, [1.03, 1.03, 1.19]) }, reaching),
     look('yarumo', yarumo, 90, { to: 98, whole: 40, widen: 0.38, card: card(7.4, 10.9, 1.3, 0.45, [1.00, 1.00, 1.03]) }, upright),
     look('tree-fern', treeFern, 100, { to: 98, whole: 50, widen: 0.6, card: card(5.6, 5.4, 1.1, 0.8, [0.76, 0.74, 0.92]) }, upright),
     ...lowFrailejones.map(([age, seed], piece) => look('frailejon-low', aged(age), seed, { to: 124, whole: 27, widen: age === 'young' ? 0.95 : 0.6, perSize: 130 }, low, { piece })),
-    ...[ARCH, BROAD_ARCH].map((form, piece) => look('arch', bent(form), 200 + piece, { to: 118, whole: 32 }, reaching, { piece })),
+    ...[ARCH, BROAD_ARCH].map((form, piece) => look('arch', bent(form), 200 + piece, { to: 118, coarse: 24, whole: 24 }, reaching, { piece })),
     ...[60, 61].map((seed, piece) => look('chite', chite, seed, { to: 120, whole: 50, perSize: 110 }, low, { piece })),
     look('cushion', cushion, 50, { to: 90, whole: 90, perSize: 80 }, low, {}, false),
     look('mossy-log', mossyLog, 131, { to: 110, whole: 45, perSize: 110 }, lying, {}, false, UNDER),

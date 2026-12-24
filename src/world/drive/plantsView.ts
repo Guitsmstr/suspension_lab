@@ -71,7 +71,7 @@ export class PlantsView {
   setLooks(looks: readonly Look[]): void {
     this.dispose();
     this.looks = looks;
-    this.bands = looks.map(({ whole = 0, to }) => bandsOf(whole, to));
+    this.bands = looks.map(bandsOf);
     this.batches = looks.map((look, k) => this.shapes(look, k));
     this.all = [...new Set(this.batches.flat(2))];
     this.cold = true;
@@ -81,15 +81,15 @@ export class PlantsView {
   /** The batches of a look by band and part; wood is the same in every band. */
   private shapes(look: Look, k: number): Batch[][] {
     const { whole = 0 } = look, bands = this.bands[k], made = look.parts.map((part) => {
-      const leafy = part.geometry.hasAttribute('thin'), material = dissolve(part.material, leafy ? look : { ...look, whole: 0 });
-      return bands.slice(0, leafy ? undefined : 1).map((from, band): Batch => {
-        const geometry = fromAfar(part.geometry, from, whole), mesh = new THREE.InstancedMesh(geometry, material, CAPACITY);
+      const material = dissolve(part.material, part.geometry.hasAttribute('thin') ? look : { ...look, whole: 0 });
+      return bands.slice(0, runsOf(part.geometry) ? undefined : 1).map((from, band): Batch => {
+        const geometry = fromAfar(part.geometry, from, whole, bands[1]), mesh = new THREE.InstancedMesh(geometry, material, CAPACITY);
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3).fill(1), 3).setUsage(THREE.DynamicDrawUsage);
         mesh.name = `drive-${look.species[0]}-${k}-${band}`;
         mesh.frustumCulled = false;
         mesh.renderOrder = DRAWN.plants + band;
-        mesh.castShadow = look.shadow && band === 0;
+        mesh.castShadow = look.shadow && from < SHADOWS;
         mesh.receiveShadow = true;
         const batch: Batch = { mesh, seen: 0, count: 0 }, { start, count } = geometry.drawRange, shade = runsOf(geometry)?.shade;
         mesh.onBeforeShadow = () => {
@@ -253,6 +253,8 @@ export class PlantsView {
 
   /** Frees the shapes; plants and solids stay. */
   dispose(): void {
+    // The pictures for the cards were taken from these, which are never drawn here.
+    for (const { parts } of this.looks) for (const { geometry } of parts) geometry.dispose();
     for (const { mesh } of this.all) {
       mesh.dispose();
       mesh.geometry.dispose();
