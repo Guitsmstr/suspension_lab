@@ -8,11 +8,11 @@ import { CHAPTERS } from '../../src/world/drive/chapters';
 import { floraLooks } from '../../src/world/drive/flora';
 import cells from '../../src/world/drive/flora/cells.json';
 import { FLORA_SPECIES, logTilt, shapeOf } from '../../src/world/drive/floraSpecies';
-import type { Look } from '../../src/world/drive/looks';
+import { SHADOWS, type Look } from '../../src/world/drive/looks';
 import { drivePoint } from '../../src/world/drive/route';
 import { SPECIES, speciesIndex, type Plant } from '../../src/world/drive/species';
 import { DriveTerrain } from '../../src/world/drive/terrain';
-import { COARSE, fromAfar, runsOf } from '../../src/world/drive/thinning';
+import { fromAfar, runsOf } from '../../src/world/drive/thinning';
 
 /** Most triangles one plant may cost: close by, and from the end of its shadow on. */
 const LIMITS: Record<string, readonly [number, number]> = {
@@ -20,8 +20,9 @@ const LIMITS: Record<string, readonly [number, number]> = {
   encenillo: [4500, 2000], laurel: [5600, 2400], arch: [5000, 2200], yarumo: [2200, 1150], 'tree-fern': [800, 140], bromeliad: [320, 100], 'fern-clump': [180, 60], 'mossy-log': [800, 400],
 };
 const shape = (look: Look): THREE.BufferGeometry => look.parts[0].geometry;
+const coarseOf = (look: Look): number => look.coarse ?? SHADOWS;
 /** Triangles sent for a plant `away` metres off. */
-const sent = (look: Look, away: number): number => fromAfar(shape(look), away, look.whole!).drawRange.count / 3;
+const sent = (look: Look, away: number): number => fromAfar(shape(look), away, look.whole!, coarseOf(look)).drawRange.count / 3;
 const row = (look: Look) => FLORA_SPECIES.find((s) => s.id === look.species[0])!;
 const plant = (id: string, more: Partial<Plant> = {}): Plant => ({ species: speciesIndex(id), x: 1990, y: 400, z: 540, size: 1, yaw: 0, u: 0.5, v: 0.5, ...more });
 
@@ -38,7 +39,7 @@ describe('plants of the páramo and the cloud forest', () => {
     full.forEach((look, i) => {
       const g = shape(look), id = `${look.species[0]} ${look.piece ?? ''}`, limits = LIMITS[look.species[0]];
       assert.ok(sent(look, 0) <= limits[0], `${id}: ${sent(look, 0)} triangles`);
-      assert.ok(sent(look, COARSE) <= limits[1], `${id}: ${sent(look, COARSE)} triangles from afar`);
+      assert.ok(sent(look, SHADOWS) <= limits[1], `${id}: ${sent(look, SHADOWS)} triangles from afar`);
       assert.ok(sent(low[i], 0) <= sent(look, 0), id);
       for (const name of ['position', 'normal', 'uv', 'color', 'trait', 'thin']) {
         const a = g.getAttribute(name).array;
@@ -61,7 +62,7 @@ describe('plants of the páramo and the cloud forest', () => {
       }
       assert.ok(shade[1] > 0 && shade[1] <= fine.ranks.length * 3);
       // A band never lacks a leaf that the shader still shows at its near end.
-      for (let away = COARSE; away < look.to; away += 10) assert.ok(sent(look, away) >= sent(look, away + 10));
+      for (let away = coarseOf(look); away < look.to; away += 10) assert.ok(sent(look, away) >= sent(look, away + 10));
     }
   });
 

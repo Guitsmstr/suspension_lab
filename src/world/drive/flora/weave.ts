@@ -188,7 +188,7 @@ export class Weave {
 
   /** What is made from here on throws no shadow. */
   unshadowed(): void {
-    this.casting = this.index.length / 3;
+    this.casting = this.vertices;
   }
 
   build(): THREE.BufferGeometry {
@@ -201,6 +201,6 @@ export class Weave {
     g.setAttribute('thin', new THREE.Float32BufferAttribute(this.thin, 4));
     g.computeBoundingSphere();
     g.computeBoundingBox();
-    return orderByRank(g, this.index, this.coarse, (v) => this.thin[v * 4 + 3], (t) => t < this.casting);
+    return orderByRank(g, this.index, this.coarse, (v) => this.thin[v * 4 + 3], (v) => v < this.casting);
   }
 }

@@ -53,7 +53,7 @@ interface RingSpec {
   readonly order?: number;
 }
 /** What both rings need to know of each other: tufts fade in between these distances [m]. */
-export interface GrassReach { readonly blades: RingSpec; readonly tufts: RingSpec; readonly from: readonly [number, number]; /** Light of the tufts, to match the blades they follow. */ readonly gain: number }
+export interface GrassReach { readonly blades: RingSpec; readonly tufts: RingSpec; readonly from: readonly [number, number]; /** Light of the tufts, to match the blades they follow. */ readonly gain: number; /** Plants take the light of the slope they stand on; on level pasture there is no need. */ readonly slopes?: boolean }
 
 const TRIAL = (reduced: boolean): GrassReach => {
   const cell = reduced ? 0.40 : 0.245, tuft = reduced ? 1.7 : 0.78;
@@ -139,7 +139,7 @@ export class GrassField {
       s.vertexShader = s.vertexShader
         .replace('#include <common>', `#include <common>\nattribute vec2 block, cell, blade, rib; uniform sampler2D gMap; uniform vec2 gCentre, gWheels[4]; uniform vec3 gFrom; uniform float gCell, gBlock, gReach, gWhole, gSize; varying vec3 vG, gShade; varying vec2 vCard;`)
         .replace('#include <begin_vertex>', `${PLANT}${tufts ? TUFT : BLADE}
-          gShade = shadeAt(at); vG *= (gShade.y * .5 + .5) * (.35 + .65 * open);`)
+          ${this.reach.slopes ? SLOPE : ''}gShade = shadeAt(at); vG *= (gShade.y * .5 + .5) * (.35 + .65 * open);`)
         .replace('void main() {', `${HASH}${SHADE_GLSL}${PASTURE_GLSL}${MOOR_GLSL}\nvoid main() {`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vG, gShade; varying vec2 vCard;${tufts ? ' uniform sampler2D tuftC;' : ''}`)
@@ -150,7 +150,7 @@ export class GrassField {
           diffuseColor.rgb = vG * (.34 + dot(c.rgb, vec3(5.6)));` : 'diffuseColor.rgb = vG;')
         .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
     };
-    material.customProgramCacheKey = () => `cocora-${tufts ? 'tufts' : 'grass'}`;
+    material.customProgramCacheKey = () => `cocora-${tufts ? 'tufts' : 'grass'}${this.reach.slopes ? '-slopes' : ''}`;
     const most = (Math.ceil(2 * reach / (cell * block)) + 1) ** 2;
     const bands = spec.bands.map((from, k): Band => {
       const geo = new THREE.InstancedBufferGeometry(), at = new THREE.InstancedBufferAttribute(new Float32Array(most * 2), 2).setUsage(THREE.DynamicDrawUsage);
@@ -171,6 +171,12 @@ export class GrassField {
     return { spec, bands };
   }
 }
+
+const SLOPE = /* glsl */`
+          vec2 aside = vec2(.75 / gSize, 0.), here = at / gSize + .5;
+          vec2 rise = vec2(texture2D(gMap, here - aside).x - texture2D(gMap, here + aside).x, texture2D(gMap, here - aside.yx).x - texture2D(gMap, here + aside.yx).x);
+          vNormal = normalMatrix * normalize(vec3(rise.x, 1.5, rise.y));
+          `;
 
 const BLADE = /* glsl */`
   float keep = step(h3, g.y) * smoothstep(R, R * .74, d + h1 * 2.);

@@ -12,6 +12,9 @@ export const UNPACK_GLSL = /* glsl */`
 vec4 bytesOf(uint u) { return vec4(uvec4(u, u >> 8, u >> 16, u >> 24) & 255u) / 255.; }
 vec3 upFrom(vec2 n) { n = n * 2. - 1.; return vec3(n.x, sqrt(max(0., 1. - dot(n, n))), n.y); }`;
 
+/** The drive keeps its grain further out than the trial [m]. */
+export const FINE = [45, 170] as const;
+
 /**
  * Trees stand on every wood out to where the groves end, so the paint under
  * them only closes the gaps, with soft edges; beyond, it is all there is.
@@ -27,7 +30,7 @@ const MOST = 1600;
 
 /** The slide of odd vertices onto even ones, twice over: see `groundGrid`. */
 const BODY: Omit<GroundBody, 'uniforms'> = {
-  key: 'tiles', moor: true, woods: WOODS_GLSL, faces: true, puddles: true,
+  key: 'tiles', fine: FINE, moor: true, woods: WOODS_GLSL, faces: true, puddles: true,
   head: /* glsl */`attribute vec4 place, part; uniform highp usampler2DArray tiles; uniform vec2 tileEye, tileZones[${LEVELS + 1}];${UNPACK_GLSL}
 uvec4 tileAt(vec2 g) { return texelFetch(tiles, ivec3(g, place.w), 0); }
 float slideAt(vec2 g, int level) { vec2 zone = tileZones[level]; return clamp((distance(place.xy + g * place.z, tileEye) - zone.x) * zone.y, 0., 1.); }`,

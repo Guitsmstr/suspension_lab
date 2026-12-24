@@ -8,6 +8,7 @@ import { OBSTACLES } from '../../src/world/drive/features';
 import { floraLooks } from '../../src/world/drive/flora';
 import { DRIVE_LENGTH, drivePoint, trailHalfWidth } from '../../src/world/drive/route';
 import { PlantsView } from '../../src/world/drive/plantsView';
+import { speciesIndex } from '../../src/world/drive/species';
 import { DriveTerrain } from '../../src/world/drive/terrain';
 import { COLUMNS, PIECE, PIECES, ROWS, SPREAD, buildPiece, pieceOrigin } from '../../src/world/drive/trailStrip';
 import { WORDS } from '../../src/world/drive/groundGrid';
@@ -68,6 +69,20 @@ describe('cells', () => {
     const first = cells.map(([i, j]) => plantCell(terrain, i, j)), other = new DriveTerrain();
     [...cells].reverse().forEach(([i, j], k) => assert.deepEqual(plantCell(other, i, j), first[cells.length - 1 - k]));
     assert.ok(first.every((plants) => plants.length > 0));
+  });
+
+  it('bed their boulders in the slope instead of leaving them hang over it', () => {
+    const boulder = speciesIndex('boulder');
+    let seen = 0;
+    for (let s = 1900; s < 2700; s += 40) {
+      drivePoint(s, 30, at);
+      for (const p of plantCell(terrain, Math.floor(at.x / CELL), Math.floor(at.z / CELL))) {
+        if (p.species !== boulder) continue;
+        seen++;
+        for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) assert.ok(p.y <= terrain.heightAt(p.x + x * 0.6 * p.size, p.z + z * 0.6 * p.size) + 1e-9);
+      }
+    }
+    assert.ok(seen > 5, `${seen} boulders`);
   });
 });
 

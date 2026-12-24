@@ -9,7 +9,7 @@ import { floraLooks } from './flora';
 import { floraArrived } from './flora/atlas';
 import { shapeOf } from './floraSpecies';
 import { palmCrownSize, palmGirth, rockShape, stretch, type Plant } from './species';
-import { COARSE, thinned } from './thinning';
+import { coarsened, thinned } from './thinning';
 
 /** One mesh of a plant: the same shape and material for all of its kind. */
 export interface Part {
@@ -46,13 +46,15 @@ export interface Look extends Fading {
   /** The same shapes at every distance; what is far has fewer and wider leaves (`thinning.ts`). */
   readonly parts: readonly Part[];
   readonly shadow: boolean;
+  /** Distance from which bends of a few centimetres in its leaves are left out [m]. */
+  readonly coarse?: number;
   /** At the end of its reach a card takes over. */
   readonly card?: Card;
 }
 /** Plants cast their own shadow to here [m]; beyond the live shadows the ground has them painted on. */
-export const SHADOWS = COARSE;
-/** Where fewer triangles are sent for a plant that has all its leaves up to `whole` [m]. */
-export const bandsOf = (whole: number, to: number): number[] => (whole ? [0, COARSE, 76].filter((d) => d < to * 0.85) : [0]);
+export const SHADOWS = 42;
+/** Where fewer triangles are sent for a plant [m]: first coarser ones, then, when it loses leaves with distance, only those of the leaves that stay. */
+export const bandsOf = ({ whole, coarse, to }: Readonly<Look>): number[] => (whole ? [0, coarse ?? SHADOWS, coarse ? 50 : 76, 76].filter((d, i, all) => d < to * 0.85 && d !== all[i - 1]) : coarse ? [0, coarse] : [0]);
 /** Distance over which a tree dissolves into its card [m]. */
 const HANDOVER = 18;
 
@@ -104,7 +106,7 @@ export function buildLooks(reduced: boolean, { rocks, ferns }: Scans): Look[] {
     if (trunk) parts.push({ geometry: trunk, material: wood(), place: upright(0.15) });
     return parts;
   };
-  const shadow = !reduced, to = reduced ? 72 : 98, whole = reduced ? 22 : 34;
+  const shadow = !reduced, to = reduced ? 72 : 98, whole = reduced ? 22 : 26;
   return [
     {
       species: ['palm'], card: { width: 10.4, height: 8.6, low: -5, crown: true, tone: [1.60, 1.40, 1.71], through: 1 }, to: to + 22, fade: HANDOVER, whole, widen: 0.75, shadow, parts: [
@@ -115,8 +117,11 @@ export function buildLooks(reduced: boolean, { rocks, ferns }: Scans): Look[] {
     { species: ['round'], card: { width: 9.4, height: 10, low: -0.3, tone: [1.06, 1.05, 1.15], through: 1 }, to, fade: HANDOVER, whole, shadow, parts: tree(0, reduced ? 160 : 380, 'round') },
     { species: ['tall'], card: { width: 7, height: 12.6, low: -0.3, tone: [1.05, 1.04, 1.10], through: 1 }, to, fade: HANDOVER, whole, shadow, parts: tree(1, reduced ? 120 : 270, 'tall') },
     { species: ['shrub'], to: to + 20, fade: 30, whole, shadow, parts: tree(2, reduced ? 38 : 74, 'shrub') },
-    ...rocks.map((mesh, piece) => scan(['boulder', 'stone'], mesh, piece, 115, 90, ROCK_SINK, 1, shadow)),
-    ...ferns.map((mesh, piece) => scan(['fern'], mesh, piece, reduced ? 34 : 60, 34, 0.03, 1.1, false)),
+    ...rocks.map((mesh, piece) => scan(['boulder', 'stone'], mesh, piece, reduced ? 115 : 124, 110, ROCK_SINK, 1, shadow)),
+    ...ferns.map((mesh, piece): Look => {
+      const look = scan(['fern'], mesh, piece, reduced ? 54 : 84, 58, 0.03, 1.1, false);
+      return { ...look, coarse: 24, parts: [{ ...look.parts[0], geometry: coarsened(mesh.geometry, 0.09) }] };
+    }),
     ...floraLooks(reduced),
   ];
 }

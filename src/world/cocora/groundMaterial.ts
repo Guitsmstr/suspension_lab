@@ -39,6 +39,8 @@ export interface GroundBody {
   readonly moor?: boolean;
   /** Steep cuts and rock faces are textured from the side, with layers, roots and moss. */
   readonly faces?: boolean;
+  /** Distances over which fine grain and relief give way to broader ones [m]. */
+  readonly fine?: readonly [number, number];
   /** Water stands in the wettest places: brown, smooth, and with the banks in its mirror. */
   readonly puddles?: boolean;
 }
@@ -155,7 +157,7 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         vec3 gN, gShade; float gRough${body.puddles ? ', gGloss = 1.' : ''};`)
       .replace('#include <color_fragment>', /* glsl */`
         vec2 p = vW.xz + groundAnchor.xz, dx = dFdx(vW.xz), dy = dFdy(vW.xz), rise = vec2(dFdx(vW.y), dFdy(vW.y)) / 7.;
-        float dist = length(vViewPosition), near = 1. - smoothstep(25., 110., dist), away = smoothstep(90., 420., dist);
+        float dist = length(vViewPosition), near = 1. - smoothstep(${(body.fine ?? [25, 110]).map((d) => d.toFixed(1)).join(', ')}, dist), away = smoothstep(90., 420., dist);
         vec3 wn = normalize(vWN);
         vec4 w = vSplat; float wet = vExtra.x, tree = vExtra.z;
         ${body.faces ? 'float bed = 0.;' : ''}
