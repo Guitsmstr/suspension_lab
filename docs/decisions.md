@@ -286,3 +286,27 @@ The finished model became the fifth car (`prado`) on a direct order; no spec, de
 The stakeholder asked to look around inside the cabin to enjoy the landscape (E2-S20), by direct order and with the result awaiting their review. In a car with a cabin, dragging no longer jumps to the free camera: it turns the head, up to 150° to each side. The pointer stays free, because the HUD and the menus use it. The view returns to the road by itself only when the car drives and the mouse was let go for 2 s; standing still it stays, so one can contemplate.
 
 Three choices follow from that. The damping of pitch and roll belongs to the car's frame, so it feels the same whatever way one looks. The look into the bend fades out while looking aside. Privacy glass is drawn lighter from the seat (30 % instead of 80 %) than from outside: the outside value hides the simple parts, but from inside it would hide the landscape. The Jimny's cabin grows from 700 to 890 KB for the rear bench, side walls, tailgate and floor; its limit is now 900 KB.
+
+## D62 — Paseo del Cocora: land and trail baked once, one height for all · 2026-12-23 · pending
+
+The drive (E2-S15) needs 28 km of land that does not repeat, that erodes like a real valley, and that is the same on every machine. Noise alone gives hills without rivers, and eroding the land at start costs seconds. So valleys, crests, rivers, cover and waypoints are authored in `scripts/drive/`, `node scripts/bake-drive.mjs` erodes the land and lays the trail, and the result is checked in as text: 386 KB of land and 22 KB of trail. The land covers ±8 km, on a 16 m grid near the trail and a 64 m grid beyond.
+
+Fine ground, wheel tracks and obstacles are added from world position by one function that physics, meshes and plants share. The drawn trail lies within 2 cm of the ground the wheels feel (unit test over every obstacle and the lap). A change of the authored files needs a new bake, and moves everything placed by distance: features, rests, views and landmarks.
+
+## D63 — Paseo del Cocora: pieces built by workers and lent buffers · 2026-12-23 · pending
+
+The world is far larger than what fits in memory at the needed detail, and the stakeholder felt hitches when pieces were built on the main thread. Every piece (ground tile, trail piece, shade and grass block, far trees, water) is now a job that depends on its number alone: any thread gives the same bytes. Up to three workers run the jobs, and the main thread uploads a bounded amount per frame. Buffers are lent out and come back, so a long drive does not fill the heap. Without workers the same code runs in the main thread, which is how the tests use it.
+
+Shaders and shapes are all met while the loading screen is up. The price is a longer entry (1.3 s on the development PC, against a limit of 4 s), and maps that travel with the car instead of one map of the valley.
+
+## D64 — Paseo del Cocora: plants, solids and landmarks from their place alone · 2026-12-23 · pending
+
+Each plant and stone follows from its place on a lattice, in cells of 36 m. Drawing, shade and collisions read the same cells, so nothing is solid without being seen, and both graphics levels have the same solids. A cell puts its solids into the store of D56 before the car arrives and takes them out behind it. The cost of a query does not grow with the length of the drive.
+
+What makes a kilometre recognisable is placed by hand instead: farmhouses, cabins, a refuge, shrines, a cross, footbridges, cattle, chapter boards, trees in flower and large boulders (`landmarks.ts`). Every rest stretch has at least one. Sight lines to them and to the listed views keep the lattice plants out. The landmarks are shapes made in code with one material, so they add no files. Cattle graze 17 m or more from the trail and stand still, because animals up close are out of scope.
+
+## D65 — Paseo del Cocora: a plant keeps one shape at every distance · 2026-12-23 · pending
+
+The stakeholder accepted some loss of frame rate so that things stop changing as one drives past. Swapping models by distance was the cause. Each plant now has one shape: with distance its leaves narrow away one by one while the others widen, and the wood stays. Far trees are pictures baked from the same shapes at start, so they have the same form and colour. Grass follows one rule from the wheels to the hills and lies along the slope.
+
+Plants are drawn in bands of distance with one instanced mesh each. That costs draw calls, not frame time, so the limit of R8 goes from 180 to 220. When the camera is inside the car nothing outside fades to give a clear view; that fade serves the chase camera only.
