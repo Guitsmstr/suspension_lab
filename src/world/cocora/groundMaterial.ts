@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { AIR, AIR_GLSL } from './air';
 import { FAR_WOOD_GLSL } from './foliage';
 import { SHADE_GLSL, STILL_GLSL, type ShadeWindow } from './shade';
-import { GROUND_LAYERS, cocoraTexture, groundLayers } from './textures';
+import { LAYER, LAYERS_GLSL, cocoraTexture, groundLayers } from './textures';
 
 /** Pasture colour shared by the ground and the grass, so they blend. Needs `airNoise`. */
 export const PASTURE_GLSL = /* glsl */`
@@ -50,21 +50,23 @@ const PLAIN: GroundBody = {
 
 /** One layer seen along a steep face: both sides are read only where the face turns. */
 const FACE_GLSL = /* glsl */`
-vec3 onFace(sampler2DArray maps, float k, float scale, float side, vec3 dx, vec3 dy) {
-  vec3 at = (vW + groundAnchor) * scale, c = vec3(0.); dx *= scale; dy *= scale;
-  if (side < 1.) c += textureGrad(maps, vec3(at.x, -at.y, k), vec2(dx.x, -dx.y), vec2(dy.x, -dy.y)).rgb * (1. - side);
-  if (side > 0.) c += textureGrad(maps, vec3(at.z, -at.y, k), vec2(dx.z, -dx.y), vec2(dy.z, -dy.y)).rgb * side;
-  return c;
+vec4 onFace(int k, float scale, float side, vec3 dx, vec3 dy) {
+  vec3 at = (vW + groundAnchor) * scale; vec4 texel = vec4(0.); dx *= scale; dy *= scale;
+  if (side < 1.) texel += textureGrad(layers, vec3(at.x, -at.y, k), vec2(dx.x, -dx.y), vec2(dy.x, -dy.y)) * (1. - side);
+  if (side > 0.) texel += textureGrad(layers, vec3(at.z, -at.y, k), vec2(dx.z, -dx.y), vec2(dy.z, -dy.y)) * side;
+  return texel;
 }`;
-const [CLAY, STONES, PEBBLES, ROCK, PASTURE, CANOPY] = GROUND_LAYERS.map((_, i) => `${i}.`);
+const { clay: CLAY, stones: STONES, pebbles: PEBBLES, rock: ROCK, pasture: PASTURE, canopy: CANOPY } = LAYER;
 
 const FACES = /* glsl */`
         float face = smoothstep(.15, .25, steep + (n1.g - .5) * .06) * (1. - forest) * (1. - tree) * (1. - bed) * (1. - smoothstep(160., 320., dist)), lift = 0.;
         if (face > .01) {
           float side = smoothstep(-.12, .12, abs(wn.x) - abs(wn.z) + (n1.r - .5) * .25), y = vW.y;
           vec3 ex = dFdx(vW), ey = dFdy(vW);
-          float rocky = smoothstep(.15, .6, w.w + w.z), k = rocky > .5 ? ${ROCK} : ${CLAY}, scale = rocky > .5 ? .30 : .42;
-          vec3 c = onFace(layerC, k, scale, side, ex, ey), t = onFace(layerN, k, scale, side, ex, ey) * 2. - 1.;
+          float rocky = smoothstep(.15, .6, w.w + w.z), scale = rocky > .5 ? .30 : .42;
+          int k = rocky > .5 ? ${ROCK} : ${CLAY};
+          vec4 texel = onFace(k, scale, side, ex, ey);
+          vec3 c = toneOf(texel, k); vec2 t = texel.zw * 2. - 1.;
           // Layers of the ground, nearly level and worn; rain has cut rills down through them.
           // Pictures are blended, not places: those lie far apart on a face that looks between the axes.
           vec4 bands = textureLod(airNoise, vec2(y * .055 + n0.r * .02, n0.g * .1), 2.5), rills = vec4(0.);
@@ -79,7 +81,7 @@ const FACES = /* glsl */`
           // Moss and small ferns hold on where it stays damp, more of them towards the top.
           float moss = smoothstep(.47, .57, rills.a * .12 + n1.r * .34 + n1.b * .22 + bands.g * .30 + .30 * clamp(grit, -.5, .15) + .16 * wet + mix(.34, -.05, smoothstep(.20, .42, steep)));
           if (moss > .01) {
-            float blades = dot(onFace(layerC, ${PASTURE}, .28, side, ex, ey), vec3(13.));
+            float blades = dot(toneOf(onFace(${PASTURE}, .28, side, ex, ey), ${PASTURE}), vec3(13.));
             c = mix(c, pastureTint(p) * mix(.55, 1., 1. - smoothstep(.22, .40, steep)) * (.28 + .72 * blades), moss * .92);
           }
           col = mix(col, c, face);
@@ -90,18 +92,20 @@ const FACES = /* glsl */`
 /** Stones in the driven bed: wheels and rain keep them clean, so the gravel in the picture of the rock gives way to bare grain. */
 const WORN = /* glsl */`if (bed > .01) {
             vec2 q = TURN * p * 1.1, qx = TURN * dx * 1.1, qy = TURN * dy * 1.1;
-            float grain = min(dot(textureGrad(layerC, vec3(q, ${CLAY}), qx, qy).rgb, vec3(4.2)), 1.35);
+            vec4 dust = textureGrad(layers, vec3(q, ${CLAY}), qx, qy);
+            float grain = min(dot(toneOf(dust, ${CLAY}), vec3(4.2)), 1.35);
             vec4 spots = texture2D(airNoise, p * .43), broad = texture2D(airNoise, p.yx * .13 + .4);
             float crack = smoothstep(.014, .002, abs(broad.r - .5 + (spots.b - .5) * .10));
             vec3 bare = mix(vec3(.20, .185, .165), vec3(.47, .43, .36), smoothstep(.25, .75, broad.g * .55 + spots.r * .45)) * (.35 + .65 * grain) * (1. - .30 * crack * near);
             c = mix(c, mix(bare, bare * vec3(.62, .66, .50), smoothstep(.58, .68, spots.g)), bed);
-            t = mix(t, (textureGrad(layerN, vec3(q, ${CLAY}), qx, qy).xyz * 2. - 1.) * vec3(.7, .7, 1.), bed);
+            t = mix(t, (dust.zw * 2. - 1.) * .7, bed);
           }`;
 
-const layer = (k: string, w: string, scale: string, tint: string, gain: string, worn = ''): string => /* glsl */`if (${w} > .004) {
-          vec3 c = textureGrad(layerC, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).rgb, t = textureGrad(layerN, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale}).xyz * 2. - 1.; ${worn}
+const layer = (k: number, w: string, scale: string, tint: string, gain: string, worn = ''): string => /* glsl */`if (${w} > .004) {
+          vec4 texel = textureGrad(layers, vec3(p * ${scale}, ${k}), dx * ${scale}, dy * ${scale});
+          vec3 c = toneOf(texel, ${k}); vec2 t = texel.zw * 2. - 1.; ${worn}
           float k = ${w} * (.12 + pow(clamp(dot(c, vec3(.33)) * ${gain}, 0., 1.5), 1.6) * smoothstep(1.2, .2, ${w}) + ${w});
-          col += c * ${tint} * k; nrm += t.xy * k; sum += k; }`;
+          col += c * ${tint} * k; nrm += t * k; sum += k; }`;
 
 const LIT = 'const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight';
 const GEO = 'geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight';
@@ -128,12 +132,11 @@ void RE_IndirectSpecular_Ground(const in vec3 radiance, const in vec3 irradiance
 export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95 });
   m.name = 'cocora-ground';
-  const colour = { value: groundLayers('c') }, relief = { value: groundLayers('n') };
+  const layers = { value: groundLayers() };
   m.customProgramCacheKey = () => `cocora-ground-${body.key}`;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, AIR, shade, body.uniforms);
-    s.uniforms.layerC = colour;
-    s.uniforms.layerN = relief;
+    s.uniforms.layers = layers;
     s.uniforms.barkC = { value: cocoraTexture('bark_c') };
     // Soft relief: sharper filtering would only cost time.
     const ledges = cocoraTexture('ledges', false), slopes = cocoraTexture('slopes', false);
@@ -149,8 +152,8 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', /* glsl */`#include <common>
         varying vec4 vSplat, vExtra, vAir; varying vec3 vW, vWN;
-        uniform sampler2DArray layerC, layerN; uniform sampler2D barkC, ledges, slopes; flat varying vec3 groundAnchor; ${body.fragmentHead ?? ''}
-        ${AIR_GLSL} ${SHADE_GLSL} ${PASTURE_GLSL} ${body.moor ? MOOR_GLSL : ''} ${FAR_WOOD_GLSL}
+        uniform sampler2D barkC, ledges, slopes; flat varying vec3 groundAnchor; ${body.fragmentHead ?? ''}
+        ${LAYERS_GLSL} ${AIR_GLSL} ${SHADE_GLSL} ${PASTURE_GLSL} ${body.moor ? MOOR_GLSL : ''} ${FAR_WOOD_GLSL}
         ${body.faces ? FACE_GLSL : ''}
         // Turns the second copy of a tile; n * TURN turns its normals back.
         const mat2 TURN = mat2(.8, .6, -.6, .8);
@@ -191,17 +194,18 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
           if (forest < .99) {
             // Grass clumps at two sizes; the larger one carries on where the first one blurs.
             vec2 q = TURN * p * .093;
-            vec3 b = texture(layerC, vec3(q, ${PASTURE})).rgb, a = b;
+            vec4 broad = texture(layers, vec3(q, ${PASTURE})), clumps = broad;
             if (near > 0.) {
-              a = textureGrad(layerC, vec3(p * .25, ${PASTURE}), dx * .25, dy * .25).rgb;
-              t = (textureGrad(layerN, vec3(p * .25, ${PASTURE}), dx * .25, dy * .25).xy * 2. - 1.) * near;
+              clumps = textureGrad(layers, vec3(p * .25, ${PASTURE}), dx * .25, dy * .25);
+              t = (clumps.zw * 2. - 1.) * near;
             }
+            vec3 a = toneOf(clumps, ${PASTURE}), b = toneOf(broad, ${PASTURE});
             float lit = mix(dot(b, vec3(13.)), dot(a, vec3(13.)), .70 * near);
             g = mix(g * (.30 + .70 * lit), (a + b) * 3.2, .22);
-            if (away < 1.) t += (textureGrad(layerN, vec3(q, ${PASTURE}), TURN * dx * .093, TURN * dy * .093).xy * 2. - 1.) * TURN * (1. - away) * .9;
+            if (away < 1.) t += (broad.zw * 2. - 1.) * TURN * (1. - away) * .9;
             if (under > .01) {
               // Leaf litter and bare earth between the shade grass.
-              float bits = dot(textureGrad(layerC, vec3(TURN * p * .8, ${STONES}), dx * .8, dy * .8).rgb, vec3(.33));
+              float bits = dot(toneOf(textureGrad(layers, vec3(TURN * p * .8, ${STONES}), dx * .8, dy * .8), ${STONES}), vec3(.33));
               g = mix(g * .92, vec3(.170, .112, .052) * (.25 + 3. * bits), under * smoothstep(.38, .66, n1.r * .55 + n1.b * .45) * .72);
             }
             // Cattle terracettes run along the contour: tile them by height, seen from the side. The herd leaves
@@ -229,13 +233,15 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
             float big = smoothstep(380., 1100., dist);
             vec3 c = vec3(0.); vec2 f = vec2(0.);
             if (big < 1.) {
-              c = textureGrad(layerC, vec3(TURN * p / 58., ${CANOPY}), TURN * dx / 58., TURN * dy / 58.).rgb * (1. - big);
-              f = (textureGrad(layerN, vec3(TURN * p / 58., ${CANOPY}), TURN * dx / 58., TURN * dy / 58.).xy * 2. - 1.) * TURN * (1. - big);
+              vec4 crowns = textureGrad(layers, vec3(TURN * p / 58., ${CANOPY}), TURN * dx / 58., TURN * dy / 58.);
+              c = toneOf(crowns, ${CANOPY}) * (1. - big);
+              f = (crowns.zw * 2. - 1.) * TURN * (1. - big);
             }
             if (big > 0.) {
               float lod = log2(max(length(dx), length(dy)) * ${(1024 / 190).toFixed(2)}) - .4;
-              c += textureLod(layerC, vec3(p.yx / 190., ${CANOPY}), lod).rgb * big;
-              f += (textureLod(layerN, vec3(p.yx / 190., ${CANOPY}), lod).yx * 2. - 1.) * big * .35;
+              vec4 crowns = textureLod(layers, vec3(p.yx / 190., ${CANOPY}), lod);
+              c += toneOf(crowns, ${CANOPY}) * big;
+              f += (crowns.wz * 2. - 1.) * big * .35;
             }
             c = mix(c, vec3(.024, .032, .010), .35 + .45 * big) * mix(vec3(1.9, 1.75, 1.5), vec3(3.4, 3.1, 1.9), n0.r) * (1. - .45 * clamp(gully * 1.4, -.4, 1.));
             c *= farWood(dist);

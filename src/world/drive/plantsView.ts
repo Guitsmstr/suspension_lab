@@ -18,8 +18,8 @@ const SURE = 34;
 const CAST_X = -SUN_WAY.x / SUN_WAY.y, CAST_Z = -SUN_WAY.z / SUN_WAY.y;
 /** Room around a plant for wind and lean. */
 const LOOSE = 1.25;
-/** Most plants of one shape at once. */
-const CAPACITY = 1400;
+/** Most plants of one shape at once; over the whole lap it is some 410. */
+const CAPACITY = 640;
 
 /** One mesh with all plants of a shape that are drawn this frame: first those in view, then those that only cast a shadow. */
 interface Batch { readonly mesh: THREE.InstancedMesh; seen: number; count: number }
@@ -43,6 +43,10 @@ function ball(p: Readonly<Plant>): { h: number; r: number } {
   const s = SPECIES[p.species], h = s.tall * p.size / 2, w = s.wide * (s.tall === 1 ? 1 : p.size);
   return { h, r: Math.hypot(h, w) * LOOSE };
 }
+/** Shadow of wood and stone. The renderer has one for everything, and compiles it again for each new mix of neighbours. */
+const SOLID_SHADOW = new THREE.MeshDepthMaterial();
+/** Matrix that draws a shape too small to see. */
+const NOTHING = new Float32Array(new THREE.Matrix4().makeScale(1e-4, 1e-4, 1e-4).setPosition(0, -500, 0).elements);
 const stamp = new THREE.Object3D(), tint: Tint = { r: 1, g: 1, b: 1 };
 
 /** Plants, trees and stones around the car, with what the car can hit of them. */
@@ -58,7 +62,7 @@ export class PlantsView {
   private bands: number[][] = [];
   /** Every batch once. */
   private all: Batch[] = [];
-  /** The next frame draws every shape once, if only with no plant, so no shader or picture is met for the first time on the road. */
+  /** Until a frame has been drawn, every shape is in it, if only as a point: none is met for the first time on the road. */
   private cold = true;
   private readonly missing = { i: 0, j: 0 };
   private readonly here = { x: 0, z: 0 };
@@ -75,6 +79,7 @@ export class PlantsView {
     this.batches = looks.map((look, k) => this.shapes(look, k));
     this.all = [...new Set(this.batches.flat(2))];
     this.cold = true;
+    this.all[0].mesh.onAfterRender = () => { this.cold = false; };
     for (const cell of this.cells.values()) cell.groups = this.sort(cell.plants);
   }
 
@@ -90,8 +95,9 @@ export class PlantsView {
         mesh.frustumCulled = false;
         mesh.renderOrder = DRAWN.plants + band;
         mesh.castShadow = look.shadow && from < SHADOWS;
+        if (material.alphaTest === 0) mesh.customDepthMaterial = SOLID_SHADOW;
         mesh.receiveShadow = true;
-        const batch: Batch = { mesh, seen: 0, count: 0 }, { start, count } = geometry.drawRange, shade = runsOf(geometry)?.shade;
+        const batch: Batch = { mesh, seen: 0, count: 0 }, { start, count } = geometry.drawRange, shade = geometry.userData.shade as [number, number] | undefined;
         mesh.onBeforeShadow = () => {
           mesh.count = batch.count;
           if (shade) geometry.setDrawRange(shade[0], shade[1]);
@@ -217,15 +223,15 @@ export class PlantsView {
       }
     }
     for (let i = 0; i < all.length; i++) {
+      if (this.cold && all[i].count === 0) this.put(all[i], NOTHING, 0, null, true);
       const { mesh, seen, count } = all[i];
       mesh.count = seen;
-      mesh.visible = count > 0 || this.cold;
+      mesh.visible = count > 0;
       if (count === 0) continue;
       mesh.position.copy(anchor);
       refresh(mesh.instanceMatrix, count * 16);
       refresh(mesh.instanceColor!, count * 3);
     }
-    this.cold = false;
   }
 
   /** Keeps the cells in order of distance; few change places from one frame to the next. */

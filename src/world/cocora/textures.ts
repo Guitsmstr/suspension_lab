@@ -10,8 +10,23 @@ const arrivals: Promise<void>[] = [];
 /** Resolves when every texture asked for so far has arrived. */
 export const texturesArrived = (): Promise<unknown> => Promise.all(arrivals);
 
-/** Ground layers in the order the shader indexes them. */
-export const GROUND_LAYERS = ['clay', 'stones', 'pebbles', 'rock', 'pasture', 'canopy'] as const;
+/**
+ * Ground layers in the order the shader indexes them. A photograph of earth or
+ * grass hardly leaves one plane of colours: each is a base and two axes in
+ * linear light, right to 1/255 for most texels, so relief fits beside it.
+ */
+const LAYERS = {
+  clay: [[0.0827, -0.0440, -0.0634], [0.9020, 0.5883, 0.3577], [-0.1107, 0.0909, 0.1298]],
+  stones: [[0.1593, 0.0234, -0.0526], [0.6177, 0.4948, 0.3679], [-0.1236, 0.0546, 0.1340]],
+  pebbles: [[0.1276, 0.0071, -0.0730], [0.7008, 0.6200, 0.4979], [-0.1301, 0.0321, 0.1432]],
+  rock: [[0.0686, 0.0002, -0.0612], [0.6222, 0.5881, 0.5498], [-0.0859, 0.0064, 0.0903]],
+  pasture: [[-0.0028, 0.0136, -0.0072], [0.0908, 0.0904, 0.0383], [0.0121, -0.0156, 0.0081]],
+  canopy: [[-0.0063, 0.0104, -0.0001], [0.0837, 0.1239, 0.0326], [0.0238, -0.0162, 0.0006]],
+} as const;
+type Layer = keyof typeof LAYERS;
+const NAMES = Object.keys(LAYERS) as Layer[];
+/** Number of each layer in the texture. */
+export const LAYER = Object.fromEntries(NAMES.map((name, i) => [name, i])) as Record<Layer, number>;
 const LAYER_SIZE = 1024;
 
 function placeholder(color: string): HTMLCanvasElement {
@@ -49,31 +64,49 @@ export function cocoraTexture(name: string, srgb = true, repeat = true): THREE.T
   return t;
 }
 
-/**
- * All ground layers in one array texture, so the shader needs one sampler for
- * colour and one for normals. Shows the mean colours until every file is in.
- * Built once, on first use, for every world that shows this ground.
- */
-export function groundLayers(kind: 'c' | 'n'): THREE.DataArrayTexture {
-  return layers[kind] ??= loadLayers(kind);
+let layers: THREE.DataArrayTexture | undefined;
+/** Reads the texture of `groundLayers`: `toneOf` gives the colour of a sample, and its last two numbers are the relief. */
+export const LAYERS_GLSL = /* glsl */`
+uniform sampler2DArray layers;
+const vec3 AXES[${NAMES.length * 3}] = vec3[](${NAMES.flatMap((name) => LAYERS[name].map((axis) => `vec3(${axis.map((v) => v.toFixed(4)).join(', ')})`)).join(', ')});
+vec3 toneOf(vec4 texel, int k) { return max(AXES[k * 3] + texel.x * AXES[k * 3 + 1] + texel.y * AXES[k * 3 + 2], 0.); }`;
+
+/** Linear light of a byte of a picture. */
+const light = Float32Array.from({ length: 256 }, (_, v) => new THREE.Color().setRGB(v / 255, 0, 0, THREE.SRGBColorSpace).r);
+
+/** Writes the colours of `picture` along the axes of a layer into the first two of every four bytes. */
+function writeTones(name: Layer, picture: ArrayLike<number>, out: Uint8Array): void {
+  const [base, ...axes] = LAYERS[name];
+  axes.forEach((axis, k) => {
+    const [r, g, b] = axis.map((v) => v / (axis[0] ** 2 + axis[1] ** 2 + axis[2] ** 2) * 255), from = r * base[0] + g * base[1] + b * base[2] - 0.5;
+    for (let i = 0; i < picture.length; i += 4) {
+      const v = r * light[picture[i]] + g * light[picture[i + 1]] + b * light[picture[i + 2]] - from;
+      out[i + k] = v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+  });
 }
 
-const layers: { c?: THREE.DataArrayTexture; n?: THREE.DataArrayTexture } = {};
+/**
+ * All ground layers in one array texture, colour and relief together, so the
+ * shader needs one sampler and reads once. Shows the mean colours until every
+ * file is in. Built once, on first use, for every world that shows this ground.
+ */
+export function groundLayers(): THREE.DataArrayTexture {
+  return layers ??= loadLayers();
+}
 
-function loadLayers(kind: 'c' | 'n'): THREE.DataArrayTexture {
-  const count = GROUND_LAYERS.length, srgb = kind === 'c';
-  const flat = new Uint8Array(GROUND_LAYERS.flatMap((name) => {
-    const color = srgb ? parseInt(MEAN[`${name}_c`].slice(1), 16) : 0x8080ff;
-    return [color >> 16, (color >> 8) & 255, color & 255, 255];
-  }));
+function loadLayers(): THREE.DataArrayTexture {
+  const count = NAMES.length, flat = new Uint8Array(count * 4).fill(128);
+  NAMES.forEach((name, i) => {
+    const color = parseInt(MEAN[`${name}_c`].slice(1), 16);
+    writeTones(name, [color >> 16, (color >> 8) & 255, color & 255, 255], flat.subarray(i * 4, i * 4 + 4));
+  });
   const texture = new THREE.DataArrayTexture(flat, 1, 1, count);
-  if (srgb) texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
-  // Grazing angles show in the colour; in the normals they only cost time.
-  texture.anisotropy = srgb ? 4 : 1;
+  texture.anisotropy = 4;
   texture.userData.shared = true;
   texture.needsUpdate = true;
   if (typeof document === 'undefined') return texture;
@@ -84,14 +117,20 @@ function loadLayers(kind: 'c' | 'n'): THREE.DataArrayTexture {
   // Row 0 of an array layer is its lower edge.
   ctx.setTransform(1, 0, 0, -1, 0, LAYER_SIZE);
   const bytes = LAYER_SIZE * LAYER_SIZE * 4, data = new Uint8Array(bytes * count);
-  let left = count;
-  GROUND_LAYERS.forEach((name, i) => arrivals.push(new THREE.ImageLoader().loadAsync(`/assets/cocora/${name}_${kind}.webp`).then((image) => {
+  const read = async (file: string): Promise<Uint8ClampedArray> => {
+    const image = await new THREE.ImageLoader().loadAsync(`/assets/cocora/${file}.webp`);
     ctx.drawImage(image, 0, 0, LAYER_SIZE, LAYER_SIZE);
-    data.set(ctx.getImageData(0, 0, LAYER_SIZE, LAYER_SIZE).data, i * bytes);
+    return ctx.getImageData(0, 0, LAYER_SIZE, LAYER_SIZE).data;
+  };
+  let left = count;
+  arrivals.push(...NAMES.map(async (name, i) => {
+    const out = data.subarray(i * bytes, (i + 1) * bytes), [colour, relief] = await Promise.all([read(`${name}_c`), read(`${name}_n`)]);
+    writeTones(name, colour, out);
+    for (let k = 0; k < bytes; k += 4) { out[k + 2] = relief[k]; out[k + 3] = relief[k + 1]; }
     if (--left > 0) return;
     texture.dispose();
     texture.image = { data, width: LAYER_SIZE, height: LAYER_SIZE, depth: count };
     texture.needsUpdate = true;
-  })));
+  }));
   return texture;
 }

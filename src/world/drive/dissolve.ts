@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHADOW_ONCE_GLSL } from '../cocora/shade';
 import { THIN_GLSL } from './thinning';
 
 /** The car, seen from the anchor of the drawing: distances of detail are measured from it. */
@@ -51,6 +52,7 @@ export function dissolve<T extends THREE.Material>(material: T, { to, fade, perS
         vGone = clamp((lodFar - lodZone.x) / lodZone.y, 0., 1.);${whole ? THIN_GLSL : ''}
         if (lodZone.z > 0.) transformed *= smoothstep(1., .75, lodFar / (${SMALLEST}. + lodZone.z * length(instanceMatrix[1].xyz)));`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vGone;${DITHER_GLSL}${VEIL_GLSL}`)
+      .replace('#include <shadowmap_pars_fragment>', SHADOW_ONCE_GLSL)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nif (vGone > 0. && ditherNoise() < vGone) discard; if (vViewPosition.z < ${CLOSE}. && ditherNoise() >= unveiled(-vViewPosition)) discard;`);
   };
   material.customProgramCacheKey = () => `${key}-far${whole ? '-thin' : ''}`;

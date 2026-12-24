@@ -83,6 +83,7 @@ export class DriveWorld {
   private gone = false;
   private readonly frustum = new THREE.Frustum();
   private readonly matrix = new THREE.Matrix4();
+  private warmed = false;
 
   constructor(private isReduced: boolean) {
     this.group.name = 'drive-world';
@@ -123,6 +124,7 @@ export class DriveWorld {
     // The shapes ask for their textures: only then is there something to wait for, and to picture.
     await texturesArrived();
     if (!this.renderer || level !== this.isReduced || this.gone) return;
+    this.warmed = false;
     this.impostors?.dispose();
     this.impostors = bakeImpostors(this.renderer, looks);
     for (const old of this.singles) {
@@ -190,6 +192,19 @@ export class DriveWorld {
     this.arrange(1e3, x, z);
     this.air.jump(this.trail.s, this.sky);
     this.ready = true;
+  }
+
+  /** Compiles the shaders that the world has not used yet, and asks for what the renderer wants to know before a first use: on the road it would have to wait for that. */
+  async warm(camera: THREE.Camera): Promise<void> {
+    const { renderer, group } = this, scene = group.parent;
+    if (!renderer || this.warmed || !(scene instanceof THREE.Scene)) return;
+    this.warmed = true;
+    await renderer.compileAsync(group, camera, scene);
+    group.traverse(({ material }: THREE.Object3D & { material?: THREE.Material }) => {
+      const { currentProgram } = (material ? renderer.properties.get(material) : {}) as { currentProgram?: THREE.WebGLProgram };
+      currentProgram?.getUniforms();
+      currentProgram?.getAttributes();
+    });
   }
 
   /** Puts the drawing around the car. */
