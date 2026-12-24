@@ -16,9 +16,11 @@ export interface Impostors {
 
 const SHEET = /* glsl */`
 uniform sampler2D map; uniform vec3 gain; uniform float cut, facts;
-varying vec2 vUv; varying vec3 vN, vC;
+varying vec2 vUv; varying vec3 vN, vC, vP; varying float vSpray;
 void main() {
   vec4 c = texture2D(map, vUv);
+  // Sprays seen edge-on dissolve, as they do on the tree itself.
+  if (vSpray > .5) c.a *= smoothstep(.06, .34, abs(normalize(cross(dFdx(vP), dFdy(vP))).z));
   if (c.a < cut) discard;
   // Leaves are lit from outside the crown whichever face is seen.
   gl_FragColor = facts > .5 ? vec4(normalize(vN) * .5 + .5, 1.) : vec4(c.rgb * vC * gain, 1.);
@@ -29,7 +31,7 @@ void main() {
  * colour when its card takes over. Needs the textures to have arrived.
  */
 export function bakeImpostors(renderer: THREE.WebGLRenderer, looks: readonly Look[]): Impostors {
-  const rows = looks.length, scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(), stamp = new THREE.Object3D();
+  const rows = looks.length, scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(), stamp = new THREE.Object3D(), tone = new THREE.Color();
   const target = (srgb: boolean): THREE.WebGLRenderTarget => {
     const t = new THREE.WebGLRenderTarget(SIDES * TILE, rows * TILE, { samples: 4, colorSpace: srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace });
     t.texture.anisotropy = 2;
@@ -44,23 +46,32 @@ export function bakeImpostors(renderer: THREE.WebGLRenderer, looks: readonly Loo
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.autoUpdate = false;
-  looks.forEach(({ lods, card }, row) => {
+  looks.forEach(({ parts, card }, row) => {
     if (!card) return;
     scene.clear();
-    for (const part of lods[0].parts) {
+    for (const part of parts) {
       if (card.crown && !part.crown) continue;
       const own = part.material as THREE.MeshLambertMaterial;
       const material = new THREE.ShaderMaterial({
         side: THREE.DoubleSide, vertexColors: part.geometry.hasAttribute('color'), toneMapped: false,
-        uniforms: { map: { value: own.map }, gain: { value: part.gain ?? own.color }, cut: { value: own.alphaTest * 0.8 }, facts: { value: 0 } },
-        vertexShader: /* glsl */`varying vec2 vUv; varying vec3 vN, vC;
+        defines: part.geometry.hasAttribute('trait') ? { TRAIT: '' } : {},
+        uniforms: { map: { value: own.map }, gain: { value: (part.gain ?? own.color).clone().multiply(tone.setRGB(...card.tone)) }, cut: { value: own.alphaTest * 0.8 }, facts: { value: 0 }, foliage: { value: own.alphaTest > 0 ? 1 : 0 } },
+        vertexShader: /* glsl */`varying vec2 vUv; varying vec3 vN, vC, vP; varying float vSpray; uniform float foliage;
+          #ifdef TRAIT
+            attribute vec4 trait;
+          #endif
           void main() { vUv = uv; vN = normalize(normalMatrix * normal);
             #ifdef USE_COLOR
               vC = color.rgb;
             #else
               vC = vec3(1.);
             #endif
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+            #ifdef TRAIT
+              vSpray = trait.z > 0. && trait.w < .5 ? 1. : 0.;
+            #else
+              vSpray = foliage;
+            #endif
+            vP = (modelViewMatrix * vec4(position, 1.)).xyz; gl_Position = projectionMatrix * vec4(vP, 1.); }`,
         fragmentShader: SHEET,
       });
       made.push(material);

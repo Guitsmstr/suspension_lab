@@ -9,14 +9,15 @@ import { cocoraTexture } from './textures';
  * Light through and between leaves, for Lambert foliage: flat sky light
  * instead of the environment map, and sun that shines through a leaf seen
  * against it. `directLight` still holds the shadowed sun after the loop.
+ * `through` is the share that does, or the shader's name for it.
  */
-export function leafLight(s: Parameters<THREE.Material['onBeforeCompile']>[0], through: number): void {
+export function leafLight(s: Parameters<THREE.Material['onBeforeCompile']>[0], through: number | string): void {
   s.fragmentShader = s.fragmentShader
     .replace('#include <common>', '#include <common>\nuniform vec3 airSky, airBounce;')
     .replace('#include <lights_fragment_maps>', /* glsl */`
       irradiance += mix(airBounce, airSky, .5 + .5 * dot(geometryNormal, viewMatrix[1].xyz));
       float facing = max(dot(-geometryViewDir, directLight.direction), 0.);
-      reflectedLight.directDiffuse += diffuseColor.rgb * directLight.color * vCloud * ${through.toFixed(2)}
+      reflectedLight.directDiffuse += diffuseColor.rgb * directLight.color * vCloud * ${typeof through === 'string' ? through : through.toFixed(2)}
         * (.085 + vec3(1.15, 1.1, .5) * (.10 * max(0., -dot(geometryNormal, directLight.direction)) + .42 * facing * facing * facing * facing));`);
 }
 

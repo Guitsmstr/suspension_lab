@@ -6,7 +6,7 @@ import { DITHER_GLSL } from './dissolve';
 import { SIDES, type Impostors } from './impostors';
 import type { JobOwner, JobPool } from './jobPool';
 import type { Job, JobKind } from './jobs';
-import { DISSOLVE, type Look } from './looks';
+import type { Look } from './looks';
 import { SPECIES } from './species';
 import { CARD_SPECIES, CARD_WORDS, GROVES, KEPT_FAR, MOST_GROVES, MOST_PALMS, MOST_SINGLES, PALMS, SINGLES } from './woods';
 
@@ -164,26 +164,26 @@ export function singleField(looks: readonly Look[], impostors: Impostors, far = 
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from({ length: 24 }, (_, i) => (i % 3 === 2 ? 1 : 0)), 3));
   geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
   const frames = rows.map((r) => { const c = looks[r].card!; return new THREE.Vector4(c.width, c.height, c.low, c.crown ? 1 : 0); });
-  const from = rows.map((r) => new THREE.Vector2(looks[r].lods[looks[r].lods.length - 1].to - DISSOLVE / 2, r));
+  const from = rows.map((r) => new THREE.Vector4(looks[r].to - looks[r].fade, r, looks[r].fade, looks[r].card!.through));
   const uniforms = { cardFrames: { value: frames }, cardFrom: { value: from }, cardEye: CARD_EYE, cardC: { value: impostors.colour }, cardN: { value: impostors.normal }, barkC: { value: cocoraTexture('bark_c') } };
   return new CardField(far ? 'palms' : 'singles', far ? PALMS : SINGLES, far ? SINGLE_REACH - 60 : Math.min(...from.map((f) => f.x)), far ? PALM_REACH : SINGLE_REACH, holds, 60, geometry, (data) => {
     const material = new THREE.MeshLambertMaterial();
     material.onBeforeCompile = (s) => {
       addAir(s);
-      leafLight(s, 0.55);
+      leafLight(s, 'vThrough');
       Object.assign(s.uniforms, uniforms, { cards: { value: data } });
       s.vertexShader = s.vertexShader
         .replace('#include <common>', /* glsl */`#include <common>
-          attribute uint ref; uniform highp sampler2D cards; uniform vec2 cardEye; uniform vec4 cardFrames[${rows.length}]; uniform vec2 cardFrom[${rows.length}];
-          varying vec3 vCard, vTint, vRight, vFace; varying float vIn;${FAR_WOOD_GLSL}`)
+          attribute uint ref; uniform highp sampler2D cards; uniform vec2 cardEye; uniform vec4 cardFrames[${rows.length}]; uniform vec4 cardFrom[${rows.length}];
+          varying vec3 vCard, vTint, vRight, vFace; varying float vIn, vThrough;${FAR_WOOD_GLSL}`)
         .replace('#include <begin_vertex>', /* glsl */`${read(holds)}
-          int row = int(cardB.x); vec4 frame = cardFrames[row]; vec2 begins = cardFrom[row];
+          int row = int(cardB.x); vec4 frame = cardFrames[row]; vec4 begins = cardFrom[row];
           float off = distance(cardA.xz, cardEye), crown = frame.w;
           // Far away fewer and larger trees make the same wood.
           float kept = step(cardB.w, mix(1., ${KEPT_FAR}, smoothstep(${THIN}., ${SINGLE_REACH - 60}., off))), last = off + cardB.w * 60.;
           kept *= ${far ? `step(${SINGLE_REACH}., last) * smoothstep(${PALM_REACH}., ${PALM_REACH - 200}., last)` : `(crown > 0. ? step(last, ${SINGLE_REACH}.) : smoothstep(${SINGLE_REACH}., ${SINGLE_REACH - 90}., last)) * step(begins.x, off)`};
           float grown = kept * mix(1., 1.28, smoothstep(${THIN}., ${SINGLE_REACH - 60}., off));
-          vIn = (off - begins.x) / ${DISSOLVE}.;
+          vIn = (off - begins.x) / begins.z; vThrough = begins.w;
           vec2 eye = normalize(cameraPosition.xz - cardA.xz);
           vRight = vec3(eye.y, 0., -eye.x); vFace = vec3(eye.x, 0., eye.y);
           vec3 transformed = cardA.xyz; bool trunk = position.z > .5;
@@ -195,19 +195,19 @@ export function singleField(looks: readonly Look[], impostors: Impostors, far = 
           uint tone = uint(cardB.y);
           vTint = trunk ? vec3(.46, .49, .50) * mix(1., 1.5, smoothstep(200., 800., off)) : vec3(uvec3(tone, tone >> 8, tone >> 16) & 255u) / 255. * mix(vec3(1.), farWood(off), crown > 0. ? .25 : 1.) * (crown > 0. ? mix(vec3(1.), vec3(1.5, 1.45, 1.1), smoothstep(120., 600., off)) : vec3(1.));`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vCard, vTint, vRight, vFace; varying float vIn; uniform sampler2D cardC, cardN, barkC;${DITHER_GLSL}`)
+        .replace('#include <common>', `#include <common>\nvarying vec3 vCard, vTint, vRight, vFace; varying float vIn, vThrough; uniform sampler2D cardC, cardN, barkC;${DITHER_GLSL}`)
         // The trunk repeats its bark, the crown reads the pictures.
         .replace('#include <map_fragment>', /* glsl */`
           if (vIn < 1. && ditherNoise() >= vIn) discard;
           vec4 c; vec3 b;
-          if (vCard.z > .5) { c = vec4(texture2D(barkC, vCard.xy).rgb, 1.); float side = vCard.x * 2. - 1.; b = vec3(side, .1, sqrt(1. - side * side)); }
+          if (vCard.z > .5) { c = vec4(texture2D(barkC, vCard.xy).rgb, 1.); float side = vCard.x * 2. - 1.; b = vec3(side, .1, sqrt(max(0., 1. - side * side))); }
           else {
             c = texture2D(cardC, vCard.xy); vec4 facing = texture2D(cardN, vCard.xy);
             // The sheet is cleared to nothing, so its mips hold colour times coverage.
             c.rgb /= max(c.a, .004); b = facing.xyz / max(facing.a, .004) * 2. - 1.;
             vec2 tx = fwidth(vCard.xy) * vec2(textureSize(cardC, 0));
             // The top rim already blends with the foot of the picture above.
-            if (fract(vCard.y * ${impostors.rows}.) > 1. - max(tx.x, tx.y) / 512. || c.a * (1. + .35 * max(0., log2(max(tx.x, tx.y)))) < .42) discard;
+            if (fract(vCard.y * ${impostors.rows}.) > 1. - max(tx.x, tx.y) / 512. || c.a * (1. + .10 * max(0., log2(max(tx.x, tx.y)))) < .56) discard;
           }
           diffuseColor.rgb = c.rgb * vTint;
           vec3 normal = normalize((viewMatrix * vec4(vRight * b.x + vec3(0., b.y, 0.) + vFace * b.z, 0.)).xyz), nonPerturbedNormal = normal;`)

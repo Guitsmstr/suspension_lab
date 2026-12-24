@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { groundMaterial, type GroundBody } from '../cocora/groundMaterial';
 import type { ShadeWindow } from '../cocora/shade';
+import { refresh } from '../refresh';
+import { DRAWN } from './drawOrder';
 import { BlockUpload } from './blockUpload';
 import { WORDS } from './groundGrid';
-import { UNPACK_GLSL, WOODS_GLSL, refresh } from './groundView';
+import { UNPACK_GLSL, WOODS_GLSL } from './groundView';
 import type { JobOwner, JobPool } from './jobPool';
 import type { Job } from './jobs';
 import { DRIVE_LENGTH } from './route';
@@ -104,6 +106,7 @@ export class TrailView implements JobOwner {
       geo.setAttribute('piece', piece);
       const mesh = new THREE.Mesh(geo, material);
       mesh.name = `drive-trail-${stride}`;
+      mesh.renderOrder = DRAWN.trail;
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       this.group.add(mesh);

@@ -164,8 +164,8 @@ export function groundMaterial(shade: ShadeWindow, body: GroundBody = PLAIN): TH
         vec4 n0 = texture2D(airNoise, p * .0078), n1 = texture2D(airNoise, p * .071 + .3);
         gShade = shadeAt(p);
         // Folds and gullies of the hillside, growing with distance from the trail.
-        vec3 fold = away > 0. ? textureGrad(slopes, p / 610., dx / 610., dy / 610.).xyz * 2. - 1. : vec3(0.);
-        vec3 fine = texture2D(slopes, TURN * p / 173.).xyz * 2. - 1.;
+        vec3 fold = away > 0. && steep > .01 ? textureGrad(slopes, p / 610., dx / 610., dy / 610.).xyz * 2. - 1. : vec3(0.);
+        vec3 fine = steep > .01 ? textureGrad(slopes, TURN * p / 173., TURN * dx / 173., TURN * dy / 173.).xyz * 2. - 1. : vec3(0.);
         // The small tile bows out where its repeats would show as a net.
         float relief = smoothstep(60., 260., dist) * (1. - .85 * smoothstep(500., 1100., dist));
         vec2 slope = (fold.xy * vec2(.75, -.75) * away + (fine.xy * vec2(.5, -.5)) * TURN * (.25 * near + .75 * relief)) * smoothstep(.01, .10, steep);
