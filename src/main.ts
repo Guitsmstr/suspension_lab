@@ -660,6 +660,7 @@ async function boot(): Promise<void> {
       const gen = ++trackGen;
       loading = trackId = PASEO_TRACK_ID;
       settings.set('track', trackId);
+      if (trackBadge) trackBadge.textContent = TRACKS[PASEO_TRACK_ID].badge;
       trackLoading.wait('Cargando el Paseo del Cocora…');
       refreshMenu();
       let run: DriveRun | null = null;
