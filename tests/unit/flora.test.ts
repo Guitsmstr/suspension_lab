@@ -2,9 +2,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { CARS } from '../../src/vehicle/cars';
 import type { SolidSpec } from '../../src/vehicle/solidContacts';
 import { CELL, plantCell } from '../../src/world/drive/cells';
 import { CHAPTERS } from '../../src/world/drive/chapters';
+import { giveWay } from '../../src/world/drive/dissolve';
 import { floraLooks } from '../../src/world/drive/flora';
 import cells from '../../src/world/drive/flora/cells.json';
 import { FLORA_SPECIES, logTilt, shapeOf } from '../../src/world/drive/floraSpecies';
@@ -59,6 +61,13 @@ describe('plants of the páramo and the cloud forest', () => {
       // A band never lacks a leaf that the shader still shows at its near end.
       for (let away = coarseOf(look); away < look.to; away += 10) assert.ok(sent(look, away) >= sent(look, away + 10));
     }
+  });
+
+  it('gives way to the sight of the car from outside, never around the driver', () => {
+    // The head leans up to 0.2 m out of its place, and the middle of the car is taken 1 m over the ground, wherever its body is.
+    for (const { driverEye } of Object.values(CARS)) if (driverEye) assert.equal(giveWay(Math.hypot(...driverEye) + 0.7), 0);
+    // The nearest an outer camera comes to the car [m].
+    assert.equal(giveWay(3), 1);
   });
 
   it('sends every triangle of a shape that never thins out', () => {
