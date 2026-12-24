@@ -344,4 +344,3 @@ Ordered directly by the stakeholder as an experiment (E2-S22): keyboard pedals a
 - **Key E**, next to W, switches it. The same W and S then move the chosen speed: a tap by one step, holding steadily. No new keys to learn while driving, and Shift stays with the steering test.
 - **Emergency.** Holding S brakes harder with time, and the handbrake ends the mode.
 - **Controller.** A proportional and integral foot in `src/vehicle/cruise.ts`, stepped with the physics ahead of `Vehicle.step`, which does not know about it. Near rest the brake stays below the share that selects reverse, and the handbrake holds the car.
-- (D66 is reserved for the live mirrors, E2-S21, on their own branch.)
