@@ -17,7 +17,7 @@ const VERTICES = (ROWS + 1) * (COLUMNS + 1);
 export class WaterView implements JobOwner {
   readonly group = new THREE.Group();
   private readonly material: THREE.MeshStandardMaterial;
-  private readonly afar = waterMaterial({ part: 'far', from: FADE[0], to: FADE[1], banks: true });
+  private readonly afar = waterMaterial({ part: 'far', from: FADE[0], to: FADE[1], banks: [0.16, 0.62] });
   private readonly buffer: THREE.InterleavedBuffer;
   /** Reach in each slot, or -1. */
   private readonly held = new Int32Array(HELD).fill(-1);
@@ -26,7 +26,7 @@ export class WaterView implements JobOwner {
   private nextFar = 0;
 
   constructor(terrain: DriveTerrain, wakes: Wakes) {
-    this.material = waterMaterial({ part: 'near', from: FADE[0], to: FADE[1], banks: true, wakes });
+    this.material = waterMaterial({ part: 'near', from: FADE[0], to: FADE[1], banks: [0.16, 0.62], wakes });
     this.group.name = 'drive-water';
     const at = { x: 0, z: 0, yaw: 0 };
     reaches.forEach(({ stream, from }, i) => {
@@ -42,7 +42,7 @@ export class WaterView implements JobOwner {
     const still = new Float32Array(ponds.length * (RINGS + 1) * (SPOKES + 1) * WATER_WORDS), rings: number[] = [];
     buildPonds(terrain, still);
     ponds.forEach((_, k) => grid(RINGS, SPOKES, k * (RINGS + 1) * (SPOKES + 1), rings));
-    this.add('drive-ponds', new THREE.InterleavedBuffer(still, WATER_WORDS), rings, waterMaterial({ part: 'near', from: 900, to: 1400 }));
+    this.add('drive-ponds', new THREE.InterleavedBuffer(still, WATER_WORDS), rings, waterMaterial({ part: 'near', from: 900, to: 1400, banks: [0.02, 0.24] }));
   }
 
   private add(name: string, buffer: THREE.InterleavedBuffer, index: number[], material = this.material): void {

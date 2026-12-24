@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PETALS } from '../cocora/foliage';
 import type { Look } from './looks';
 import type { Plant } from './species';
 
@@ -15,13 +16,15 @@ export interface Impostors {
 }
 
 const SHEET = /* glsl */`
-uniform sampler2D map; uniform vec3 gain; uniform float cut, facts;
+uniform sampler2D map; uniform vec3 gain; uniform float cut, facts, petals;
 varying vec2 vUv; varying vec3 vN, vC, vP; varying float vSpray;
+vec3 flower(vec3 c) { return ${PETALS}; }
 void main() {
   vec4 c = texture2D(map, vUv);
   // Sprays seen edge-on dissolve, as they do on the tree itself.
   if (vSpray > .5) c.a *= smoothstep(.06, .34, abs(normalize(cross(dFdx(vP), dFdy(vP))).z));
   if (c.a < cut) discard;
+  if (petals > .5) c.rgb = flower(c.rgb);
   // Leaves are lit from outside the crown whichever face is seen.
   gl_FragColor = facts > .5 ? vec4(normalize(vN) * .5 + .5, 1.) : vec4(c.rgb * vC * gain, 1.);
 }`;
@@ -55,7 +58,7 @@ export function bakeImpostors(renderer: THREE.WebGLRenderer, looks: readonly Loo
       const material = new THREE.ShaderMaterial({
         side: THREE.DoubleSide, vertexColors: part.geometry.hasAttribute('color'), toneMapped: false,
         defines: part.geometry.hasAttribute('trait') ? { TRAIT: '' } : {},
-        uniforms: { map: { value: own.map }, gain: { value: (part.gain ?? own.color).clone().multiply(tone.setRGB(...card.tone)) }, cut: { value: own.alphaTest * 0.8 }, facts: { value: 0 }, foliage: { value: own.alphaTest > 0 ? 1 : 0 } },
+        uniforms: { map: { value: own.map }, gain: { value: (part.gain ?? own.color).clone().multiply(tone.setRGB(...card.tone)) }, cut: { value: own.alphaTest * 0.8 }, facts: { value: 0 }, petals: { value: part.petals ? 1 : 0 }, foliage: { value: own.alphaTest > 0 ? 1 : 0 } },
         vertexShader: /* glsl */`varying vec2 vUv; varying vec3 vN, vC, vP; varying float vSpray; uniform float foliage;
           #ifdef TRAIT
             attribute vec4 trait;

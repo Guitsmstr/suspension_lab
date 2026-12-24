@@ -139,7 +139,7 @@ export class GrassField {
       if (tufts) s.uniforms.tuftC = { value: cocoraTexture('tufts', true, false) };
       s.vertexShader = s.vertexShader
         .replace('#include <common>', `#include <common>\nattribute vec2 block, cell, blade, rib; uniform sampler2D gMap; uniform vec2 gCentre, gWheels[4]; uniform vec3 gFrom; uniform float gCell, gBlock, gReach, gWhole, gSize; varying vec3 vG, gShade; varying vec2 vCard;`)
-        .replace('#include <begin_vertex>', `${PLANT}${tufts ? TUFT : BLADE}
+        .replace('#include <begin_vertex>', `${PLANT}${(tufts ? tuft : blade)(this.reach.slopes === true)}
           ${this.reach.slopes ? SLOPE : ''}gShade = shadeAt(at); vG *= (gShade.y * .5 + .5) * (.35 + .65 * open);`)
         .replace('void main() {', `${HASH}${SHADE_GLSL}${PASTURE_GLSL}${MOOR_GLSL}\nvoid main() {`);
       s.fragmentShader = s.fragmentShader
@@ -173,13 +173,15 @@ export class GrassField {
   }
 }
 
-const SLOPE = /* glsl */`
-          vec2 aside = vec2(.75 / gSize, 0.), here = at / gSize + .5;
-          vec2 rise = vec2(texture2D(gMap, here - aside).x - texture2D(gMap, here + aside).x, texture2D(gMap, here - aside.yx).x - texture2D(gMap, here + aside.yx).x);
-          vNormal = normalMatrix * normalize(vec3(rise.x, 1.5, rise.y));
-          `;
+/** The ground falls by `rise` over 1.5 m: grass on a bank takes its light, hangs down it and covers it better. */
+const RISE = /* glsl */`
+  vec2 aside = vec2(.75 / gSize, 0.), here = at / gSize + .5;
+  vec2 rise = vec2(texture2D(gMap, here - aside).x - texture2D(gMap, here + aside).x, texture2D(gMap, here - aside.yx).x - texture2D(gMap, here + aside.yx).x), fall = rise / 1.5;
+  float grade = min(dot(fall, fall), 1.);`;
+const LEVEL = 'const vec2 fall = vec2(0.); const float grade = 0.;';
+const SLOPE = 'vNormal = normalMatrix * normalize(vec3(rise.x, 1.5, rise.y));';
 
-const BLADE = /* glsl */`
+const blade = (slopes: boolean): string => /* glsl */`
   float keep = step(h3, g.y) * smoothstep(R, R * .74, d + h1 * 2.);
   // Grazed turf with taller clumps the cattle leave standing.
   float clump = smoothstep(.45, .75, textureLod(airNoise, at * .062, 0.).b);
@@ -187,8 +189,10 @@ const BLADE = /* glsl */`
   // Far off the first blades of each plant stand for all of them.
   float share = min(1., gWhole / max(d, .01)), held = clamp((share * ${(1 + SOFT).toFixed(2)} - blade.y) / ${SOFT}, 0., 1.);
   if (keep * held <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  ${slopes ? RISE : LEVEL}
+  tall *= 1. + .3 * grade;
   float a = h3 * 6.283, c = cos(a), sn = sin(a);
-  vec3 transformed = vec3(mat2(c, sn, -sn, c) * (position.xz + rib * (held / share - 1.)) * (.8 + h1), 0.).xzy;
+  vec3 transformed = vec3(mat2(c, sn, -sn, c) * (position.xz + rib * (held / share * (1. + 1.1 * grade) - 1.)) * (.8 + h1), 0.).xzy;
   for (int i = 0; i < 4; i++) {
     vec2 off = at - gWheels[i]; float q = dot(off, off);
     push += off / sqrt(q + .01) * 3.2 * exp(-q * 5.5);
@@ -196,15 +200,17 @@ const BLADE = /* glsl */`
   float bend = blade.x * blade.x * tall;
   transformed.xz = (transformed.xz + push * bend * .85) * keep;
   transformed.y = position.y * tall * (1. - .28 * min(dot(push, push), 1.6) * blade.x) - .02;
+  transformed += vec3(fall.x, -grade, fall.y) * bend * .55;
   transformed += vec3(at.x, g.x, at.y);
   vG = mix(pastureTint(at), moorTint(at), moor) * mix(.34, 1.26, blade.x) * (.72 + .5 * cHash(id + blade.y * 9.)) * (1. + .34 * gust * blade.x);
   vG = mix(vG, vec3(.36, .29, .12), step(.80, cHash(id * 3.1 + blade.y * 5.)) * blade.x * .75);
   vCard = vec2(0.);`;
 
-const TUFT = /* glsl */`
+const tuft = (slopes: boolean): string => /* glsl */`
   float lump = textureLod(airNoise, at * .062, 0.).b;
   float keep = step(h3, g.y * (.30 + 1.1 * smoothstep(.35, .62, lump))) * smoothstep(R, R * .80, d + h1 * 6.) * smoothstep(gFrom.x, gFrom.y, d - h2 * 3.);
   if (keep <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  ${slopes ? RISE : ''}
   float wide = (.55 + .75 * h1) * keep, high = wide * (.30 + .16 * g.z * h2 + .14 * smoothstep(.5, .75, lump));
   vec2 eye = normalize(cameraPosition.xz - at);
   float turn = (h2 - .5) * 1.1, ct = cos(turn), st = sin(turn);

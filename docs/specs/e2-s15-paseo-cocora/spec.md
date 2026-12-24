@@ -35,6 +35,15 @@ A closed loop of 28 km (± 0.5), one direction suggested, in eight chapters. Eac
 - **R10** Assets added SHALL weigh 4 MB or less, CC0 or original, loaded only here. Other tracks SHALL NOT change.
 - **R11** Water sound, tyre effects, wind, mist and light of E2-S16 SHALL work along the whole loop.
 
+## Notes on the result (2026-12-23)
+
+The stakeholder has not reviewed the result yet. Measured on the development PC (Apple M4) with headless Chromium at 1440×900, pixel ratio 2, and its own 60 Hz clock, not on the player's screen.
+
+- **R4** `node scripts/drive-lap.mjs jimny` and `prado`: whole lap in 68 min 24 s and 68 min 11 s, no reset, no solid struck, none of 99 obstacles traps the car. Three obstacles stop the Jimny in 2H; it gets over them in 4H.
+- **R8** One lap at 60 km/h in Alta, in two rides, without a frame over 16.8 ms; 8 s at each of 12 places in Alta and Baja with the same result. The same while the head swings 140° to each side every two seconds in the moving cabin, in five chapters. At most 199 draw calls seen. Three rounds of the lap leave the same 213 geometries and 40 textures, with the heap at 147 MB.
+- **R10** 1.7 MB added, counting the baked land and the growth of the shared pasture pictures. **Deviation:** the Cocora trial shares those pictures and the grass, so its turf looks slightly fuller. Its land and physics are the same.
+- **Rests** Each of the 19 has a landmark, a tree in flower, cattle or water. Cattle graze 17 m or more from the trail and stand still.
+
 ## Out of scope
 
 Phone (suspended by the stakeholder 2026-12-23), weather and time of day, traffic, animals up close, scoring.

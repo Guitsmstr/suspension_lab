@@ -12,6 +12,7 @@ import './ui.test.ts';
 import './water.test.ts';
 import './solids.test.ts';
 import './flora.test.ts';
+import './landmarks.test.ts';
 import './drive.test.ts';
 import './driveWorld.test.ts';
 import './headLook.test.ts';

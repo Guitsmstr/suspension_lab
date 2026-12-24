@@ -63,10 +63,23 @@ const FACES = /* glsl */`
         if (face > .01) {
           float side = smoothstep(-.12, .12, abs(wn.x) - abs(wn.z) + (n1.r - .5) * .25), y = vW.y;
           vec3 ex = dFdx(vW), ey = dFdy(vW);
-          float rocky = smoothstep(.15, .6, w.w + w.z), scale = rocky > .5 ? .30 : .42;
-          int k = rocky > .5 ? ${ROCK} : ${CLAY};
-          vec4 texel = onFace(k, scale, side, ex, ey);
-          vec3 c = toneOf(texel, k); vec2 t = texel.zw * 2. - 1.;
+          // Rock comes out of the earth in lumps, first where it stands highest.
+          float bare = w.w + w.z, rocky = bare < .02 ? 0. : 1.;
+          if (rocky > 0. && bare < .98) {
+            vec4 lump = texture2D(airNoise, vec2(p.x + p.y, y * 1.3) * .13);
+            rocky = smoothstep(.38, .52, bare * .76 + (lump.r - .5) * .85 + (lump.b - .5) * .45 + (lump.a - .5) * .22 + .06);
+          }
+          vec3 c = vec3(0.); vec2 t = vec2(0.);
+          if (rocky < 1.) {
+            vec4 texel = onFace(${CLAY}, .42, side, ex, ey);
+            c = toneOf(texel, ${CLAY}); t = texel.zw * 2. - 1.;
+          }
+          if (rocky > 0.) {
+            vec4 texel = onFace(${ROCK}, .30, side, ex, ey);
+            vec3 r = toneOf(texel, ${ROCK});
+            rocky = smoothstep(.35, .65, rocky + (dot(r, vec3(.33)) - .22) * 1.2 * (1. - abs(rocky * 2. - 1.)));
+            c = mix(c, r, rocky); t = mix(t, texel.zw * 2. - 1., rocky);
+          }
           // Layers of the ground, nearly level and worn; rain has cut rills down through them.
           // Pictures are blended, not places: those lie far apart on a face that looks between the axes.
           vec4 bands = textureLod(airNoise, vec2(y * .055 + n0.r * .02, n0.g * .1), 2.5), rills = vec4(0.);

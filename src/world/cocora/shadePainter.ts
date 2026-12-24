@@ -56,12 +56,13 @@ export class ShadePainter {
     }
   }
 
-  /** Lands the shadow of a point `up` metres above (x, z) and softens it with height. */
+  /** Lands the shadow of a point `up` metres above (x, z) and softens it with height. Down a gorge it fades out before the reach of its square's neighbours. */
   private drop(x: number, z: number, up: number, radius: number, depth: number): void {
     const y = this.ground(x, z) + up, kx = SUN_WAY.x / SUN_WAY.y, kz = SUN_WAY.z / SUN_WAY.y;
     let fall = up;
     for (let i = 0; i < 5; i++) fall += (y - this.ground(x - kx * fall, z - kz * fall) - fall) * 0.7;
-    this.stamp(0, x - kx * fall, z - kz * fall, radius + 0.012 * up, depth);
+    const faint = Math.min(1, (LONGEST_SHADOW - Math.hypot(kx, kz) * fall) / 15);
+    if (faint > 0) this.stamp(0, x - kx * fall, z - kz * fall, radius + 0.012 * up, depth * faint);
   }
 
   /** Whether anything within `LONGEST_SHADOW` of the square can darken it. */

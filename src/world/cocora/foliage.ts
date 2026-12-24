@@ -21,10 +21,13 @@ export function leafLight(s: Parameters<THREE.Material['onBeforeCompile']>[0], t
         * (.085 + vec3(1.15, 1.1, .5) * (.10 * max(0., -dot(geometryNormal, directLight.direction)) + .42 * facing * facing * facing * facing));`);
 }
 
+/** What is left of the colour `c` of a leaf where petals take its place: its light and shade. */
+export const PETALS = 'vec3(.07 + 3.1 * dot(c, vec3(.30, .55, .15)))';
+
 /** Alpha-tested foliage that sways and lets some light through. */
-export function foliage(map: 'frond' | 'leaves', sway: number): THREE.MeshLambertMaterial {
-  const m = new THREE.MeshLambertMaterial({ map: cocoraTexture(map, true, false), side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true, vertexColors: true });
-  const relief = map === 'leaves' ? cocoraTexture('leaves_n', false, false) : null;
+export function foliage(map: 'frond' | 'leaves' | 'petals', sway: number): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ map: cocoraTexture(map === 'petals' ? 'leaves' : map, true, false), side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true, vertexColors: true });
+  const relief = map !== 'frond' ? cocoraTexture('leaves_n', false, false) : null;
   m.onBeforeCompile = (s) => {
     addAir(s);
     leafLight(s, 1);
@@ -38,11 +41,12 @@ export function foliage(map: 'frond' | 'leaves', sway: number): THREE.MeshLamber
       .replace('#include <common>', '#include <common>\nuniform sampler2D leafRelief;')
       // Keep the coverage of thin leaves when mips average their alpha.
       .replace('#include <map_fragment>', `#include <map_fragment>
+        ${map === 'petals' ? `vec3 c = diffuseColor.rgb; diffuseColor.rgb = ${PETALS};` : ''}
         vec2 tx = fwidth(vMapUv) * vec2(textureSize(map, 0)); diffuseColor.a *= 1. + .28 * max(0., log2(max(tx.x, tx.y)));
         // A card turned edge-on would show as a blade: let it dissolve.
         diffuseColor.a *= smoothstep(.06, .34, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))));`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        diffuseColor.rgb *= ${map === 'leaves' ? 'vec3(2.05, 1.82, 1.62)' : 'vec3(.86, .92, .86)'};`)
+        diffuseColor.rgb *= ${{ leaves: 'vec3(2.05, 1.82, 1.62)', frond: 'vec3(.86, .92, .86)', petals: '1.' }[map]};`)
       .replace('#include <normal_fragment_begin>', /* glsl */`
         vec3 normal = normalize(vNormal), nonPerturbedNormal = normal;
         ${relief ? `vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition); vec2 ux = dFdx(vMapUv), uy = dFdy(vMapUv);

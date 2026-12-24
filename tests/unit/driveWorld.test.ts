@@ -12,6 +12,7 @@ import { speciesIndex } from '../../src/world/drive/species';
 import { DriveTerrain } from '../../src/world/drive/terrain';
 import { COLUMNS, PIECE, PIECES, ROWS, SPREAD, buildPiece, pieceOrigin } from '../../src/world/drive/trailStrip';
 import { WORDS } from '../../src/world/drive/groundGrid';
+import { buildShade, SHADE_BLOCK, SHADE_TEXELS } from '../../src/world/drive/windowBlocks';
 import { SolidStore } from '../../src/world/solids';
 
 const at = { x: 0, y: 0, z: 0, yaw: 0, halfWidth: 0 }, hit = { s: 0, o: 0, distanceSq: 0, halfWidth: 0, span: 0 };
@@ -83,6 +84,24 @@ describe('cells', () => {
       }
     }
     assert.ok(seen > 5, `${seen} boulders`);
+  });
+});
+
+describe('still shade', () => {
+  it('goes on from one block to the next, also down a gorge where shadows are longest', () => {
+    const terrain = new DriveTerrain(), N = SHADE_TEXELS, left = new Uint8Array(N * N * 4), right = new Uint8Array(N * N * 4);
+    for (const s of [5000, 7500, 11500]) {
+      const { x, z } = drivePoint(s, 0, { x: 0, y: 0, z: 0, yaw: 0, halfWidth: 0 }), i = Math.floor(x / SHADE_BLOCK), j = Math.floor(z / SHADE_BLOCK);
+      buildShade(terrain, i, j, left);
+      buildShade(terrain, i + 1, j, right);
+      let across = 0, within = 0;
+      for (let k = 0; k < N; k++) {
+        const end = (k * N + N - 1) * 4;
+        across += Math.abs(left[end] - right[k * N * 4]);
+        within += Math.abs(left[end] - left[end - 4]);
+      }
+      assert.ok(across < 1.6 * within + 2 * N, `${s}: ${(across / N).toFixed(1)} against ${(within / N).toFixed(1)}`);
+    }
   });
 });
 
