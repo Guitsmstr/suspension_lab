@@ -10,7 +10,7 @@ import { SolidStore } from '../solids';
 import { AirView } from './airView';
 import { GPU } from './blockUpload';
 import { CARD_EYE, groveField, singleField, type CardField } from './cardsView';
-import { SIGHT } from './dissolve';
+import { clearSight } from './dissolve';
 import { FencesView } from './fencesView';
 import { DRIVE_GRASS } from './driveGrass';
 import { DriveSky } from './driveSky';
@@ -235,7 +235,7 @@ export class DriveWorld {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const y = this.terrain.heightAt(x, z);
-    SIGHT.value.set(x, y + 1, z).applyMatrix4(camera.matrixWorldInverse);
+    clearSight(camera, x, y + 1, z);
     this.arrange(dt, x, z);
     this.fences.update(dt, this.anchor);
     this.waves.animate(dt, wheels);
