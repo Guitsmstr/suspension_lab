@@ -285,4 +285,16 @@ The finished model became the fifth car (`prado`) on a direct order; no spec, de
 
 The stakeholder asked to look around inside the cabin to enjoy the landscape (E2-S20), by direct order and with the result awaiting their review. In a car with a cabin, dragging no longer jumps to the free camera: it turns the head, up to 150° to each side. The pointer stays free, because the HUD and the menus use it. The view returns to the road by itself only when the car drives and the mouse was let go for 2 s; standing still it stays, so one can contemplate.
 
-Three choices follow from that. The damping of pitch and roll belongs to the car's frame, so it feels the same whatever way one looks. The look into the bend fades out while looking aside. Privacy glass is drawn lighter from the seat (30 % instead of 80 %) than from outside: the outside value hides the simple parts, but from inside it would hide the landscape. The Jimny's cabin grows from 700 to 890 KB for the rear bench, side walls, tailgate and floor; its limit is now 900 KB.
+Three choices follow from that. The damping of pitch and roll belongs to the car's frame, so it feels the same whatever way one looks. The look into the bend fades out while looking aside. Privacy glass is drawn lighter from the seat (30 % instead of 80 %) than from outside: the outside value hides the simple parts, but from inside it would hide the landscape. The Jimny's cabin gets a rear bench, side walls, tailgate and floor; its limit rises from 700 to 900 KB.
+
+Inside both cabins the light from the surroundings keeps only a fifth of its colour. The meadow of Cocora turned the grey lining olive over half the picture once one could look up; in a real cabin that light bounces between grey surfaces first. Polished parts and mirrors keep the full colour, and the windows are untouched, so the cabin still belongs to its place.
+
+For the Prado's own cabin:
+
+- **One cabin class.** `CarCabin` loads, hides the plain shell, turns the wheel and frees the files; each car adds only its instruments (`JimnyControls`, `PradoControls`). A third cabin is a model and one small class.
+- **Trim.** Panama TX-H, with the Australian GXL where the catalogue shows a higher trim. Details and doubts are in the [spec](specs/e2-s20-prado-cabin/spec.md#trim-shown).
+- **Eye** at 0.395 m to the left and 1.52 m above the road (body frame 0.395, 0.812, −0.196): 11 cm further back and 4 cm lower than first proposed, where the seat and wheel of the photographs put the driver's head.
+- **Gear shown as D plus the number engaged**, or R. The game has no P nor N, so they never light up.
+- **Printed signs** travel as a list inside the model; the game paints them once on a sheet. No picture ships and the words stay sharp.
+- **Positions in 16 bits.** Each mesh is stored as fractions of its reach, less than 0.1 mm away from the original. It saves 14 %: 1.14 MB for the Prado and 767 KB for the Jimny.
+- **The simple interior of the body has its own material** (`InteriorTrim`), so it can hide from the seat. The outside look is unchanged.

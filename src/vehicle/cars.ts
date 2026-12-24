@@ -1291,7 +1291,7 @@ export const CARS: Record<CarId, CarSpec> = {
     chassisContacts: PRADO_CONTACTS,
     hoodY: 0.86,
     framing: { hoodZ: 0.72, chaseBack: 0.9, chaseUp: 0.35, showcase: 7.9 },
-    driverEye: null,
+    driverEye: [0.395, 0.812, -0.196], // 1.52 m above the road, over the left seat (E2-S20)
     preset: {
       // Ride ≈ 1.3 / 1.45 Hz; rates at the spring (front motion ratio 0.7)
       fSpring: 75,

@@ -20,10 +20,10 @@ const RETURN_SPEED = 8 / 3.6;
 const RETURN_AFTER = 2;
 /** The eye sits this far ahead of the neck and above it [m]. */
 const NECK = { ahead: 0.075, above: 0.05 };
-/** Looking over the shoulder the body leans towards that window [m], between these angles. */
-const LEAN = 0.12;
-const LEAN_FROM = 65 * DEG;
-const LEAN_FULL = 135 * DEG;
+/** Looking over the shoulder the body leans towards that window and past its pillar [m], between these angles. */
+const LEAN = { aside: 0.12, ahead: 0.15 };
+const LEAN_FROM = 60 * DEG;
+const LEAN_FULL = 125 * DEG;
 /** Looking aside ends the look into the bend and levels the gaze, which rests on the bonnet when driving. */
 const AWAY = 25 * DEG;
 /** Lens [deg of height] and what one pixel of the wheel changes. */
@@ -96,8 +96,9 @@ export class HeadLook {
     this.euler.set(-this.pitch, this.yaw, 0);
     this.shift.set(0, NECK.above, NECK.ahead).applyEuler(this.euler);
     this.shift.y -= NECK.above;
-    this.shift.z -= NECK.ahead;
-    this.shift.x += Math.sign(this.yaw) * LEAN * THREE.MathUtils.smoothstep(Math.abs(this.yaw), LEAN_FROM, LEAN_FULL);
+    const lean = THREE.MathUtils.smoothstep(Math.abs(this.yaw), LEAN_FROM, LEAN_FULL);
+    this.shift.x += Math.sign(this.yaw) * LEAN.aside * lean;
+    this.shift.z += LEAN.ahead * lean - NECK.ahead;
   }
 }
 

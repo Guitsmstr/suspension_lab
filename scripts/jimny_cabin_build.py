@@ -35,7 +35,7 @@ import cabin_kit as kit  # noqa: E402
 import jimny_build as jb  # noqa: E402
 from cabin_kit import (  # noqa: E402
     beam, empty, finish, hang, join, land_behind, lathe, mirrored, rbox, rect, reflection, slab, slab_side, smooth, strip)
-from jimny_build import Part, Z, box, prism_x, revolve_y, round_poly, tube, x_side, y_ws  # noqa: E402
+from jimny_build import Part, Z, box, revolve_y, round_poly, tube, x_side, y_ws  # noqa: E402
 
 OUT = ROOT / "public" / "assets" / "cars" / "jimny_cabin.glb"
 SEAT_X = 0.335  # the driver's centre line
@@ -49,7 +49,7 @@ jb.MATERIAL_SPECS.update({
     "Gloss": ((0x0B, 0x0C, 0x0D), 0.16, 0.0, 0.0),
     "Leather": ((0x27, 0x26, 0x25), 0.55, 0.0, 0.0),
     "Cloth": ((0x2E, 0x2F, 0x31), 0.95, 0.0, 0.0),
-    "Lining": ((0x9E, 0x95, 0x98), 0.92, 0.0, 0.0),
+    "Lining": ((0xB6, 0xB3, 0xB4), 0.92, 0.0, 0.0),
     "Metal": ((0xB4, 0xB2, 0xAC), 0.32, 0.85, 0.0),
     "Mirror": ((0xA8, 0xAC, 0xAE), 0.03, 1.0, 0.0),
     "Hazard": ((0xB5, 0x1D, 0x22), 0.45, 0.0, 0.0),
