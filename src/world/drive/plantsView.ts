@@ -253,6 +253,8 @@ export class PlantsView {
 
   /** Frees the shapes; plants and solids stay. */
   dispose(): void {
+    // The pictures for the cards were taken from these, which are never drawn here.
+    for (const { parts } of this.looks) for (const { geometry } of parts) geometry.dispose();
     for (const { mesh } of this.all) {
       mesh.dispose();
       mesh.geometry.dispose();
