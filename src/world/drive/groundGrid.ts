@@ -11,12 +11,12 @@ import { SHOULDER, type DriveTerrain } from './terrain';
  * exactly as the next level begins: no cracks and no jumps.
  */
 
-export const QUADS = 32, SIDE = QUADS + 1;
+export const QUADS = 24, SIDE = QUADS + 1;
 /** Cell of the finest level [m] and number of levels; the last one covers all the land. */
-export const FINEST = 0.25, LEVELS = 9;
+export const FINEST = 1 / 3, LEVELS = 9;
 /** Share of its range where a level starts to slide into the next one, and where it has arrived. */
 export const SLIDE = [0.74, 0.985] as const;
-/** Range of a level in tiles of its own size, and how much sooner its tiles are fetched. */
+/** Range of a level in tiles of its own size, and how much sooner its tiles are fetched. Below 2.83 the finer levels would not fit inside the coarser ones, and vanish. */
 const REACH = 3, SPARE = 0.75;
 /** Tiles of each level kept in memory, per side: a tile's place is its index modulo this. */
 export const KEPT = 10;
