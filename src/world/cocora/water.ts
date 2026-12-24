@@ -61,9 +61,9 @@ export interface Wakes {
  *
  * With `ends`, the mesh has no normals of its own and gives way to another one
  * over that distance from the eye [m]: 'near' fades out over it, 'far' fades in.
- * Between `banks` it mirrors them, and the sky only from above; `wakes` are the marks of wheels.
+ * Up to the first height of `banks` a mirrored ray meets the land around the water, from the second on the sky; `wakes` are the marks of wheels.
  */
-export function waterMaterial(ends?: { readonly part: 'near' | 'far'; readonly from: number; readonly to: number; readonly banks?: boolean; readonly wakes?: Wakes }): THREE.MeshStandardMaterial {
+export function waterMaterial(ends?: { readonly part: 'near' | 'far'; readonly from: number; readonly to: number; readonly banks?: readonly [number, number]; readonly wakes?: Wakes }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: 0x143a2a, roughness: 0.09, metalness: 0, transparent: true, depthWrite: false });
   m.name = 'cocora-water';
   if (ends) m.customProgramCacheKey = () => `cocora-water-${ends.part}-${ends.from}-${ends.banks}-${!!ends.wakes}`;
@@ -125,7 +125,7 @@ export function waterMaterial(ends?: { readonly part: 'near' | 'far'; readonly f
         normal = normalize((viewMatrix * vec4(normalize(still - vec3(tilt.x, 0., tilt.y)), 0.)).xyz);`)
       .replace('#include <lights_fragment_end>', /* glsl */`#include <lights_fragment_end>
         ${ends?.banks ? `vec3 mirrored = transformNormalByInverseViewMatrix(reflect(-normalize(vViewPosition), normal), viewMatrix);
-        reflectedLight.indirectSpecular *= mix(vec3(.10, .13, .07), vec3(1.), smoothstep(.16, .62, mirrored.y + (broad.a - .5) * .25));` : ''}`)
+        reflectedLight.indirectSpecular *= mix(vec3(.10, .13, .07), vec3(1.), smoothstep(${ends.banks[0].toFixed(2)}, ${ends.banks[1].toFixed(2)}, mirrored.y + (broad.a - .5) * .25));` : ''}`)
       .replace('#include <opaque_fragment>', /* glsl */`
         // Clear at the bank, tinted with depth; reflections and foam stay opaque.
         float absorb = 1. - exp(-depth * 3.7);

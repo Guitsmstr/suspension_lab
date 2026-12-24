@@ -63,14 +63,14 @@ function castersOf(terrain: DriveTerrain, i: number, j: number): readonly Occlud
 /** Shadow casters in the cell at (x, z). */
 export const castersNear = (terrain: DriveTerrain, x: number, z: number): readonly Occluder[] => castersOf(terrain, Math.floor(x / CELL), Math.floor(z / CELL));
 
-/** Hills under the shadows of a block, on a grid of this step around it [m]. */
+/** Hills under the shadows of a block, on a grid of this step that all blocks share: a shadow then falls in the same place for each [m]. */
 const HILL_STEP = 3, HILL_MARGIN = LONGEST_SHADOW + 9;
-const HILLS = Math.ceil((SHADE_BLOCK + 2 * HILL_MARGIN) / HILL_STEP) + 1;
+const HILLS = Math.ceil((SHADE_BLOCK + 2 * HILL_MARGIN) / HILL_STEP) + 2;
 const hills = new Float64Array(HILLS * HILLS);
 
 /** Sun and sky that reach the ground of a block past everything that stands around it. */
 export function buildShade(terrain: DriveTerrain, bx: number, bz: number, out: Uint8Array): void {
-  const x0 = bx * SHADE_BLOCK, z0 = bz * SHADE_BLOCK, hx = x0 - HILL_MARGIN, hz = z0 - HILL_MARGIN;
+  const x0 = bx * SHADE_BLOCK, z0 = bz * SHADE_BLOCK, hx = Math.floor((x0 - HILL_MARGIN) / HILL_STEP) * HILL_STEP, hz = Math.floor((z0 - HILL_MARGIN) / HILL_STEP) * HILL_STEP;
   for (let j = 0, k = 0; j < HILLS; j++) for (let i = 0; i < HILLS; i++) hills[k++] = hillHeight(hx + i * HILL_STEP, hz + j * HILL_STEP);
   const ground = (x: number, z: number): number => {
     const u = (x - hx) / HILL_STEP, v = (z - hz) / HILL_STEP, i = Math.floor(u), j = Math.floor(v);

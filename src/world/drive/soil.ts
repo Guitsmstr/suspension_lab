@@ -6,7 +6,7 @@ import { newHit } from './curve';
 import { featureSoil, featureTracks, type FeatureSoil } from './features';
 import { biomeAt } from './land';
 import { DRIVE_LENGTH, trailHalfWidth, trailIndex, wrapDistance, WIDEST_HALF } from './route';
-import { fallRock, soaked, stonesAt } from './water';
+import { fallRock, pondBed, soaked, stonesAt } from './water';
 
 /**
  * What covers the ground of the drive: one mix for the ground that is seen,
@@ -66,6 +66,13 @@ export function landSoil(x: number, z: number, b: Readonly<Biome>, out: DriveSoi
   out.wet = Math.min(1, (b.stones > 0 ? soaked(x, z) : 0) + 0.34 * b.wet * (1 - b.stones) + 0.2 * b.stones * smooth((valueNoise(x * 0.8, z * 0.8) - 0.4) * 3));
   out.forest = b.forest;
   out.moor = b.moor;
+  const bed = pondBed(x, z);
+  if (bed > 0) {
+    out.clay *= 1 - bed;
+    out.stones *= 1 - bed;
+    out.pebbles = Math.max(out.pebbles, bed);
+    out.wet = Math.max(out.wet, bed);
+  }
 }
 
 const biome: Biome = { pasture: 0, palms: 0, forest: 0, moor: 0, stones: 0, rock: 0, wet: 0, floor: 0, mist: 0 };

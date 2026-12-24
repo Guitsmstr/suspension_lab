@@ -61,6 +61,15 @@ export function pondShore(p: Pond, x: number, z: number): number {
   return Math.sqrt(dx * dx + dz * dz) - p.radius * (0.72 + 0.56 * valueNoise(x / 19 + p.x, z / 19));
 }
 
+/** Bed of a pond [0, 1], bare from just above its water line. */
+export function pondBed(x: number, z: number): number {
+  for (let i = 0; i < ponds.length; i++) {
+    const p = ponds[i], far = p.radius * 1.3;
+    if (Math.abs(x - p.x) < far && Math.abs(z - p.z) < far) return smooth((-pondShore(p, x, z) / (p.radius * 0.6) - 0.10) / 0.12);
+  }
+  return 0;
+}
+
 /** How far the shore draws back at a place [0, 1]: there the shallows run dry between the stones. */
 export const shallows = (x: number, z: number): number => 0.7 * valueNoise(x * 0.31 + 5, z * 0.31) + 0.3 * valueNoise(x * 1.1, z * 1.1 + 8);
 
