@@ -449,6 +449,8 @@ export interface CarSpec {
   chassisContacts: Array<[number, number, number]>;
   /** Altura del ojo del conductor para la cámara del capó [m, frame cuerpo]. */
   hoodY: number;
+  /** Driver's eye [m, body frame] of a car with a modelled cabin; null: the view on board is the bonnet's. */
+  driverEye: readonly [number, number, number] | null;
   /** Preset de parámetros que se aplica al elegir el coche. */
   preset: Record<string, number>;
   suspension: CarSuspensionData;
@@ -766,6 +768,7 @@ export const CARS: Record<CarId, CarSpec> = {
     outline: { halfWidth: 0.93, front: 2.42, rear: -2.38, bottom: -0.36, top: 0.94 },
     chassisContacts: SPORT_CONTACTS,
     hoodY: 1.05,
+    driverEye: null,
     preset: {
       fSpring: 40,
       fBump: 3600,
@@ -845,6 +848,7 @@ export const CARS: Record<CarId, CarSpec> = {
     outline: { halfWidth: 1.02, front: 2.14, rear: -2.24, bottom: -0.45, top: 1.1 },
     chassisContacts: OFFROAD_CONTACTS,
     hoodY: 1.45,
+    driverEye: null,
     preset: {
       fSpring: 24,
       fBump: 2800,
@@ -922,6 +926,7 @@ export const CARS: Record<CarId, CarSpec> = {
     outline: { halfWidth: 0.79, front: 1.65, rear: -2.08, bottom: -0.37, top: 0.92 },
     chassisContacts: KWID_CONTACTS,
     hoodY: 1.17,
+    driverEye: null,
     preset: {
       // Ride 1.31 / 1.50 Hz, ζ ≈ 0.35 bump / 0.55 rebound, roll ≈ 5.3°/g (design §4.4)
       fSpring: 17.5,
@@ -1010,6 +1015,7 @@ export const CARS: Record<CarId, CarSpec> = {
     outline: { halfWidth: 0.82, front: 1.61, rear: -1.9, bottom: -0.34, top: 1.07 },
     chassisContacts: JIMNY_CONTACTS,
     hoodY: 1.4,
+    driverEye: [0.335, 0.81, -0.46], // 1.46 m above the ground, over the left seat (E2-S18)
     preset: {
       // Ride ≈ 1.42 / 1.50 Hz with the coil on the axle (design §3.8)
       fSpring: 20,

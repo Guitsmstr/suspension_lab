@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { groundMaterial, type GroundBody } from '../cocora/groundMaterial';
 import type { ShadeWindow } from '../cocora/shade';
+import { BlockUpload } from './blockUpload';
 import { WORDS } from './groundGrid';
 import { UNPACK_GLSL, WOODS_GLSL, refresh } from './groundView';
 import type { JobOwner, JobPool } from './jobPool';
@@ -82,6 +83,7 @@ export class TrailView implements JobOwner {
   private readonly pieces: THREE.DataArrayTexture;
   private readonly ground = mapTexture();
   private readonly cover = mapTexture();
+  private readonly uploads = [this.ground, this.cover].map((map) => new BlockUpload(map, MAP_ACROSS, MAP_ALONG));
   /** Ends of the strip before and beyond the car [m]. */
   private readonly ends = { value: new THREE.Vector2() };
   private readonly lapEye = { value: new THREE.Vector3(0, DRIVE_LENGTH, 0) };
@@ -151,10 +153,9 @@ export class TrailView implements JobOwner {
     this.pieces.addLayerUpdate(slot);
     this.pieces.needsUpdate = true;
     [this.ground, this.cover].forEach((texture, k) => {
-      const from = slot * MAP_ALONG * MAP_ACROSS * 4;
-      (texture.image.data as Uint8Array).set(new Uint8Array(buffers[k + 1]), from);
-      for (let row = 0; row < MAP_ALONG; row++) texture.addUpdateRange(from + row * MAP_ACROSS * 4, MAP_ACROSS * 4);
-      texture.needsUpdate = true;
+      const map = new Uint8Array(buffers[k + 1]);
+      (texture.image.data as Uint8Array).set(map, slot * MAP_ALONG * MAP_ACROSS * 4);
+      this.uploads[k].put(map, 0, slot * MAP_ALONG);
     });
   }
 

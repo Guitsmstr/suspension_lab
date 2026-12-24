@@ -83,6 +83,8 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 - [ ] **E2-S17 · Solid scenery in Cocora** · `in progress` (implemented 2026-12-23, pending stakeholder review)
   - Trunks, palms, boulders, shrubs and fence posts collide (D56). Artifacts: `docs/specs/e2-s17-solid-scenery/`.
 
+- [ ] **E2-S18 · Jimny driver's view** · `in progress` (implemented 2026-12-23 by direct order, pending stakeholder review)
+  - Cabin model with live wheel, dials and levers in place of «Capó» for the Jimny. Spec: `docs/specs/e2-s18-jimny-cabin/spec.md`. ADR D58.
 - [ ] **E2-S19 · White Land Cruiser Prado 250 visual asset** · `in progress` (ordered directly 2026-12-23, result pending stakeholder review)
   - Model and comparison pictures only; no driving integration (D59). [Spec](specs/e2-s19-prado/spec.md) and [reference survey](specs/e2-s19-prado/research.md) on `feat/e2-s19-prado`.
 
