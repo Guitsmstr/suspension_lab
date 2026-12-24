@@ -4,9 +4,8 @@ import * as THREE from 'three';
  * One shape for every distance. A plant keeps all its leaves close by; further
  * off they narrow away one by one while the others widen, so it never changes
  * into another shape. Each leaf has a rank in (0, 1): the lowest stay longest,
- * and rank 0 is wood or a dense core that never goes. Triangles lie in order of
- * rank, so far plants are the first part of the same index. Beyond a distance
- * the same vertices are joined by fewer triangles: about a pixel moves.
+ * and rank 0 is wood or a dense core that never goes. Beyond a distance the
+ * same vertices are joined by fewer triangles: about a pixel moves.
  */
 
 /** Range of ranks that are part way gone at any distance. */
@@ -24,25 +23,28 @@ export const THIN_GLSL = /* glsl */`
 /** Any run of leaves in the order they grow loses them evenly; the step keeps clear of the golden turn between leaves, or one side would go first. */
 export const rankOf = (leaf: number): number => 0.004 + 0.992 * ((leaf * 0.5698402910) % 1);
 
-/** One part of the index of a plant: where it starts, and the rank of each triangle. */
-interface Run { readonly start: number; readonly ranks: readonly number[] }
-export interface Runs { readonly fine: Run; readonly coarse: Run; /** What throws a shadow: start and count. */ readonly shade: readonly [number, number] }
+/** Triangles of a plant, three numbers each, and the rank of each triangle. */
+interface Run { readonly index: readonly number[]; readonly ranks: readonly number[] }
+export interface Runs { readonly fine: Run; readonly coarse: Run; /** What throws a shadow: wood and every other leaf, coarsely. */ readonly shade: Run }
 export const runsOf = (g: THREE.BufferGeometry): Runs | undefined => g.userData.runs as Runs | undefined;
 
 /**
- * Puts the triangles in order. Behind them lie those for the shadow pass, which
- * needs only wood and every other leaf, coarsely, and then all the coarse ones.
+ * Puts the wood first and then the leaves, from the outside of the crown to
+ * its middle: what is drawn first hides the rest, which then costs little. A
+ * leaf stays in one piece, or its corners would be worked out more than once.
  */
-export function orderByRank(g: THREE.BufferGeometry, fine: readonly number[], coarse: readonly number[], rank: (vertex: number) => number, casts: (vertex: number) => boolean): THREE.BufferGeometry {
-  const sorted = (index: readonly number[]): number[] => Array.from({ length: index.length / 3 }, (_, t) => t).sort((a, b) => rank(index[a * 3]) - rank(index[b * 3]) || a - b);
-  const corners = (index: readonly number[], list: readonly number[]): number[] => list.flatMap((t) => [index[t * 3], index[t * 3 + 1], index[t * 3 + 2]]);
-  const near = sorted(fine), far = sorted(coarse), shade = far.filter((t) => casts(coarse[t * 3]) && rank(coarse[t * 3]) < 0.5);
-  g.setIndex([...corners(fine, near), ...corners(coarse, shade), ...corners(coarse, far)]);
-  g.setDrawRange(0, near.length * 3);
-  const runs: Runs = {
-    fine: { start: 0, ranks: near.map((t) => rank(fine[t * 3])) }, shade: [near.length * 3, shade.length * 3],
-    coarse: { start: (near.length + shade.length) * 3, ranks: far.map((t) => rank(coarse[t * 3])) },
+export function inOrder(g: THREE.BufferGeometry, fine: readonly number[], coarse: readonly number[], rank: (vertex: number) => number, casts: (vertex: number) => boolean): THREE.BufferGeometry {
+  g.computeBoundingBox();
+  const pos = g.getAttribute('position'), box = g.boundingBox!, middle = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).max(new THREE.Vector3(0.01, 0.01, 0.01)), p = new THREE.Vector3();
+  const leaf = pieces(fine, pos.count), most = new Float64Array(pos.count);
+  for (let v = 0; v < pos.count; v++) most[leaf(v)] = Math.max(most[leaf(v)], p.fromBufferAttribute(pos, v).sub(middle).divide(size).length());
+  const out = (v: number): number => rank(v) === 0 ? Infinity : most[leaf(v)];
+  const run = (index: readonly number[], keep: (vertex: number) => boolean): Run => {
+    const list = Array.from({ length: index.length / 3 }, (_, t) => t * 3).filter((t) => keep(index[t])).sort((a, b) => out(index[b]) - out(index[a]) || a - b);
+    return { index: list.flatMap((t) => [index[t], index[t + 1], index[t + 2]]), ranks: list.map((t) => rank(index[t])) };
   };
+  const runs: Runs = { fine: run(fine, () => true), coarse: run(coarse, () => true), shade: run(coarse, (v) => casts(v) && rank(v) < 0.5) };
+  g.setIndex([...runs.fine.index]);
   g.userData.runs = runs;
   return g;
 }
@@ -73,7 +75,7 @@ export function coarsened(g: THREE.BufferGeometry, cell: number): THREE.BufferGe
     const [a, b, c] = [near[index[t]], near[index[t + 1]], near[index[t + 2]]];
     if (a !== b && b !== c && c !== a) coarse.push(a, b, c);
   }
-  return orderByRank(g.clone(), index, coarse, () => 0, () => true);
+  return inOrder(g.clone(), index, coarse, () => 0, () => true);
 }
 
 /**
@@ -101,18 +103,19 @@ export function thinned(g: THREE.BufferGeometry, fixed: number, rows = 0): THREE
   }
   g.setAttribute('thin', new THREE.BufferAttribute(thin, 4));
   const casting = new Set(index.slice(0, g.userData.shadowCount as number | undefined));
-  return orderByRank(g, index, index, (v) => thin[v * 4 + 3], (v) => casting.has(v));
+  return inOrder(g, index, index, (v) => thin[v * 4 + 3], (v) => casting.has(v));
 }
 
-/** The shape as it is sent from `away` metres on: the same vertices, without the triangles of leaves that are gone. */
+/** The shape as it is sent from `away` metres on: the same vertices, without the triangles of leaves that are gone; none go when `whole` is zero. Behind them lie those for the shadow pass, from `shade` on. */
 export function fromAfar(g: THREE.BufferGeometry, away: number, whole: number, coarse: number): THREE.BufferGeometry {
   const far = new THREE.BufferGeometry().setIndex(g.index), runs = runsOf(g);
   for (const [name, attribute] of Object.entries(g.attributes)) far.setAttribute(name, attribute);
   far.boundingSphere = g.boundingSphere;
-  far.userData = g.userData;
   if (runs) {
-    const { start, ranks } = away < coarse ? runs.fine : runs.coarse, gone = ranks.findIndex((r) => r >= kept(away, whole) * (1 + SOFT));
-    far.setDrawRange(start, (gone < 0 ? ranks.length : gone) * 3);
+    const { index, ranks } = away < coarse ? runs.fine : runs.coarse, most = whole ? kept(away, whole) * (1 + SOFT) : Infinity, sent = index.filter((_, k) => ranks[Math.floor(k / 3)] < most);
+    far.setIndex([...sent, ...runs.shade.index]);
+    far.setDrawRange(0, sent.length);
+    far.userData.shade = [sent.length, runs.shade.index.length];
   }
   return far;
 }

@@ -136,7 +136,8 @@ describe('plants around a moving car', () => {
       for (let k = 0; k < n; k++) { plants.stream(at.x, at.z); plants.update(at.x, at.z, frustum); }
       return (process.memoryUsage().heapUsed - from) / n;
     };
-    frames(300);
+    // Until the compiler, at work on another thread, is done with this loop, its numbers live on the heap.
+    frames(2500);
     // The middle one of several: a collection may fall into any of them.
     const each = Array.from({ length: 9 }, () => frames(60)).sort((a, b) => a - b)[4];
     assert.ok(Math.abs(each) < 400, `${each.toFixed(0)} bytes a frame`);

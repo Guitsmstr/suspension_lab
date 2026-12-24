@@ -66,6 +66,16 @@ export const STILL_GLSL = /* glsl */`
   float unshaded = gShade.z * mix(1., gShade.x, still);
   reflectedLight.directDiffuse *= unshaded; reflectedLight.directSpecular *= unshaded; directLight.color *= unshaded;`;
 
+/** Live shadows read once instead of five times, for leaves and blades: they break up its edge anyway. */
+export const SHADOW_ONCE_GLSL = /* glsl */`#include <shadowmap_pars_fragment>
+#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+float shadowOnce(sampler2DShadow map, vec2 size, float share, float bias, float radius, vec4 at) {
+  vec2 rim = abs(at.xy - .5);
+  return max(rim.x, rim.y) > .5 || at.z > 1. ? 1. : mix(1., texture(map, vec3(at.xy, at.z + bias)), share);
+}
+#define getShadow shadowOnce
+#endif`;
+
 /** GLSL lookup: x = sun past the props, y = open sky, z = sun past the ridges. */
 export const SHADE_GLSL = /* glsl */`
 uniform sampler2D shadeMap; uniform vec4 shadeFrame; uniform float shadeSpan; uniform vec2 shadeEdge;

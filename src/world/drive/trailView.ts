@@ -4,11 +4,11 @@ import type { ShadeWindow } from '../cocora/shade';
 import { refresh } from '../refresh';
 import { DRAWN } from './drawOrder';
 import { BlockUpload } from './blockUpload';
-import { WORDS } from './groundGrid';
+import { VERGE, WORDS } from './groundGrid';
 import { FINE, UNPACK_GLSL, WOODS_GLSL } from './groundView';
 import type { JobOwner, JobPool } from './jobPool';
 import type { Job } from './jobs';
-import { DRIVE_LENGTH } from './route';
+import { DRIVE_LENGTH, trail, trailHalfWidth } from './route';
 import {
   COLUMNS, LENGTHS, LENGTH_ROWS, MAP_ACROSS, MAP_ALONG, MAP_WIDTH, PIECE, PIECES, RIBBON, RIBBON_WORDS, RING, ROWS, SPREAD, lengthOrigin, pieceOrigin,
 } from './trailStrip';
@@ -16,7 +16,7 @@ import {
 /** Pieces kept behind the car; the rest of the ring lies ahead. */
 const BEHIND = 6;
 /** The strip is drawn in full to this distance and has halved its rows and columns a little further [m]. */
-const FULL = [14, 22] as const;
+const FULL = [8, 14] as const;
 /** The far end of the strip dissolves into the ribbon over this length [m]. */
 const DISSOLVE = 22;
 
@@ -207,10 +207,12 @@ export class TrailView implements JobOwner {
     const counts = [0, 0];
     for (let k = first; k <= last; k++) {
       const piece = (here + k + PIECES) % PIECES, start = k * PIECE - into, fine = start < FULL[1] && start + PIECE > -FULL[1] ? 0 : 1;
-      pieceOrigin(piece, origin);
       const slot = piece % RING;
-      SPHERE.center.set(origin.x, this.heights[slot * (ROWS + 1) * (COLUMNS + 1) * WORDS + 1], origin.z);
+      trail.point((piece + 0.5) * PIECE, 0, middle);
+      SPHERE.center.set(middle.x, this.heights[(slot * (ROWS + 1) * (COLUMNS + 1) + MIDDLE) * WORDS + 1], middle.z);
+      SPHERE.radius = Math.hypot(PIECE / 2, trailHalfWidth(piece * PIECE) + VERGE) + 0.8;
       if (!frustum.intersectsSphere(SPHERE)) continue;
+      pieceOrigin(piece, origin);
       this.strips[fine].piece.setXYZW(counts[fine]++, origin.x - anchor.x, origin.z - anchor.z, start, slot);
     }
     this.strips.forEach(({ mesh, piece }, i) => {
@@ -233,8 +235,9 @@ export class TrailView implements JobOwner {
   }
 }
 
-/** Bounds of a piece around its origin. */
-const SPHERE = new THREE.Sphere(undefined, 13);
+/** Bounds of a piece around the middle of the trail in it, and the vertex there. */
+const SPHERE = new THREE.Sphere(), MIDDLE = (ROWS / 2) * (COLUMNS + 1) + COLUMNS / 2;
+const middle = { x: 0, z: 0, yaw: 0 };
 
 function mapTexture(): THREE.DataTexture {
   const texture = new THREE.DataTexture(new Uint8Array(RING * MAP_ALONG * MAP_ACROSS * 4), MAP_ACROSS, RING * MAP_ALONG);

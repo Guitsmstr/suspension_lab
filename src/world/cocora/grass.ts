@@ -5,7 +5,7 @@ import { refresh } from '../refresh';
 import { WIND, addAir } from './air';
 import { leafLight } from './foliage';
 import { MOOR_GLSL, PASTURE_GLSL } from './groundMaterial';
-import { SHADE_GLSL, STILL_GLSL, type ShadeWindow } from './shade';
+import { SHADE_GLSL, SHADOW_ONCE_GLSL, STILL_GLSL, type ShadeWindow } from './shade';
 import { COCORA_BOUND, approachDistance, forestAt, smooth, streamDistance, STREAM_X, valueNoise } from './route';
 import { shoreReach } from './stream';
 import type { CocoraTerrain } from './terrain';
@@ -133,6 +133,7 @@ export class GrassField {
     material.onBeforeCompile = (s) => {
       addAir(s);
       s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>${STILL_GLSL}`);
+      if (this.reach.slopes) s.fragmentShader = s.fragmentShader.replace('#include <shadowmap_pars_fragment>', SHADOW_ONCE_GLSL);
       leafLight(s, tufts ? 0.35 : 0.8);
       Object.assign(s.uniforms, this.shade, { gMap: { value: this.map.texture }, gSize: { value: this.map.size }, gCentre: this.centre, gWheels: this.wheels, gCell: { value: cell }, gBlock: { value: block }, gReach: { value: reach }, gWhole: { value: whole }, gFrom: { value: new THREE.Vector3(...this.reach.from, this.reach.gain) } });
       if (tufts) s.uniforms.tuftC = { value: cocoraTexture('tufts', true, false) };
