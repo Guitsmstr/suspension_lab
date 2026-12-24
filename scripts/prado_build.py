@@ -917,7 +917,7 @@ def build_greenhouse():
     for ln in ([(2.657, 1.226), (2.717, 1.7205)], [(3.623, 1.322), (3.545, 1.729)]):
         under(green_srf, np.linspace(ln[0], ln[1], 6), 0.02, 0.009)
     under(green_srf, smooth([(1.63, 1.209), (2.1, 1.218), (2.65, 1.2275)], .2), 0.02, 0.012)
-    under(green_srf, belt, 0.02, 0.012)
+    under(green_srf, np.concatenate([belt, [(3.66, 1.3245)]]), 0.022, 0.012)
     # Windscreen pillar, painted, and the dark joint under the roof
     loop = np.array([(1.529, 1.2145), (1.622, 1.2145), (1.70, 1.300), (1.78, 1.391), (1.875, 1.508), (1.970, 1.6185),
                      (1.880, 1.6185), (1.80, 1.532), (1.70, 1.419), (1.60, 1.303)])
@@ -1007,7 +1007,7 @@ def build_joints():
 
 def build_seams():
     """Dark backing where paint meets cladding, glass and lamps."""
-    for ln in ([(0.300, 0.732), (0.440, 0.734)], [(1.495, SILL_Z), (3.245, SILL_Z)], [(4.290, 0.832), (4.450, 0.832), (4.615, 0.834)]):
+    for ln in ([(0.300, 0.732), (0.440, 0.734)], [(1.495, SILL_Z), (3.245, SILL_Z)], [(4.290, 0.832), (4.450, 0.832), (4.634, 0.834)]):
         under(side_srf, refine_line(ln, 0.10), 0.036, 0.010)
     under(side_srf, refine_line([(4.624, 0.84), (4.624, 1.125), (4.70, 1.205)], 0.10), 0.036, 0.012)
     under(green_srf, refine_line([(1.626, 1.212), (1.70, 1.2965), (1.783, 1.3905), (1.8775, 1.5075), (1.9735, 1.619)], 0.10), 0.034, 0.013)
@@ -1026,6 +1026,7 @@ def build_seams():
     loft("Under", [np.stack([x, np.full(7, 4.72), z], 1), gate_all(np.stack([x, z], 1)) - [0, 0.006, 0]], 60, True, out=LEFT)
     q = quarter_loop()
     under(green_srf, q[(q[:, 0] > 4.15)], 0.030, 0.014)
+    under(back_srf, np.stack([np.linspace(0.0, 0.638, 6), np.full(6, 1.2905)], 1), 0.030, 0.012, out=BACK)
     # Upper corner beside the tailgate glass
     loft("Under", [[(0.50, 4.600, z), (0.585, 4.580, z), (0.620, 4.576, z)] for z in (1.63, 1.705)], 60, True, out=(0.5, 1, 0))
     # Behind the shut line between bonnet, lamp and wing, seen from the far side
@@ -1584,7 +1585,7 @@ def build_cladding():
         rbox("Under", (0.74, s, 0.375), (0.26, 0.05, 0.04), 0.0)
     # Mud flaps
     flap([(0.935, 0.545), (0.945, 0.450), (0.925, 0.300), (0.895, 0.226), (0.760, 0.226), (0.735, 0.300), (0.735, 0.545)], 1.425, 1.456, 0.024)
-    flap([(0.952, 0.655), (0.952, 0.350), (0.925, 0.215), (0.905, 0.198), (0.735, 0.198), (0.700, 0.260), (0.700, 0.655)], 4.272, 4.300, 0.036)
+    flap([(0.952, 0.655), (0.952, 0.350), (0.856, 0.207), (0.838, 0.198), (0.735, 0.198), (0.700, 0.260), (0.700, 0.655)], 4.272, 4.300, 0.036)
 
 
 def flap(pts, s_top, s_bot, thick):
@@ -1612,8 +1613,8 @@ def a_at(line, z):
 # ---------------------------------------------------------------------------
 BACK = (0, 1, 0)
 # Plan of the rear bumper at z = 0.60, from the centre to the rear wheel.
-RB = Plan([(0.0, 4.910), (0.17, 4.909), (0.36, 4.902), (0.52, 4.887), (0.64, 4.853), (0.73, 4.788), (0.80, 4.712), (0.86, 4.622),
-           (0.902, 4.530), (0.927, 4.430), (0.944, 4.330), (0.953, 4.270)])
+RB = Plan([(0.0, 4.920), (0.17, 4.919), (0.36, 4.914), (0.52, 4.902), (0.64, 4.880), (0.73, 4.838), (0.80, 4.774), (0.86, 4.684),
+           (0.901, 4.572), (0.926, 4.460), (0.943, 4.345), (0.953, 4.270)])
 # Plan of the lamp and of the painted corner under it, from the gate outwards.
 TL = [(0.6500, 4.8290), (0.7000, 4.7920), (0.7500, 4.7490), (0.7790, 4.7220), (0.7890, 4.7060), (0.8010, 4.6700), (0.8175, 4.6200)]
 
@@ -1758,7 +1759,7 @@ def build_rear_bumper():
     rows = [[(x, s + d, z) for z, s in prof] for x, d in ((0.1665, -0.05), (0.1665, -0.005), (0.1615, 0.0))]
     rows += [[(-r[0], r[1], r[2]) for r in q_] for q_ in rows[::-1]]
     loft("Black", rows, 34, False, out=lambda q: (0, 1, 0.05))
-    loft("Under", [[(x, 4.80, z) for x in (-0.66, 0.66)] for z in (0.44, 0.69)], 30, False, out=BACK)
+    loft("Under", [[(x, s, z) for x, s in ((-0.74, 4.765), (-0.66, 4.832), (0.66, 4.832), (0.74, 4.765))] for z in (0.44, 0.675)], 60, False, out=BACK)
 
 
 def build_spoiler():
@@ -1834,7 +1835,7 @@ def build_cowl():
 
 
 def build_mirrors():
-    x0, x1, s0, s1, z0, z1 = 0.866, 1.059, 1.778, 1.954, 1.214, 1.437
+    x0, x1, s0, s1, z0, z1 = 0.864, 1.049, 1.778, 1.954, 1.214, 1.437
     # Outline seen from the front, inner side first; the lower outer corner is cut
     def ring(d, s, lean=0.0):
         q = fillet([(x0, z0 + 0.006, .022), (x1 - 0.052, z0, .02), (x1, z0 + 0.060, .02), (x1 - 0.004, z1, .034), (x0, z1 - 0.004, .034)], step=9, arc=18)

@@ -87,7 +87,7 @@ def polar(a, r, t):
 
 def tyre():
     half = [(0.1005, BEAD_R), (0.1080, 0.2520), (0.1215, 0.2700), (0.1300, 0.2950), (0.1325, 0.3200), (0.1318, 0.3440),
-            (0.1300, 0.3520), (0.1312, 0.3545), (0.1295, 0.3700), (0.1262, 0.3795), (0.1190, 0.3880), (0.1010, 0.3925), (0.0, 0.3935)]
+            (0.1300, 0.3520), (0.1312, 0.3545), (0.1295, 0.3700), (0.1262, 0.3825), (0.1190, 0.3912), (0.1010, 0.3958), (0.0, 0.3962)]
     prof = half + [(-a, r) for a, r in half[-2::-1]]
     seg = 56
     t = np.arange(seg) * 2 * math.pi / seg
@@ -96,7 +96,7 @@ def tyre():
     # Shoulder blocks wrap onto the sidewall; centre blocks in three staggered rows
     n = 56
     p = 2 * math.pi / n
-    top, low = TYRE_R, 0.3915
+    top, low = TYRE_R, 0.3950
     for k in range(n):
         for sg in (1, -1):
             t0 = (k + (0.5 if sg < 0 else 0)) * p
@@ -135,13 +135,13 @@ def alloy(disc_r):
         rad, lat = np.array([0, math.cos(th), math.sin(th)]), np.array([0, -math.sin(th), math.cos(th)])
         up = np.array([1.0, 0, 0])
         frame = (up * 0.0835, rad + up * 0.080, lat)
-        out = [(0.2335, -0.0660, 0), (0.2360, -0.0330, 0), (0.2368, 0, 0), (0.2360, 0.0330, 0), (0.2335, 0.0660, 0), (0.1270, 0.0375, .010), (0.1010, 0.0215, .006), (0.1010, -0.0215, .006), (0.1270, -0.0375, .010)]
-        hole = [(0.1420, -0.0195, .009), (0.2280, -0.0255, .004), (0.2280, 0.0255, .004), (0.1420, 0.0195, .009)]
+        out = [(0.2330, -0.0700, 0), (0.2358, -0.0350, 0), (0.2368, 0, 0), (0.2358, 0.0350, 0), (0.2330, 0.0700, 0), (0.1200, 0.0560, 0), (0.0915, 0.0515, 0), (0.0915, -0.0515, 0), (0.1200, -0.0560, 0)]
+        hole = [(0.1400, -0.0225, .009), (0.2280, -0.0285, .004), (0.2280, 0.0285, .004), (0.1400, 0.0225, .009)]
         PB.extrude("Rim", PB.fillet(out[::-1], step=1, arc=30), frame, 0.034, 0.0030, [PB.fillet(hole, step=1, arc=30)], mirror=False)
-        # Lower web from the fork to the bolt circle
-        frame = (up * 0.0530, rad + up * 0.300, lat)
-        web = [(0.0440, -0.0220, 0), (0.0800, -0.0285, .006), (0.1240, -0.0370, .004), (0.1240, 0.0370, .004), (0.0800, 0.0285, .006), (0.0440, 0.0220, 0)]
-        PB.extrude("Rim", PB.fillet(web, step=1, arc=30), frame, 0.030, 0.0030, mirror=False)
+        # Root of the fork, one step lower, narrowing between the bolts
+        frame = (up * 0.0800, rad + up * 0.050, lat)
+        web = [(0.0450, -0.0190, 0), (0.0690, -0.0275, .010), (0.0930, -0.0500, 0), (0.0930, 0.0500, 0), (0.0690, 0.0275, .010), (0.0450, 0.0190, 0)]
+        PB.extrude("Rim", PB.fillet(web, step=1, arc=30), frame, 0.024, 0.0025, mirror=False)
         # Nut in its seat
         c = rad * 0.06985
         t = np.arange(6) * math.pi / 3
@@ -150,9 +150,9 @@ def alloy(disc_r):
         PB.loft("Steel", rows, 30, False, closed=True, out=lambda q, c=c: q - c - up * 0.06)
         PB.solid("Steel", rows[-1], PB.orient_flat(rows[-1], [tuple(range(6))], (1, 0, 0)), 30, False)
         ring = lambda r, a: np.array([c + up * a + (math.cos(q) * rad + math.sin(q) * lat) * r for q in np.arange(10) * math.pi / 5])
-        PB.loft("RimDark", [ring(0.0175, 0.0795), ring(0.0165, 0.0720)], 30, False, closed=True, out=lambda q, c=c: c - q)
+        PB.loft("RimDark", [ring(0.0170, 0.0842), ring(0.0128, 0.0836)], 30, False, closed=True, out=lambda q, c=c: c - q)
     # Hub, cap ring and cap
-    ring_face("Rim", 0.0660, 0.0480, 0.0860, 36)
+    ring_face("RimDark", 0.0580, 0.0480, 0.1000, 36)
     revolve("Rim", [(0.0640, 0.0500), (0.0830, 0.0480), (0.0850, 0.0460)], 36, 40)
     ring_face("Rim", 0.0850, 0.0410, 0.0460, 36)
     revolve("RimDark", [(0.0800, 0.0410), (0.0960, 0.0400), (0.0990, 0.0375)], 36, 35)
