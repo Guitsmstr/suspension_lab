@@ -287,6 +287,8 @@ The stakeholder asked to look around inside the cabin to enjoy the landscape (E2
 
 Three choices follow from that. The damping of pitch and roll belongs to the car's frame, so it feels the same whatever way one looks. The look into the bend fades out while looking aside. Privacy glass is drawn lighter from the seat (30 % instead of 80 %) than from outside: the outside value hides the simple parts, but from inside it would hide the landscape. The Jimny's cabin gets a rear bench, side walls, tailgate and floor; its limit rises from 700 to 900 KB.
 
+Inside both cabins the light from the surroundings keeps only a fifth of its colour. The meadow of Cocora turned the grey lining olive over half the picture once one could look up; in a real cabin that light bounces between grey surfaces first. Polished parts and mirrors keep the full colour, and the windows are untouched, so the cabin still belongs to its place.
+
 For the Prado's own cabin:
 
 - **One cabin class.** `CarCabin` loads, hides the plain shell, turns the wheel and frees the files; each car adds only its instruments (`JimnyControls`, `PradoControls`). A third cabin is a model and one small class.

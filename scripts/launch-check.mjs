@@ -1011,8 +1011,11 @@ await screenIs('driving');
   /** E2-S20: the mouse turns the driver's head, zooms, and a double click looks ahead again. */
   const lookAround = async (car) => {
     const view = () => page.evaluate(() => {
-      const { cameraRig: { mode, head }, camera } = window.__sim;
-      return { mode, yaw: +head.yaw.toFixed(3), pitch: +head.pitch.toFixed(3), fov: +camera.fov.toFixed(1),
+      const { cameraRig: { mode, head }, camera, carVisual } = window.__sim;
+      const across = camera.position.clone().set(1, 0, 0).applyQuaternion(camera.quaternion);
+      const up = camera.position.clone().set(0, 1, 0).applyQuaternion(carVisual.group.quaternion);
+      // tilt: of the horizon against the car
+      return { mode, tilt: +across.dot(up).toFixed(3), yaw: +head.yaw.toFixed(3), pitch: +head.pitch.toFixed(3), fov: +camera.fov.toFixed(1),
         hint: !document.getElementById('key-help-look').hidden };
     });
     const { width, height } = page.viewportSize();
@@ -1028,8 +1031,9 @@ await screenIs('driving');
     await page.mouse.dblclick(width * 0.6, height * 0.3);
     const back = await reach(() => Math.abs(window.__sim.cameraRig.head.yaw) < 0.01 && window.__sim.camera.fov > 59.9);
     const ahead = await view();
-    check(`${car}: dragging turns the driver's head without leaving the seat; double click looks ahead (E2-S20)`,
-      turned && back && aside.mode === 'hood' && ahead.mode === 'hood' && aside.pitch < -0.1 && aside.fov < 50 && aside.hint,
+    check(`${car}: dragging turns the driver's head, level with the car and without leaving the seat; double click looks ahead (E2-S20)`,
+      turned && back && aside.mode === 'hood' && ahead.mode === 'hood' && aside.pitch < -0.1 && aside.fov < 50 && aside.hint
+        && Math.abs(aside.tilt) < 0.01,
       JSON.stringify({ aside, ahead }));
   };
   for (const car of ['jimny', 'prado']) {

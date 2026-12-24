@@ -40,6 +40,25 @@ const STEERING_RATIO = 9;
 /** The closed cabin sees little of the sky that lights the car. */
 const SKY_LIGHT = 0.55;
 
+/**
+ * Light that comes in through the windows bounces between grey linings and
+ * loses most of the colour of meadow and sky: a fifth of it stays. Polished
+ * parts and the mirror keep theirs, because they reflect the view itself.
+ * Plastic and cloth seen edge-on reflect the dark cabin, not the sky; there the
+ * sun would also leak past the shadow and draw a dotted line along the outline.
+ */
+function insideLight(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+    irradiance = mix(vec3(dot(irradiance, LUMA)), irradiance, 0.2);
+    iblIrradiance = mix(vec3(dot(iblIrradiance, LUMA)), iblIrradiance, 0.2);
+    radiance = mix(radiance, vec3(dot(radiance, LUMA)), 0.8 * material.roughness);
+    float facing = mix(1.0, smoothstep(0.0, 0.3, dot(geometryNormal, geometryViewDir)), material.roughness);
+    radiance *= facing;
+    reflectedLight.directDiffuse *= facing;
+    reflectedLight.directSpecular *= facing;`);
+}
+
 export class CarCabin {
   readonly steeringWheel: THREE.Object3D;
   readonly controls: CabinControls;
@@ -56,7 +75,9 @@ export class CarCabin {
     root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       o.receiveShadow = true;
-      (o.material as THREE.MeshStandardMaterial).envMapIntensity = SKY_LIGHT;
+      const material = o.material as THREE.MeshStandardMaterial;
+      material.envMapIntensity = SKY_LIGHT;
+      material.onBeforeCompile = insideLight;
     });
     this.controls = model.controls(node, spec);
     car.bodyGroup.traverse((o) => {

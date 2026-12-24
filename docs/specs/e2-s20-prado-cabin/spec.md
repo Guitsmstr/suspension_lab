@@ -14,7 +14,7 @@ R3: WHILE the car stands still or a mouse button is held, THE SYSTEM SHALL keep 
 
 R4: WHILE in Conductor, THE SYSTEM SHALL zoom from 60° to 35° with the mouse wheel, and restore the lens on leaving. Nothing of this is saved.
 
-R5: THE SYSTEM SHALL show a finished interior in every direction: seats, side walls, pillars, floor, whole roof lining and tailgate, without holes or body paint, and the landscape clearly through every window.
+R5: THE SYSTEM SHALL show a finished interior in every direction: seats, side walls, pillars, floor, whole roof lining and tailgate, without holes or body paint, and the landscape clearly through every window. Linings and plastics keep their own grey in every landscape, and the horizon stays level with the car whatever way one looks.
 
 R6: THE SYSTEM SHALL name the control in Spanish («Ratón: mirar alrededor») only while it applies.
 
