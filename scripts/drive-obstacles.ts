@@ -1,4 +1,5 @@
 import { CHAPTERS } from '../src/world/drive/chapters';
+import type { CarId } from '../src/vehicle/cars';
 import { LOOSE_OBJECTS, MOST_LUMPS, OBSTACLES, RESTS, featureRelief, obstacleAt, type Obstacle } from '../src/world/drive/features';
 import { DRIVE_LENGTH, drivePoint, fords, trailHalfWidth, wrapDistance } from '../src/world/drive/route';
 import { DriveTerrain, SHOULDER } from '../src/world/drive/terrain';
@@ -23,9 +24,9 @@ export function cross(terrain: DriveTerrain, ob: Obstacle, plan: Plan): Trip & {
 }
 
 /** Whether a car stopped at (s, o) gets 3 m away in 4L: forwards, else backwards, straight or with the wheel turned. */
-export function escapes(terrain: DriveTerrain, s: number, o: number): 'forward' | 'back' | null {
+export function escapes(terrain: DriveTerrain, s: number, o: number, car: CarId = 'jimny'): 'forward' | 'back' | null {
   for (const steer of [0, 0.6, -0.6]) for (const way of ['forward', 'back'] as const) {
-    const v = park(terrain, s, o, 2), from = v.position.clone();
+    const v = park(terrain, s, o, 2, undefined, undefined, car), from = v.position.clone();
     const input = { throttle: way === 'forward' ? 1 : 0, brake: way === 'back' ? 1 : 0, steer, handbrake: false };
     for (let i = 0; i < 8 / DT; i++) {
       v.step(DT, input);
@@ -36,7 +37,7 @@ export function escapes(terrain: DriveTerrain, s: number, o: number): 'forward' 
 }
 
 /** Drives a rest stretch at touring speed, clear of the obstacles at both ends. */
-export const tour = (terrain: DriveTerrain, rest: (typeof RESTS)[number]): Trip => driveTrail(terrain, rest.start + 6, rest.end - rest.start - 36);
+export const tour = (terrain: DriveTerrain, rest: (typeof RESTS)[number], car?: CarId): Trip => driveTrail(terrain, rest.start + 6, rest.end - rest.start - 36, { car });
 
 function checkPlan(report: Report): void {
   const counts = WANTED.map(([, kinds]) => OBSTACLES.filter((o) => kinds.includes(o.kind) && (o.kind !== 'stones' || o.climb > 0)).length);

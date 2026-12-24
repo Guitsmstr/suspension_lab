@@ -36,7 +36,7 @@ describe('settings', () => {
 
 describe('view on board (E2-S18)', () => {
   it('offers the driver only in the car with a cabin', () => {
-    assert.deepEqual(CAR_ORDER.map(onboardLabel), ['Capó', 'Capó', 'Capó', 'Conductor']);
+    assert.deepEqual(CAR_ORDER.map(onboardLabel), ['Capó', 'Capó', 'Capó', 'Conductor', 'Capó']);
   });
 
   it('keeps the camera saved before the cabin existed', () => {

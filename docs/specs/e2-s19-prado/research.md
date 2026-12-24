@@ -32,3 +32,27 @@ The [Panama studio sequence](https://www.toyotarp.com/wp-content/uploads/toyota-
 | 18 | Rear | Glass corner (511,332); wiper (700,314); lamp inner base (506,449); step (512,517) |
 
 At the side hub plane, 753 px / 2.85 m gives approximately 264 px/m. The 2% target there is about 26 px; the same conversion is not valid at every depth or angle. The studio car sits about 32 mm lower than the published unladen height, so the model is measured at studio height and raised by that amount on output. The bronze reference has a studio shadow, which is not part of the outline. White [Toyota Europe views](https://www.toyota.co.uk/new-cars/land-cruiser) are a secondary lighting and paint check, not the source for wheel or trim geometry. All reference files, markings and camera calibration stay outside the repository.
+
+## Driving data (the `prado` car)
+
+The trim above is the 2.8 turbo diesel, not the 2.4 turbo petrol hybrid sold in North America: Panama's catalogue lists the TX-H with the 2.8 (1GD-FTV). The car's physics follow that trim.
+
+| Item | Value used | Basis |
+| --- | --- | --- |
+| Engine | 150 kW at 3,000–3,400 rpm, 500 Nm at 1,600–2,800 rpm | Panama catalogue; [Toyota Japan specifications](https://toyota.jp/pages/contents/landcruiser250/001_p_001/pdf/landcruiser250_spec_202612.pdf); curve ends below 1,600 and above 3,400 rpm are estimates |
+| Gearbox | 8AT 4.413, 2.808, 1.950, 1.511, 1.274, 1.000, 0.793, 0.651, R 3.645; final 3.583 | Toyota Japan; [Toyota UK technical sheet](https://media.toyota.co.uk/wp-content/uploads/sites/5/pdf/260216-Land-Cruiser-Tech-Specs.pdf) |
+| Transfer | permanent 4WD, lockable centre, 1.000 / 2.566 | Toyota Japan. The 40:60 front/rear split is Toyota's long-standing one, not confirmed for this generation |
+| Suspension | independent double wishbone front, four-link rigid rear with lateral rod, coils | Toyota UK |
+| Brakes, steering | ventilated discs 340 / 335 mm; 3.24 turns; turning radius 6.0 m | Toyota UK, Toyota Japan |
+| Kerb mass | 2,400 kg | Toyota UK 2,415–2,565; Toyota Japan 2,380–2,410; [auto-data](https://www.auto-data.net/en/toyota-land-cruiser-prado-j250-first-edition-2.8-d-4d-204hp-4wd-automatic-52102) 2,520 (First Edition) |
+| Weight split, CoM, inertia | 53 % front, 0.75 m above ground, 4,400 / 4,700 / 1,150 kg m² | Estimates: nothing published |
+
+| Behaviour | Published | Simulated (flat asphalt) |
+| --- | --- | --- |
+| 0–100 km/h | 12.3 s (Toyota); 11.0 s ([Auto Bild test](https://www.autobild.de/artikel/toyota-land-cruiser-2.8-l-d-4d-test-28772153.html)) | 10.8 s |
+| Top speed | 169 km/h (Toyota UK, 105 mph); 175 km/h (auto-data) | 167 km/h |
+| 100–0 km/h | about 39.7 m (Auto Bild) | 41.7 m |
+| Turning circle | 12.0 m | 11.95 m at the outer front tyre |
+| Roll in a bend | not published | 7.0°/g, 0.69 g limit |
+
+Not expressed by the simulation: torque converter multiplication (the slipping launch clutch stands in), Torsen torque biasing (the open centre keeps 40:60), an unlocked low range (4L is always centre-locked), a rear differential lock, adaptive dampers, stabiliser disconnect and terrain modes.

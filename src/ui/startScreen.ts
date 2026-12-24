@@ -31,6 +31,7 @@ const CAR_COPY: Record<CarId, CarCopy> = {
   offroad: { short: 'Todoterreno', tag: 'Tierra', text: 'Pick-up de rally: alta, blanda y sin miedo a los saltos.', drive: 'A las cuatro ruedas', best: 'Tierra y saltos' },
   kwid: { short: 'Kwid', tag: 'Para empezar', text: 'Urbano, ligero y ágil. El más fácil para empezar.', drive: 'Delantera', best: 'Aprender y curvas cerradas' },
   jimny: { short: 'Jimny', tag: 'Barro y rocas', text: 'Pequeño y lento en asfalto, imparable en el monte.', drive: '4x4 con reductora', best: 'Barro, rocas y trochas' },
+  prado: { short: 'Prado', tag: 'Gran viajero', text: 'Grande y sereno, con un diésel lleno de par. Pide sitio en los pasos estrechos.', drive: '4x4 permanente con reductora', best: 'Trochas largas y carretera' },
 };
 
 const PATH_POINTS = Array.from({ length: PASEO_OUTLINE.length / 2 },

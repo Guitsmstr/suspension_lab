@@ -103,7 +103,7 @@ function link(trail: CocoraTerrain, grouping: readonly number[], reduced?: boole
   const clearances = [Infinity, Infinity, Infinity];
   const pos = new Vector3();
   const visual = CARS.jimny.visual;
-  if (visual.bodyBuilder !== 'jimny') throw new Error('Jimny footprint is missing');
+  if (visual.bodyBuilder !== 'boxy') throw new Error('Jimny footprint is missing');
   const width = visual.fallback.flareWidth * 0.5;
   const envelopeZ = [v.frontAxleZ + visual.fallback.frontOverhang, v.rearAxleZ - visual.fallback.rearOverhang];
   let mode = 0, ticks = 0, cycle = 0, wet = 0, hdc = 0, hdcMin = Infinity, hdcMax = -Infinity;

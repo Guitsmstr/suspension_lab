@@ -1,5 +1,5 @@
 /**
- * Los tres coches del garaje: cada uno con su geometría, masas y preset de
+ * Los coches del garaje: cada uno con su geometría, masas y preset de
  * parámetros (el preset se aplica al ParamStore al cambiar de coche; el
  * usuario puede seguir ajustando después en el panel).
  *
@@ -12,6 +12,10 @@
  *   with soft springs (1.3 / 1.5 Hz), 77 % front brake bias (vented discs /
  *   drums), economy-tire grip (tireMu 0.70, longitudinal ×1.20), 34° lock
  *   for a 10 m kerb-to-kerb turning circle. Derivations: design §2.3, §4.
+ * - `prado`: Toyota Land Cruiser Prado 250, 2.8 diesel TX-H (E2-S19): 2400 kg,
+ *   wheelbase 2.850 m, independent double wishbones / live rear axle,
+ *   8-speed automatic, permanent 4x4 with lockable centre differential and
+ *   low range. Sources and estimates: docs/specs/e2-s19-prado/research.md.
  */
 import * as THREE from 'three';
 import {
@@ -28,7 +32,7 @@ import {
 } from './suspension';
 import type { OutlineSpec } from './solidContacts';
 
-export type CarId = 'sport' | 'offroad' | 'kwid' | 'jimny';
+export type CarId = 'sport' | 'offroad' | 'kwid' | 'jimny' | 'prado';
 
 export interface CornerHardpoints {
   lateral: number; // |x| of the damper top mount [m]
@@ -93,18 +97,28 @@ export interface TransferRange {
   ratio: number;
   efficiency: number;
 }
-/** Part-time transfer case (E2-S8 design §4); `CarSpec.transfer` null = none. */
+/** Transfer case with low range (E2-S8 design §4); `CarSpec.transfer` null = none. */
 export interface TransferSpec {
-  /** 4H (and 2H). */
+  /** HUD and panel names of the three modes. */
+  labels: readonly [string, string, string];
+  /**
+   * Share of the drive torque to the front axle in mode 0: 0 = rear drive
+   * (part-time 2H), above 0 = an unlocked centre differential (full-time 4x4).
+   * Modes 1 and 2 lock front to rear.
+   */
+  frontShare: number;
+  /** Modes 0 and 1. */
   high: TransferRange;
   /** 4L. */
   low: TransferRange;
-  /** 2H ↔ 4H allowed below this speed [m/s]. */
+  /** Mode 0 ↔ 1 allowed below this speed [m/s]. */
   onTheFlyMaxSpeed: number;
   /** Into or out of 4L allowed below this speed [m/s]. */
   lowShiftMaxSpeed: number;
   /** ESP suspended in 4L (R42). */
   espOffInLow: boolean;
+  /** ESP also suspended in mode 1: a locked centre passes its braking to both axles. */
+  espOffLocked?: boolean;
   /** TCS may cut engine torque in 4L (false: brake-only, R41). */
   tcsTorqueCutInLow: boolean;
   /** Idle governor enabled in 4L (R21). */
@@ -119,7 +133,7 @@ export interface ChassisSpec {
    */
   translationalMass: 'sprung' | 'total';
 }
-export type BodyBuilder = 'sport' | 'offroad' | 'jimny';
+export type BodyBuilder = 'sport' | 'offroad' | 'boxy';
 export type WheelStyle = 'spokes-lip' | 'steel-lugs';
 /** `fitted`: body + wheels (+ rigid axles) shell (E2-S8 T10); `kwid` is its alias. */
 export type ShellAttach = 'raw' | 'sport' | 'kwid' | 'fitted';
@@ -155,8 +169,8 @@ interface CarVisualBase {
   outline: boolean;
 }
 export type CarVisualData = CarVisualBase & (
-  | { bodyBuilder: Exclude<BodyBuilder, 'jimny'> }
-  | { bodyBuilder: 'jimny'; fallback: BoxyFallbackDimensions }
+  | { bodyBuilder: Exclude<BodyBuilder, 'boxy'> }
+  | { bodyBuilder: 'boxy'; fallback: BoxyFallbackDimensions }
 );
 export type EngineLoop = 'engine_offroad_loop' | 'engine_kwid_loop';
 
@@ -205,6 +219,8 @@ export interface GearboxSpec {
   cutRamp: number;
   /** Cut on change of direction (legacy false). */
   reverseCut: boolean;
+  /** Electronic top-speed limiter [m/s of the driven wheels]; absent = none. */
+  speedLimit?: number;
   /** [m/s²]; 0 = off (legacy 0). */
   cruiseUpshiftAccel: number;
   /**
@@ -239,6 +255,8 @@ export interface HdcSpec {
   targetLow: number;
   /** Inactive at or above this speed [m/s]. */
   maxSpeed: number;
+  /** Lowest transfer mode it works in (1 = not in rear drive). */
+  minMode: 0 | 1;
   /** Engages only while descending steeper than this (sine of the grade). */
   minSinGrade: number;
   /** PI gains [pedal per m/s], [pedal per m] and integrator clamp [pedal]. */
@@ -418,6 +436,17 @@ export const LEGACY_KINEMATICS: { front: AxleKinematics; rear: AxleKinematics } 
   rear: REAR_KINEMATICS,
 };
 
+/** Camera placement [m]. */
+export interface CameraFraming {
+  /** Lens of the bonnet view along the body, ahead of the windscreen. */
+  hoodZ: number;
+  /** Added to the chase camera's distance and height. */
+  chaseBack: number;
+  chaseUp: number;
+  /** Distance of the start screen view. */
+  showcase: number;
+}
+
 export interface CarSpec {
   id: CarId;
   /** Nombre corto para el menú y la insignia. */
@@ -443,6 +472,8 @@ export interface CarSpec {
   dragArea: number;
   /** Apoyo aerodinámico Cl·A [m²] como fuerza hacia abajo (fondo plano vs carrocería alta). */
   liftArea: number;
+  /** Camera framing of a long car; absent = the rig's own. */
+  framing?: CameraFraming;
   /** Body box that meets trunks and boulders (E2-S17), from the real dimensions. */
   outline: OutlineSpec;
   /** Puntos bajos de la carrocería en el frame del cuerpo (anti-hundimiento). */
@@ -742,6 +773,100 @@ const JIMNY_GEARBOX: GearboxSpec = {
   cutResidual: 0,
   cutRamp: 0.1,
   reverseCut: true,
+  cruiseUpshiftAccel: 0.25,
+  loadAwareUpshift: true,
+};
+
+/**
+ * Prado underbody and bumpers, body frame from the CoM with the ground at
+ * y = −0.74, read off `prado_body.glb`: 32° approach and 22° departure from
+ * the tyre contacts (Toyota UK), 25° breakover at the frame, side steps.
+ */
+const PRADO_CONTACTS: Array<[number, number, number]> = [
+  [0, -0.27, 2.12],
+  [-0.6, -0.26, 2.1],
+  [0.6, -0.26, 2.1],
+  [-0.4, -0.42, 1.55],
+  [0.4, -0.42, 1.55],
+  [-0.9, -0.38, 0.45],
+  [0.9, -0.38, 0.45],
+  [-0.45, -0.42, 0.1],
+  [0.45, -0.42, 0.1],
+  [-0.45, -0.42, -0.45],
+  [0.45, -0.42, -0.45],
+  [-0.9, -0.38, -0.95],
+  [0.9, -0.38, -0.95],
+  [0, -0.4, -2.35],
+  [-0.55, -0.4, -2.35],
+  [0.55, -0.4, -2.35],
+  [-0.85, -0.3, -2.6],
+  [0.85, -0.3, -2.6],
+];
+
+/** Prado kinematics: coil-over double wishbones in front, coils on the live rear axle. */
+const PRADO_KINEMATICS: { front: AxleKinematics; rear: AxleKinematics } = {
+  front: { motionRatio: 0.7, motionRatioSlope: -0.04, camberStatic: -0.004, camberGain: -0.35, rollCenter: 0.1, antiGeometry: 0.25 },
+  rear: { motionRatio: 1, motionRatioSlope: 0, camberStatic: 0, camberGain: 0, rollCenter: 0.42, antiGeometry: 0.3 },
+};
+
+const PRADO_TRAVEL: { front: TravelSpec; rear: TravelSpec } = {
+  front: { bump: 0.1, droop: -0.1, bumpStopStart: 0.065, droopStopStart: -0.07, stopStiffness: 6e6 },
+  rear: { bump: 0.12, droop: -0.14, bumpStopStart: 0.085, droopStopStart: -0.11, stopStiffness: 5e6 },
+};
+
+/**
+ * Live rear axle with wheels, brakes and differential; the housing bottom sits
+ * 0.175 m below the axle centre, which leaves the published 215 mm.
+ */
+const PRADO_RIGID: { front: RigidAxleSpec | null; rear: RigidAxleSpec | null } = {
+  front: null,
+  rear: { axleMass: 200, rollInertia: 78, springBase: 1.05, housingDrop: 0.175, housingX: 0 },
+};
+
+/**
+ * 1GD-FTV 2.8 turbo diesel [rpm, N·m]: 500 N·m from 1600 to 2800 rpm and
+ * 150 kW from 3000 to 3400 rpm (Toyota). Off-peak points are estimates.
+ */
+const PRADO_ENGINE: EngineSpec = {
+  torqueCurve: [
+    [750, 250],
+    [1000, 310],
+    [1300, 420],
+    [1600, 500],
+    [2800, 500],
+    [3000, 477],
+    [3400, 421],
+    [3800, 355],
+    [4200, 270],
+    [4500, 180],
+  ],
+  idleRpm: 750,
+  limiterRpm: 4200,
+  overrevRpm: 150,
+  engineBrakePerKrpm: 24,
+  inertia: 0.35,
+  declutchOnBrake: true,
+  // Creep in low range, about 4 km/h in 1st with no pedals.
+  idleGovernor: { maxThrottle: 0.3, gain: 1.6 },
+  // Stands in for the torque converter at full throttle.
+  launch: { rpm: 2100, rise: 6000 },
+};
+
+/** Direct Shift 8AT ratios and final drive (Toyota Japan / UK specifications). */
+const PRADO_GEARBOX: GearboxSpec = {
+  ratios: [4.413, 2.808, 1.95, 1.511, 1.274, 1.0, 0.793, 0.651],
+  reverseRatio: 3.645,
+  finalDrive: 3.583,
+  efficiency: 0.77, // converter and permanent four-wheel drive losses
+  shiftUpRpm: [1700, 3700],
+  shiftDownRpm: [1050, 1900],
+  hysteresisRpm: 200,
+  cooldown: 0.45,
+  cutTime: 0.08,
+  cutResidual: 0.4,
+  cutRamp: 0.12,
+  reverseCut: true,
+  speedLimit: 170 / 3.6,
   cruiseUpshiftAccel: 0.25,
   loadAwareUpshift: true,
 };
@@ -1052,7 +1177,7 @@ export const CARS: Record<CarId, CarSpec> = {
     },
     visual: {
       // Procedural Jimny (R55 fallback) until the fitted shell attaches (T10).
-      bodyBuilder: 'jimny',
+      bodyBuilder: 'boxy',
       fallback: {
         bodyWidth: 1.475, flareWidth: 1.645,
         frontOverhang: 0.60, rearOverhang: 0.63, // from axles to bumper faces
@@ -1095,6 +1220,7 @@ export const CARS: Record<CarId, CarSpec> = {
         targetHigh: 10 / 3.6,
         targetLow: 5 / 3.6,
         maxSpeed: 25 / 3.6,
+        minMode: 1,
         minSinGrade: 0.03,
         kp: 0.35,
         ki: 0.25,
@@ -1108,6 +1234,8 @@ export const CARS: Record<CarId, CarSpec> = {
     // Part-time transfer case (R12–R21): 2H / 4H 1.000 / 4L 2.002; 2H↔4H on the
     // fly below 100 km/h, 4L only stopped (< 1 km/h).
     transfer: {
+      labels: ['2H', '4H', '4L'],
+      frontShare: 0,
       high: { ratio: 1.0, efficiency: 1.0 },
       low: { ratio: 2.002, efficiency: 0.97 },
       onTheFlyMaxSpeed: 100 / 3.6,
@@ -1141,9 +1269,160 @@ export const CARS: Record<CarId, CarSpec> = {
     },
     hud: { tachMinRpm: 800, tachMaxRpm: 6400, redZoneRpm: 6000 },
   },
+  prado: {
+    id: 'prado',
+    name: 'Prado',
+    badge: '🚙 Prado · 4x4',
+    blurb: 'Todoterreno grande con chasis de largueros, diésel 2.8, 4x4 permanente con bloqueo central y reductora.',
+    mass: 2400, // kerb weight, mid grade on 18" wheels (Toyota JP / UK)
+    comHeight: 0.751, // the model's hubs are 0.35 m below the CoM, its tyres 0.401 m
+    wheelbase: 2.85,
+    track: 1.666, // 1664 / 1668 mm
+    wheelRadius: 0.4009, // 265/65 R18
+    unsprungFront: 62,
+    unsprungRear: 100, // half the live axle
+    frontShare: 0.53, // estimate; the model's hubs sit at 53 % (not published)
+    wheelInertiaFront: 2.5,
+    wheelInertiaRear: 2.5,
+    inertia: [4400, 4700, 1150],
+    dragArea: 1.3, // Cd ≈ 0.40 × 3.3 m²
+    liftArea: -0.15,
+    outline: { halfWidth: 0.99, front: 2.27, rear: -2.67, bottom: -0.45, top: 1.18 },
+    chassisContacts: PRADO_CONTACTS,
+    hoodY: 0.86,
+    framing: { hoodZ: 0.72, chaseBack: 0.9, chaseUp: 0.35, showcase: 7.9 },
+    driverEye: null,
+    preset: {
+      // Ride ≈ 1.3 / 1.45 Hz; rates at the spring (front motion ratio 0.7)
+      fSpring: 75,
+      fBump: 5600,
+      fRebound: 9800,
+      fArb: 12,
+      fPreload: 0,
+      rSpring: 41,
+      rBump: 2900,
+      rRebound: 4900,
+      rArb: 11,
+      rPreload: 0,
+      tireMu: 0.94, // highway-terrain 265/65 R18, on 6 kN corners
+      tireVertStiff: 370,
+      tireVertDamp: 1200,
+      tireLoadSens: 0.15,
+      enginePower: 1.0, // PRADO_ENGINE is in absolute N·m
+      driveBias: 0.4, // unused: the transfer case sets the split
+      brakeStrength: 1.0,
+      steerLock: 33, // 12.0 m turning circle at the outer tyre
+      aidAbs: 1,
+      aidTcs: 1,
+      aidEsp: 1,
+      aidHdc: 0,
+    },
+    suspension: {
+      // The front mounts are far out: the body takes the spring forces there.
+      front: { lateral: 0.75, height: 0.25, axleOffset: 0 },
+      rear: { lateral: 0.525, height: 0.22, axleOffset: 0 },
+      tireWidthFactor: 1.08,
+      kinematics: PRADO_KINEMATICS,
+      travel: PRADO_TRAVEL,
+      rigid: PRADO_RIGID,
+    },
+    visual: {
+      bodyBuilder: 'boxy', // stands in only if the shell fails to load
+      fallback: {
+        bodyWidth: 1.86, flareWidth: 1.98,
+        frontOverhang: 0.935, rearOverhang: 1.14,
+        beltHeight: 1.3, roofSkinHeight: 1.87,
+        roofPanel: { width: 1.66, thickness: 0.05, length: 2.7, centerZ: -1.1 },
+        windscreenBaseZ: 0.62, windscreenTopZ: 0.28,
+        spareWidth: 0.265,
+      },
+      wheelStyle: 'spokes-lip',
+      paint: 0xf1f3f2, // Super White II
+      rimColor: 0x383a3d,
+      springLen: 0.44,
+      suspHardY: 0.3,
+      bodyShiftZ: 0,
+      shellChain: [{ loader: 'loadPradoShell', attach: 'fitted' }],
+      blackRoof: false,
+      outline: false,
+    },
+    engineLoop: 'engine_offroad_loop',
+    engine: PRADO_ENGINE,
+    gearbox: PRADO_GEARBOX,
+    // 340 / 335 mm ventilated discs, 64 % front.
+    brakes: { maxTorque: 11000, shareFront: 0.32, shareRear: 0.18, handbrakeTorque: 2800 },
+    tire: { muLongScale: 1.14, surfaceGrip: { dirt: 1.1, grass: 1.1 }, trailMudGrip: 1.45 },
+    aids: {
+      abs: { ...KWID_AIDS.abs },
+      // Active traction control: the brakes hold a spinning wheel to its peer.
+      tcs: { ...KWID_AIDS.tcs, brakeLsd: true, slip: 0.12, brakeGain: 3500, brakeMax: 3200, brakeRate: 24000, gripFloor: 0.85 },
+      esp: {
+        ...KWID_AIDS.esp,
+        understeerGradient: 0.0016,
+        muRef: 0.72,
+        osGain: 16000,
+        osBrakeMax: 4500,
+        usGain: 7000,
+        usBrakeMax: 1500,
+      },
+      hsa: { ...KWID_AIDS.hsa, holdTorque: 3600 },
+      // Downhill assist: 4–30 km/h, with the centre differential open too.
+      hdc: {
+        targetHigh: 10 / 3.6,
+        targetLow: 5 / 3.6,
+        maxSpeed: 30 / 3.6,
+        minMode: 0,
+        minSinGrade: 0.03,
+        kp: 0.35,
+        ki: 0.25,
+        iMax: 0.4,
+        brakeMax: 0.6,
+        slipCap: 0.1,
+      },
+    },
+    // Open axle differentials, held by the traction brakes.
+    differential: { front: 0, rear: 0, kinematicOpen: true },
+    // Torsen centre differential (40:60) with lock; low range 2.566.
+    transfer: {
+      labels: ['4H', '4H BLOQ', '4L'],
+      frontShare: 0.4,
+      high: { ratio: 1.0, efficiency: 1.0 },
+      low: { ratio: 2.566, efficiency: 0.97 },
+      onTheFlyMaxSpeed: 100 / 3.6,
+      lowShiftMaxSpeed: 1 / 3.6,
+      espOffInLow: true,
+      espOffLocked: true, // as on the car: locking the centre switches VSC off
+      tcsTorqueCutInLow: true,
+      idleGovernorInLow: true,
+    },
+    chassis: { translationalMass: 'total' },
+    // Four-cylinder diesel: 100 Hz at 3000 rpm with a strong crank order,
+    // a lumpy idle and a dull top end, over the low recorded loop.
+    engineAudio: {
+      rpmIdle: 750,
+      rpmMax: 4200,
+      rateMin: 0.5,
+      rateSpan: 0.8,
+      cutDuck: 0.8,
+      synth: {
+        order: 2,
+        halfOrderMix: 0.35,
+        rockDepthIdle: 0.3,
+        gain: 0.75,
+        harmonics: [1, 0.85, 0.55, 0.4, 0.3],
+        oddEmphasis: 1.0,
+        subRatio: 0.25,
+        filterBase: 260,
+        filterPerRpm: 0.38,
+        rockFadeRpm: 2200,
+        loopMix: 0.7,
+      },
+    },
+    hud: { tachMinRpm: 750, tachMaxRpm: 4500, redZoneRpm: 4200 },
+  },
 };
 
-export const CAR_ORDER: CarId[] = ['sport', 'offroad', 'kwid', 'jimny'];
+export const CAR_ORDER: CarId[] = ['sport', 'offroad', 'kwid', 'jimny', 'prado'];
 
 /** Contactos como vectores three.js (la física los necesita en ese formato). */
 export function chassisVectors(spec: CarSpec): THREE.Vector3[] {

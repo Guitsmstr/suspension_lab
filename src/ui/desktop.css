@@ -311,7 +311,7 @@ body.desktop #menu .pick {
   bottom: 30px;
   left: 40px;
   display: grid;
-  grid-template-columns: minmax(0, 4fr) minmax(0, 5.6fr);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); /* five cars, six tracks: cards of one width */
   gap: 14px 28px;
   align-items: end;
 }
@@ -356,12 +356,24 @@ body.desktop .card span { color: var(--muted); font-size: 13px; }
   body.desktop .card { height: 178px; }
 }
 
-/* Six tracks and four cars still read whole on a narrow window. */
+/* Six tracks and five cars still read whole on a narrow window. */
 @media (max-width: 1399px) {
   body.desktop .card { font-size: 13px; }
   body.desktop .card :is(b, span) { padding-inline: 6px; }
   body.desktop .card span { font-size: 12px; }
   body.desktop #menu .cards { gap: 7px; }
+}
+
+@media (max-width: 1199px) {
+  body.desktop #menu .pick { right: 20px; left: 20px; column-gap: 16px; }
+  body.desktop #menu .cards { gap: 5px; }
+  body.desktop .card :is(b, span) { padding-inline: 3px; }
+  body.desktop .card b { font-size: 11.5px; }
+  body.desktop .card span { font-size: 11px; }
+}
+
+@media (max-width: 999px) {
+  body.desktop .card b { font-size: 10px; }
 }
 
 /* ---------- Pause and settings ---------- */

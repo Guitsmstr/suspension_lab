@@ -33,7 +33,7 @@ const KEYS: ReadonlyArray<[action: string, keys: string[]]> = [
   ['Reiniciar', ['R']],
   ['Pausa y volver', ['Esc', 'P']],
   ['Cambiar cámara', ['C']],
-  ['Tracción 2H, 4H, 4L', ['L']],
+  ['Cambiar tracción 4x4', ['L']],
   ['Menú de coche y pista', ['M']],
   ['Siguiente coche', ['V']],
   ['Siguiente pista', ['T']],

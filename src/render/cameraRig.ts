@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import type { Vehicle } from '../vehicle/vehicle';
+import type { CameraFraming } from '../vehicle/cars';
 
 export type CameraMode = 'chase' | 'hood' | 'orbit';
 
@@ -26,7 +27,8 @@ const HEAD_LIMIT = 0.055;
 /** Look into the bend: share of the road wheels' angle, and how fast the head turns [1/s]. */
 const LOOK_SHARE = 0.24;
 const LOOK_RATE = 2.6;
-const SHOWCASE_DISTANCE = 6.4;
+/** Framing of a car that brings none of its own. */
+const FRAMING: CameraFraming = { hoodZ: -0.55, chaseBack: 0, chaseUp: 0, showcase: 6.4 };
 
 export class CameraRig {
   mode: CameraMode = 'chase';
@@ -116,12 +118,13 @@ export class CameraRig {
     const forward = this.tmp.copy(this.up).set(0, 0, 1).applyQuaternion(this.carQuat);
     const speed = vehicle.velocity.length();
     this.fitLens(camera, this.seated ? SEAT_LENS : OPEN_LENS);
+    const framing = vehicle.framing ?? FRAMING;
 
     if (this.showcase) {
       const yaw = Math.atan2(forward.x, forward.z);
       const sin = Math.sin(yaw + SHOWCASE_ANGLE);
       const cos = Math.cos(yaw + SHOWCASE_ANGLE);
-      camera.position.set(pos.x + sin * SHOWCASE_DISTANCE, pos.y + 1.15, pos.z + cos * SHOWCASE_DISTANCE);
+      camera.position.set(pos.x + sin * framing.showcase, pos.y + 1.15, pos.z + cos * framing.showcase);
       // Aim left of the car and below it: the text and the cards stay clear.
       camera.lookAt(this.look.set(pos.x - cos * 0.75, pos.y - 0.55, pos.z + sin * 0.75));
       return;
@@ -136,7 +139,7 @@ export class CameraRig {
       // POV de conductor con guías visuales: cámara un poco más atrás y
       // arriba que el ojo, mirando algo más abajo para encuadrar capó,
       // aletas y retrovisores además de la pista.
-      this.camPos.set(0, vehicle.hoodY + 0.12, -0.55).applyQuaternion(this.carQuat).add(pos);
+      this.camPos.set(0, vehicle.hoodY + 0.12, framing.hoodZ).applyQuaternion(this.carQuat).add(pos);
       camera.position.copy(this.camPos);
       this.look.set(0, vehicle.hoodY - 0.42, 26).applyQuaternion(this.carQuat).add(pos);
       camera.lookAt(this.look);
@@ -176,8 +179,8 @@ export class CameraRig {
     // lejos (si no, el morro tapa la pista) y la cámara se eleva y retrasa un
     // poco en vez de pegarse al techo del coche.
     const lookAhead = 4.5 + speed * 0.28;
-    const camHeight = 2.25 + Math.min(1.6, speed * 0.035);
-    const effDistance = this.distance + Math.min(4, speed * 0.05);
+    const camHeight = 2.25 + framing.chaseUp + Math.min(1.6, speed * 0.035);
+    const effDistance = this.distance + framing.chaseBack + Math.min(4, speed * 0.05);
 
     const desired = this.desired
       .copy(pos)

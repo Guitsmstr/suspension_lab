@@ -24,6 +24,7 @@ import {
   LEGACY_TIRE,
   chassisVectors,
   type CarId,
+  type CameraFraming,
   type CarSpec,
   type RigidAxleSpec,
   type TransferSpec,
@@ -497,6 +498,8 @@ export class Vehicle {
   liftArea = DEFAULT_LIFT_AREA;
   /** Altura del ojo del conductor para la cámara del capó. */
   hoodY = 1.18;
+  /** Camera framing of the active car; undefined = the rig's own. */
+  framing: CameraFraming | undefined;
   /** Brake data of the active car (`CarSpec.brakes`), cached on the cold path. */
   private brakeMaxTorque = LEGACY_BRAKES.maxTorque;
   private brakeShareFront = LEGACY_BRAKES.shareFront;
@@ -716,6 +719,7 @@ export class Vehicle {
     this.chassisContacts = chassisVectors(spec);
     this.solidContacts.setCar(spec.outline);
     this.hoodY = spec.hoodY;
+    this.framing = spec.framing;
     this.brakeMaxTorque = spec.brakes.maxTorque;
     this.brakeShareFront = spec.brakes.shareFront;
     this.brakeShareRear = spec.brakes.shareRear;
@@ -748,6 +752,7 @@ export class Vehicle {
     if (this.aids !== null && spec.transfer !== null) {
       // Transfer-aware aids (E2-S8 §6.1–6.2): cold flags; the mode follows requestTransfer.
       this.aids.espOffInLow = spec.transfer.espOffInLow;
+      this.aids.espOffLocked = spec.transfer.espOffLocked === true;
       this.aids.tcsTorqueCutInLow = spec.transfer.tcsTorqueCutInLow;
     }
 
@@ -1001,10 +1006,10 @@ export class Vehicle {
     const steerInput = Math.sign(lockRad) * steerMax;
 
     // ---------------- Tren motriz ----------------
-    // Transfer case (E2-S8 design §4.3): 2H rear only, 4H/4L a 0.5 seed split
+    // Transfer case (E2-S8 design §4.3): the car's split in mode 0, locked modes a 0.5 seed split
     // with the centre-lock projection below. Legacy cars read `driveBias`.
     const transfer = this.transferSpec;
-    const frontShare = transfer === null ? P.driveBias : this.transferMode === 0 ? 0 : 0.5;
+    const frontShare = transfer === null ? P.driveBias : this.transferMode === 0 ? transfer.frontShare : 0.5;
     let drivenOmega = 0;
     let drivenCount = 0;
     for (let i = 0; i < 4; i++) {

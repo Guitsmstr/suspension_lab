@@ -271,3 +271,12 @@ The mirrors are painted, not live: the Paseo draws only what the main camera see
 The stakeholder ordered a white Land Cruiser Prado 2026 that looks the same as the photographs (E2-S19). The body is not sculpted: `scripts/prado_build.py` holds curves measured on Toyota Panama's turntable pictures through a calibrated camera, and trims each panel out of those surfaces, so a correction is a number in the script and the model can be rebuilt from nothing. The visual target is the Panama TX-H with rectangular lamps, in white; European white pictures serve for paint and light only.
 
 The body has more curvature than the other cars, so its normals are stored as 16-bit integers (`KHR_mesh_quantization`, read natively by three.js) to stay inside 1.3 MB. Brake calipers are separate nodes that the current wheel loader ignores. The car is not in the garage yet; driving it is a later story. D57 and D58 belong to branches in progress.
+
+## D60 — The Prado drives as the Panama TX-H 2.8 diesel · 2026-12-23 · accepted
+
+The finished model became the fifth car (`prado`) on a direct order; no spec, design or task document for this step was approved by the stakeholder.
+
+- **Trim.** 2.8 turbo diesel with 8-speed automatic and permanent 4WD, the trim the model depicts. Data and sources in `docs/specs/e2-s19-prado/research.md`. Roll stiffness, tyre grip and driveline efficiency are calibrated to published figures or plausible ranges.
+- **Transfer.** Keys and selector give `4H`, `4H BLOQ`, `4L`. `TransferSpec` now carries the labels and the mode-0 front torque share; locking the centre switches VSC off, as on the car. The downhill control works from mode 0.
+- **Other data fields.** Governed top speed (`speedLimit`), per-car camera framing, and the GLB calipers follow the hub without spinning.
+- **Proof driver.** The full-lap driver takes the Prado through bends at 1.4 m/s² (2.4 for the Jimny): faster, it runs wide in the 7 m downhill hairpin near 22.2 km, leaves the trail and cannot get back by itself.

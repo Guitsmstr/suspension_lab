@@ -107,7 +107,7 @@ await page.screenshot({ path: `${OUT}/02-loaded.png` });
 
 // E3-S5 R9/R10: fixture coche → URLs de modelo — mapa loader→URL en
 // `src/render/sportBody.ts:14-20`, cadenas por coche en `src/vehicle/cars.ts`
-// (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster de 4 (E2-S8 R68);
+// (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster of 5 (E2-S19);
 // la comprobación de cobertura falla en cerrado si aparece un id nuevo.
 // Jimny: fitted shell (E2-S8 T10); its procedural body is only the R55 fallback.
 const CAR_MODEL_URLS = {
@@ -115,6 +115,7 @@ const CAR_MODEL_URLS = {
   offroad: [],
   kwid: ['/assets/cars/kwid_body.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
   jimny: ['/assets/cars/jimny_body.glb', '/assets/cars/jimny_wheels.glb', '/assets/cars/jimny_cabin.glb'],
+  prado: ['/assets/cars/prado_body.glb', '/assets/cars/prado_wheels.glb'],
 };
 
 // --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---
@@ -485,8 +486,8 @@ const waitCarId = async (id) => {
   }
 };
 const roster = await page.evaluate(() => window.__sim.roster());
-check('el garaje ofrece 4 coches con el Jimny al final (E2-S8 R61/R68)',
-  roster.length === 4 && roster.join(',') === 'sport,offroad,kwid,jimny', roster.join(','));
+check('el garaje ofrece 5 coches con el Prado al final (E2-S19)',
+  roster.join(',') === 'sport,offroad,kwid,jimny,prado', roster.join(','));
 const startId = await page.evaluate(() => window.__sim.carId());
 const startIdx = roster.indexOf(startId);
 const comHeights = [await page.evaluate(() => window.__sim.vehicle.comHeight)];
@@ -734,7 +735,7 @@ await page.waitForTimeout(1800);
 await page.screenshot({ path: `${OUT}/07-front.png` });
 
 // --- 5e. E2-S2 T10 (R27/R28/R29/R38/R39): aids HUD, tachometer and gear per car ---
-// Cycles cars with V (sport → offroad → kwid → jimny) and reads the real DOM.
+// Cycles cars with V (sport → offroad → kwid → jimny → prado) and reads the real DOM.
 const hudAids = () => page.evaluate(() => {
   const vis = (id) => {
     const el = document.getElementById(id);
@@ -963,6 +964,22 @@ await switchCar('jimny');
   check('jimny: al volver a elegirlo arranca en 2H (R19)',
     before === 1 && back.mode === 0 && back.badge === '2H' && back.selectorValue === '0',
     `antes=${before} ahora=${back.badge}`);
+}
+// E2-S19: the Prado has its own files, transfer names and HUD.
+{
+  await switchCar('prado');
+  await page.waitForFunction(() => window.__sim.carVisual.externalAttached, undefined, { timeout: transferTimeout });
+  const u = await transferUi();
+  const options = await page.evaluate(() => [...document.querySelectorAll('#params .param[data-key="transferMode"] option')]
+    .map((o) => o.textContent).join(','));
+  check('prado: full-time 4x4 reads «4H», with «4H BLOQ» and «4L» in the selector (E2-S19)',
+    u.car === 'prado' && u.badge === '4H' && u.mode === 0 && options === '4H,4H BLOQ,4L' && u.hdc && !u.driveBias,
+    `${u.badge} [${options}]`);
+  const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name));
+  check('prado: its two models load when chosen (E2-S19)',
+    CAR_MODEL_URLS.prado.every((url) => loaded.some((name) => name.endsWith(url))));
+  await page.screenshot({ path: `${OUT}/09f-prado-hud.png` });
+  await switchCar('jimny');
 }
 
 await page.keyboard.press('o');

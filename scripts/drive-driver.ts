@@ -1,4 +1,4 @@
-import { CARS } from '../src/vehicle/cars';
+import { CARS, type CarId } from '../src/vehicle/cars';
 import { ParamStore } from '../src/vehicle/params';
 import { Vehicle, type TransferMode } from '../src/vehicle/vehicle';
 import type { Projection, TrailPoint } from '../src/world/drive/contract';
@@ -21,6 +21,12 @@ const CRAWL: Record<Obstacle['kind'], number> = {
   crossed: 1.7, gully: 2.2, stones: 2.0, ledges: 1.6, slabs: 1.8, mud: 3.6, roots: 2.6, logs: 1.5,
   sideslope: 3, ditch: 2, potholes: 2.8, ripples: 3.6, cobbles: 2.4, moor: 3.4,
 };
+/**
+ * Sideways acceleration a car's driver allows in a bend [m/s²], 2.4 unless
+ * listed. The Prado is long and heavy: on a gravel descent braking takes most
+ * of the grip of its tyres, and faster it runs wide of the 7 m hairpin.
+ */
+const BEND_PACE: Partial<Record<CarId, number>> = { prado: 1.4 };
 /** A wheel hangs when it carries less than this [N]. */
 const HANGING = 60;
 
@@ -31,7 +37,7 @@ export const turn = (a: number, b: number): number => Math.atan2(Math.sin(b - a)
 /** One pass over an obstacle. */
 export interface Crossing { obstacle: Obstacle; slowest: number; /** Where it was slowest, as `s` and `o`. */ worst: [number, number]; time: number; /** Most wheels in the air at once, and seconds with any. */ hanging: number; aloft: number; pitch: number; roll: number; /** Seconds with the underbody or an axle on the ground. */ scrape: number }
 export interface Trip { /** Reached metre, seconds, largest offset beyond the edge [m]. */ s: number; time: number; out: number; resets: number; mean: number; wet: boolean; /** Times it had to back up. */ backed: number; /** Vertical acceleration of the body off the obstacles: root mean square and peak [m/s²]. */ shake: number; jolt: number; /** Where it struck something solid, and how fast [m/s]. */ knocks: { s: number; o: number; speed: number }[]; crossings: Crossing[]; end: number[] }
-export interface Plan { mode?: TransferMode; /** Speed on a clear trail [m/s]. */ pace?: number; /** Which of two lines to take. */ line?: 'easy' | 'hard'; /** Offset to hold instead [m]. */ offset?: number; /** Most throttle it gives, for a driver who does not press on when the car slows. */ effort?: number; /** Whether it may back up; without, it gives up when stuck. */ retry?: boolean; /** What stands beside the trail. */ solids?: SolidStore }
+export interface Plan { /** The car driven; the Jimny by default. */ car?: CarId; mode?: TransferMode; /** Speed on a clear trail [m/s]. */ pace?: number; /** Which of two lines to take. */ line?: 'easy' | 'hard'; /** Offset to hold instead [m]. */ offset?: number; /** Most throttle it gives, for a driver who does not press on when the car slows. */ effort?: number; /** Whether it may back up; without, it gives up when stuck. */ retry?: boolean; /** What stands beside the trail. */ solids?: SolidStore }
 
 /** Cells that a car on the trail between two metres may touch. */
 export function cellsAlong(from: number, length: number): readonly (readonly [number, number])[] {
@@ -54,13 +60,13 @@ export function solidsAlong(terrain: DriveTerrain, from: number, length: number)
   return store;
 }
 
-/** The Jimny at rest on the trail, headed along it or at `aim`. */
-export function park(terrain: DriveTerrain, s: number, o: number, mode: TransferMode, solids: SolidStore | ObstacleField = new ObstacleField(), aim?: { x: number; z: number }): Vehicle {
+/** A car at rest on the trail, headed along it or at `aim`. */
+export function park(terrain: DriveTerrain, s: number, o: number, mode: TransferMode, solids: SolidStore | ObstacleField = new ObstacleField(), aim?: { x: number; z: number }, car: CarId = 'jimny'): Vehicle {
   const world = new SwitchableTerrain(), obstacles = new SwitchableObstacles(), params = new ParamStore();
   world.selectCocora(terrain);
   obstacles.cocora = solids;
-  params.applyPreset(CARS.jimny.preset);
-  const v = new Vehicle(params, world, obstacles, 'jimny'), p = drivePoint(wrapDistance(s), o, place());
+  params.applyPreset(CARS[car].preset);
+  const v = new Vehicle(params, world, obstacles, car), p = drivePoint(wrapDistance(s), o, place());
   v.setSpawn(p.x, p.z, aim === undefined ? p.yaw : Math.atan2(aim.x - p.x, aim.z - p.z));
   if (v.requestTransfer(mode) !== 'ok') throw new Error('Drive: transfer refused');
   for (let i = 0; i < 300; i++) v.step(DT, HOLD);
@@ -83,11 +89,11 @@ function lineAt(s: number, line: 'easy' | 'hard'): number {
 
 /** Drives from metre `from` for `length` metres. */
 export function driveTrail(terrain: DriveTerrain, from: number, length: number, plan: Plan = {}): Trip {
-  const { mode = 1, pace = 11, line = 'easy', offset, effort, retry = true } = plan;
-  const v = park(terrain, from, offset ?? 0, mode, plan.solids), q = spot(), p = place();
+  const { car = 'jimny', mode = 1, pace = 11, line = 'easy', offset, effort, retry = true } = plan;
+  const v = park(terrain, from, offset ?? 0, mode, plan.solids, undefined, car), q = spot(), p = place();
   const input = { throttle: 0, brake: 0, steer: 0, handbrake: false };
   const trip: Trip = { s: 0, time: 0, out: -Infinity, resets: 0, mean: 0, wet: false, backed: 0, shake: 0, jolt: 0, knocks: [], crossings: [], end: [] };
-  const lock = CARS.jimny.preset.steerLock * Math.PI / 180, patience = length / 0.8 + 30, tick = 4 * DT;
+  const lock = CARS[car].preset.steerLock * Math.PI / 180, patience = length / 0.8 + 30, tick = 4 * DT;
   let rides = 0, push = 0, still = 0, back = 0, dodge = 0, open: Crossing | null = null;
   while (trip.s < length && trip.time < patience) {
     terrain.project(v.position.x, v.position.z, q);
@@ -101,7 +107,7 @@ export function driveTrail(terrain: DriveTerrain, from: number, length: number, 
     for (let d = -2; d < 22; d += 3) {
       const near = wrapDistance(q.s + d), room = Math.max(0, d - 2.5), i = obstacleAt(near);
       const bend = Math.abs(turn(drivePoint(near, 0, p).yaw, drivePoint(wrapDistance(near + 3), 0, p).yaw)) / 3;
-      let safe = Math.sqrt(2.4 / Math.max(0.01, bend));
+      let safe = Math.sqrt((BEND_PACE[car] ?? 2.4) / Math.max(0.01, bend));
       if (i >= 0) safe = Math.min(safe, CRAWL[OBSTACLES[i].kind] / OBSTACLES[i].size);
       target = Math.min(target, Math.sqrt(safe * safe + 2 * 1.8 * room));
     }
