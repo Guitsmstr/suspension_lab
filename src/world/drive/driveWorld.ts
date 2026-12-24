@@ -21,6 +21,7 @@ import { JobPool } from './jobPool';
 import { newHit } from './curve';
 import { DRIVE_LENGTH, trailIndex } from './route';
 import { driveSoil, newSoil } from './soil';
+import { LandmarksView } from './landmarksView';
 import { buildLooks, loadScans, type Scans } from './looks';
 import { PlantsView } from './plantsView';
 import { DriveTerrain } from './terrain';
@@ -66,6 +67,7 @@ export class DriveWorld {
   private readonly hit = newHit();
   private readonly growth = new PlantsView(this.terrain, this.obstacles, this.anchor);
   private readonly fences = new FencesView(this.terrain, this.obstacles);
+  private readonly landmarks = new LandmarksView(this.obstacles);
   private readonly groves = groveField();
   private readonly waves = new FordWaves(this.terrain);
   private readonly water = new WaterView(this.terrain, this.waves.wakes);
@@ -99,7 +101,7 @@ export class DriveWorld {
     this.pool.own('stream', this.water);
     this.pool.own('relief', this.sky);
     this.detail.name = 'drive-detail';
-    this.group.add(this.growth.group, this.fences.group, this.trail.group, this.ground.mesh, this.groves.mesh, this.water.group, this.sky.group, this.detail);
+    this.group.add(this.growth.group, this.fences.group, this.landmarks.group, this.trail.group, this.ground.mesh, this.groves.mesh, this.water.group, this.sky.group, this.detail);
     this.buildDetail();
   }
 
@@ -121,6 +123,7 @@ export class DriveWorld {
     const level = this.isReduced, looks = buildLooks(level, scans);
     this.growth.setLooks(looks);
     this.fences.setLevel(this.reduced);
+    this.landmarks.setLevel(this.reduced);
     // The shapes ask for their textures: only then is there something to wait for, and to picture.
     await texturesArrived();
     if (!this.renderer || level !== this.isReduced || this.gone) return;
@@ -179,6 +182,7 @@ export class DriveWorld {
     if (call === this.preparing) {
       this.growth.stream(x, z, true);
       this.fences.stream(this.trail.s, true);
+      this.landmarks.stream(x, z, true);
       this.waves.follow(this.trail.s, true);
     }
     // A later call takes over: this one then ends without waiting for its place.
@@ -229,6 +233,7 @@ export class DriveWorld {
     while (pool.room && this.order(x, z));
     this.growth.stream(x, z);
     this.fences.stream(this.trail.s);
+    this.landmarks.stream(x, z);
     this.waves.follow(this.trail.s);
     AIR.airTime.value += dt;
     this.air.follow(dt, this.trail.s, this.sky);
@@ -268,6 +273,7 @@ export class DriveWorld {
     this.plants.texture.dispose();
     this.growth.dispose();
     this.fences.dispose();
+    this.landmarks.dispose();
     this.groves.dispose();
     this.water.dispose();
     this.waves.dispose();

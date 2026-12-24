@@ -89,6 +89,11 @@ export const palmCrownSize = (p: Readonly<Plant>): number => 0.85 + p.u * 0.35;
 export const rockShape = (p: Readonly<Plant>): number => Math.floor(p.u * ROCK_SHAPES.length);
 const rockSolids = (out: SolidSpec[], p: Readonly<Plant>, ground: number): void => addRockSolids(out, p.x, p.y, p.z, ground, p.size, rockShape(p), p.yaw);
 const rockTint = (p: Readonly<Plant>, out: Tint): void => grey(1.05 * (0.8 + p.v * 0.4), out);
+/** Yellow guayacanes and purple sietecueros. */
+const petals = ({ u, v }: Readonly<Plant>, out: Tint): void => {
+  const light = 0.88 + 0.12 * u;
+  if (v < 0.5) { out.r = light; out.g = 0.60 * light; out.b = 0.03; } else { out.r = 0.56 * light; out.g = 0.21 * light; out.b = 0.57 * light; }
+};
 
 export const SPECIES: readonly Species[] = [
   ...FLORA_SPECIES,
@@ -103,6 +108,11 @@ export const SPECIES: readonly Species[] = [
     id: 'round', grid: 'canopy', clear: [1.5, 0.9], shore: 0.6, tall: 9, wide: 3.9, shade: 'tree',
     share: (s) => 0.52 * s.biome.forest + 0.42 * bank(s) * (1 - s.biome.forest) + 0.006 * s.biome.pasture,
     size: (u) => 0.75 + u * 0.6, tint: leafTint,
+    solids: (out, p) => out.push(treeSolid(p.x, p.y, p.z, p.size, stretch(p))),
+  },
+  {
+    // Only where `landmarks.ts` puts one.
+    id: 'bloom', grid: 'canopy', clear: [1.5, 0.9], shore: 0.6, tall: 9, wide: 3.9, shade: 'tree', share: () => 0, size: () => 1.2, tint: petals,
     solids: (out, p) => out.push(treeSolid(p.x, p.y, p.z, p.size, stretch(p))),
   },
   {

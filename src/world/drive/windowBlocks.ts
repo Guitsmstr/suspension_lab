@@ -3,6 +3,7 @@ import { LONGEST_SHADOW, ShadePainter, type Occluder } from '../cocora/shadePain
 import { CELL, plantCell, plantShade } from './cells';
 import { newHit } from './curve';
 import { hillHeight } from './land';
+import { LANDMARKS, landmarkShade } from './landmarks';
 import { trailHalfWidth, trailIndex, WIDEST_HALF, wrapDistance } from './route';
 import { driveSoil, newSoil } from './soil';
 import { rank } from './species';
@@ -41,6 +42,9 @@ export function buildPlants(terrain: DriveTerrain, bx: number, bz: number, out: 
   }
 }
 
+/** Those of the landmarks, which stand in no cell. */
+const built = LANDMARKS.flatMap(landmarkShade);
+
 /** Shadow casters of the cells made last, so blocks side by side share them. */
 const casters = new Map<number, Occluder[]>();
 const KEPT_CELLS = 300;
@@ -54,6 +58,7 @@ function castersOf(terrain: DriveTerrain, i: number, j: number): readonly Occlud
       const o: Occluder = { x: 0, z: 0, height: 0, spread: 0, kind: 'rock' };
       if (plantShade(plant, o)) list.push(o);
     }
+    for (const o of built) if (Math.floor(o.x / CELL) === i && Math.floor(o.z / CELL) === j) list.push(o);
     if (casters.size >= KEPT_CELLS) casters.delete(casters.keys().next().value!);
     casters.set(key, list);
   }

@@ -1,6 +1,6 @@
 import { lattice, valueNoise } from '../cocora/route';
 import { SUN_WAY } from '../cocora/weather';
-import { plantAt } from './cells';
+import { CELL, placedPlants, plantAt } from './cells';
 import type { Biome } from './contract';
 import { biomeAt, hillHeight } from './land';
 import { GRIDS, palmCrownSize, SPECIES, stretch, type Plant, type Tint } from './species';
@@ -30,22 +30,28 @@ const byte = (v: number): number => Math.round(255 * Math.min(1, Math.max(0, v))
 export function buildSingles(terrain: DriveTerrain, ci: number, cj: number, out: Float32Array, far = false): number {
   const n = (far ? PALMS : SINGLES) / GRIDS.canopy;
   let k = 0;
-  for (let j = cj * n; j < (cj + 1) * n; j++) for (let i = ci * n; i < (ci + 1) * n; i++) {
-    const rank = lattice(i * 7 + 31, j * 11 - 5);
-    if (far && (rank >= KEPT_FAR || k === out.length)) continue;
-    if (!plantAt(terrain, 'canopy', i, j, plant)) continue;
-    const s = SPECIES[plant.species], palm = s.id === 'palm', row = CARD_SPECIES.indexOf(plant.species);
-    if (far && !palm) continue;
-    s.tint(plant, tint);
-    out[k] = plant.x;
-    out[k + 1] = plant.y;
-    out[k + 2] = plant.z;
-    out[k + 3] = palm ? plant.size : plant.size * stretch(plant);
-    out[k + 4] = row + Math.min(0.999, plant.yaw / (2 * Math.PI));
+  const add = (p: Readonly<Plant>, rank: number): void => {
+    const s = SPECIES[p.species], palm = s.id === 'palm', row = CARD_SPECIES.indexOf(p.species);
+    if (row < 0 || k === out.length || (far && !palm)) return;
+    s.tint(p, tint);
+    out[k] = p.x;
+    out[k + 1] = p.y;
+    out[k + 2] = p.z;
+    out[k + 3] = palm ? p.size : p.size * stretch(p);
+    out[k + 4] = row + Math.min(0.999, p.yaw / (2 * Math.PI));
     out[k + 5] = byte(tint.r) + byte(tint.g) * 256 + byte(tint.b) * 65536;
-    out[k + 6] = palm ? palmCrownSize(plant) : plant.size;
+    out[k + 6] = palm ? palmCrownSize(p) : p.size;
     out[k + 7] = rank;
     k += CARD_WORDS;
+  };
+  for (let j = cj * n; j < (cj + 1) * n; j++) for (let i = ci * n; i < (ci + 1) * n; i++) {
+    const rank = lattice(i * 7 + 31, j * 11 - 5);
+    if (far && rank >= KEPT_FAR) continue;
+    if (plantAt(terrain, 'canopy', i, j, plant)) add(plant, rank);
+  }
+  if (!far) {
+    const cells = SINGLES / CELL;
+    for (let j = cj * cells; j < (cj + 1) * cells; j++) for (let i = ci * cells; i < (ci + 1) * cells; i++) for (const p of placedPlants(terrain, i, j)) add(p, 0);
   }
   return k / CARD_WORDS;
 }

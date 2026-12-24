@@ -3,6 +3,7 @@ import { lattice } from '../cocora/route';
 import type { Occluder } from '../cocora/shadePainter';
 import { ROCK_SHAPES, rockStands } from '../cocora/solidShapes';
 import { newHit } from './curve';
+import { floorDistance, LONE_PLANTS } from './landmarks';
 import { LOOSE_OBJECTS } from './features';
 import { LOG } from './floraSpecies';
 import { biomeAt, hillHeight } from './land';
@@ -45,6 +46,9 @@ export function plantAt(terrain: DriveTerrain, grid: Grid, i: number, j: number,
   biomeAt(x, z, site.biome);
   site.trail = trailDistance(x, z);
   if (site.trail < 0) return false;
+  for (const p of LONE_PLANTS) if (Math.abs(x - p.x) < p.room && Math.abs(z - p.z) < p.room && Math.hypot(x - p.x, z - p.z) < (grid === 'canopy' ? p.room : 0.35 * p.room)) return false;
+  const floor = floorDistance(x, z);
+  if (floor < 0.4) return false;
   site.shore = shoreDistance(x, z);
   site.height = hillHeight(x, z);
   let roll = draw(3);
@@ -52,7 +56,7 @@ export function plantAt(terrain: DriveTerrain, grid: Grid, i: number, j: number,
     roll -= s.share(site);
     if (roll >= 0) continue;
     const size = s.size(draw(4), site);
-    if (site.trail < s.clear[0] + s.clear[1] * size || site.shore < s.shore) return false;
+    if (site.trail < s.clear[0] + s.clear[1] * size || site.shore < s.shore || floor < Math.min(4.5, 0.5 * s.wide * (s.id === 'palm' ? 1 : size))) return false;
     out.species = index;
     out.x = x;
     out.z = z;
@@ -73,8 +77,14 @@ const STOUT = STANDS / (LOG.radius * 1.75);
 /** Size of a rock of a shape whose footprint has this radius. */
 const rockSize = (radius: number, shape: number): number => radius / Math.sqrt(ROCK_SHAPES[shape][0] * ROCK_SHAPES[shape][1]);
 
-/** Boulders and logs of the obstacles, by cell. */
+/** Plants and stones put down one by one, by cell: boulders and logs of the obstacles, and lone trees. */
 const placed = new Map<string, Plant[]>();
+const put = (plant: Plant): void => {
+  const key = `${Math.floor(plant.x / CELL)},${Math.floor(plant.z / CELL)}`, list = placed.get(key);
+  if (list) list.push(plant);
+  else placed.set(key, [plant]);
+};
+LONE_PLANTS.forEach(({ id, x, z, size, v }, k) => put({ species: speciesIndex(id), x, y: NaN, z, size, yaw: lattice(k, 11) * 2 * Math.PI, u: id === 'boulder' ? v : lattice(k, 13), v }));
 {
   const boulder = speciesIndex('boulder'), log = speciesIndex('mossy-log'), at = { x: 0, y: 0, z: 0, yaw: 0, halfWidth: 0 };
   LOOSE_OBJECTS.forEach(({ s, o, size, kind }, k) => {
@@ -85,9 +95,7 @@ const placed = new Map<string, Plant[]>();
     // A log lies along the trail.
     const plant: Plant = kind === 'log' ? { species: log, x: at.x, y: NaN, z: at.z, size: Math.max(STOUT, size / LOG.length), yaw: at.yaw - Math.PI / 2, u, v }
       : { species: boulder, x: at.x, y: NaN, z: at.z, size: rockSize(size, shape), yaw: lattice(k, 6) * 2 * Math.PI, u, v };
-    const key = `${Math.floor(at.x / CELL)},${Math.floor(at.z / CELL)}`, list = placed.get(key);
-    if (list) list.push(plant);
-    else placed.set(key, [plant]);
+    put(plant);
   });
 }
 
@@ -105,9 +113,15 @@ export function plantCell(terrain: DriveTerrain, ci: number, cj: number, grids: 
       plant = spare();
     }
   }
-  if (grids.includes('shrub')) for (const p of placed.get(`${ci},${cj}`) ?? []) out.push({ ...p, y: terrain.heightAt(p.x, p.z) });
+  out.push(...placedPlants(terrain, ci, cj).filter(({ species }) => grids.includes(SPECIES[species].grid)));
   return out;
 }
+
+/** What was put down one by one in a cell. */
+export const placedPlants = (terrain: DriveTerrain, ci: number, cj: number): Plant[] => (placed.get(`${ci},${cj}`) ?? []).map((p) => {
+  const { tall, shade } = SPECIES[p.species];
+  return { ...p, y: tall > 2 ? footing(terrain, p.x, p.z, TRUNK_FOOT) : shade === 'rock' && p.size > 1.5 ? footing(terrain, p.x, p.z, ROCK_FOOT * p.size) : terrain.heightAt(p.x, p.z) };
+});
 
 export function plantSolids(plants: readonly Plant[]): SolidSpec[] {
   const out: SolidSpec[] = [];

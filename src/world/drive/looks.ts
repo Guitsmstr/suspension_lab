@@ -21,6 +21,8 @@ export interface Part {
   readonly tinted?: boolean;
   /** Factor its material puts on the texture, for the pictures on the cards. */
   readonly gain?: THREE.Color;
+  /** In flower: its texture gives light and shade only, and the tint all of the colour. */
+  readonly petals?: boolean;
   /** This part is the crown of a palm: its card stands on a trunk of its own. */
   readonly crown?: boolean;
 }
@@ -106,6 +108,7 @@ export function buildLooks(reduced: boolean, { rocks, ferns }: Scans): Look[] {
     if (trunk) parts.push({ geometry: trunk, material: wood(), place: upright(0.15) });
     return parts;
   };
+  const round = tree(0, reduced ? 160 : 380, 'round'), bloom = round.map((part, i): Part => (i === 0 ? { ...part, material: foliage('petals', 0.05), petals: true, gain: new THREE.Color(1, 1, 1) } : { ...part, material: wood() }));
   const shadow = !reduced, to = reduced ? 72 : 98, whole = reduced ? 22 : 26;
   return [
     {
@@ -114,7 +117,8 @@ export function buildLooks(reduced: boolean, { rocks, ferns }: Scans): Look[] {
         { geometry: crown, material: foliage('frond', 0.13), place: palmTop, tinted: true, gain: new THREE.Color(0.86, 0.92, 0.86), crown: true },
       ],
     },
-    { species: ['round'], card: { width: 9.4, height: 10, low: -0.3, tone: [1.06, 1.05, 1.15], through: 1 }, to, fade: HANDOVER, whole, shadow, parts: tree(0, reduced ? 160 : 380, 'round') },
+    { species: ['round'], card: { width: 9.4, height: 10, low: -0.3, tone: [1.06, 1.05, 1.15], through: 1 }, to, fade: HANDOVER, whole, shadow, parts: round },
+    { species: ['bloom'], card: { width: 9.4, height: 10, low: -0.3, tone: [1.06, 1.05, 1.15], through: 1 }, to, fade: HANDOVER, whole, shadow, parts: bloom },
     { species: ['tall'], card: { width: 7, height: 12.6, low: -0.3, tone: [1.05, 1.04, 1.10], through: 1 }, to, fade: HANDOVER, whole, shadow, parts: tree(1, reduced ? 120 : 270, 'tall') },
     { species: ['shrub'], to: to + 20, fade: 30, whole, shadow, parts: tree(2, reduced ? 38 : 74, 'shrub') },
     ...rocks.map((mesh, piece) => scan(['boulder', 'stone'], mesh, piece, reduced ? 115 : 124, 110, ROCK_SINK, 1, shadow)),

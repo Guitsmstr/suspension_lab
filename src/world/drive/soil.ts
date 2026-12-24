@@ -5,6 +5,7 @@ import type { Biome } from './contract';
 import { newHit } from './curve';
 import { featureSoil, featureTracks, type FeatureSoil } from './features';
 import { biomeAt } from './land';
+import { yard } from './landmarks';
 import { DRIVE_LENGTH, trailHalfWidth, trailIndex, wrapDistance, WIDEST_HALF } from './route';
 import { fallRock, pondBed, soaked, stonesAt } from './water';
 
@@ -66,6 +67,8 @@ export function landSoil(x: number, z: number, b: Readonly<Biome>, out: DriveSoi
   out.wet = Math.min(1, (b.stones > 0 ? soaked(x, z) : 0) + 0.34 * b.wet * (1 - b.stones) + 0.2 * b.stones * smooth((valueNoise(x * 0.8, z * 0.8) - 0.4) * 3));
   out.forest = b.forest;
   out.moor = b.moor;
+  const trodden = yard(x, z) * (1 - b.stones);
+  if (trodden > 0) out.clay = Math.max(out.clay, trodden * (1 - out.rock));
   const bed = pondBed(x, z);
   if (bed > 0) {
     out.clay *= 1 - bed;
