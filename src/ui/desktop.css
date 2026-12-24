@@ -80,6 +80,21 @@ body.desktop #hud .speed small {
   color: var(--muted);
 }
 
+body.desktop #hud #cruise {
+  position: absolute;
+  top: 22px;
+  right: 92px;
+  padding: 3px 9px 4px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 700 13px/1.1 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+  text-align: center;
+}
+
+body.desktop #hud #cruise[hidden] { display: none; }
+body.desktop #hud #cruise b { display: block; font: 700 26px/1 var(--num); }
+
 body.desktop #hud .gear {
   position: absolute;
   top: 16px;
@@ -258,6 +273,10 @@ body.desktop #fps {
 @media (max-width: 1399px) {
   /* Between the map and the dash, which leave it less room on the right. */
   body.desktop #key-help { left: 44%; gap: 12px; padding: 9px 13px; font-size: 13px; }
+}
+
+/* All the keys fit between map and dash only on a wide screen. */
+@media (max-width: 1699px) {
   body.desktop #key-help .extra { display: none; }
 }
 

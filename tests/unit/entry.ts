@@ -17,3 +17,4 @@ import './drive.test.ts';
 import './driveWorld.test.ts';
 import './headLook.test.ts';
 import './mirrorOptics.test.ts';
+import './cruise.test.ts';

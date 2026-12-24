@@ -20,7 +20,7 @@ import { GroundView } from './groundView';
 import { bakeImpostors, type Impostors } from './impostors';
 import { JobPool } from './jobPool';
 import { newHit } from './curve';
-import { DRIVE_LENGTH, trailIndex } from './route';
+import { DRIVE_BOUND, DRIVE_LENGTH, trailIndex } from './route';
 import { driveSoil, newSoil } from './soil';
 import { LandmarksView } from './landmarksView';
 import { buildLooks, loadScans, type Scans } from './looks';
@@ -37,8 +37,6 @@ interface Streamed {
   fetch(pool: JobPool): void;
 }
 
-/** The car stays on the detailed part of the land [m]. */
-export const DRIVE_BOUND = 2900;
 /** The drawing is measured from a point near the car, moved when the car gets this far from it [m]. */
 const ANCHOR_STEP = 256;
 /** Time a frame may spend on taking in finished work [ms], and the most pieces of it: each one is also work for the card. */

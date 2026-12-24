@@ -36,6 +36,8 @@ export class DesktopHud {
   private readonly transferHelp: HTMLElement;
   private readonly lookHelp: HTMLElement;
   private readonly fps: HTMLElement;
+  private readonly cruise: HTMLElement;
+  private cruiseShown = -1;
   private helpLeft = 0;
   private frames = 0;
   private frameTime = 0;
@@ -43,6 +45,9 @@ export class DesktopHud {
   constructor(onPause: () => void) {
     document.body.classList.add('desktop');
     this.arrangeDash();
+    this.cruise = element('span', { id: 'cruise', html: 'Crucero <b></b>' });
+    this.cruise.hidden = true;
+    byId('speed').parentElement?.append(this.cruise);
     this.arrangeLaps();
     this.arrangeTrial();
 
@@ -55,7 +60,7 @@ export class DesktopHud {
       id: 'key-help',
       html:
         '<span><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> conducir</span>' +
-        '<span><kbd>Espacio</kbd> freno de mano</span><span class="extra"><kbd>R</kbd> reiniciar</span>' +
+        '<span><kbd>Espacio</kbd> freno de mano</span><span><kbd>E</kbd> crucero</span><span class="extra"><kbd>R</kbd> reiniciar</span>' +
         '<span class="extra"><kbd>C</kbd> cámara</span><span id="key-help-transfer"><kbd>L</kbd> 4x4</span>' +
         '<span id="key-help-look"><kbd>Ratón</kbd> mirar alrededor</span>',
     });
@@ -113,6 +118,14 @@ export class DesktopHud {
 
   setTransfer(available: boolean): void {
     this.transferHelp.hidden = !available;
+  }
+
+  /** Speed kept by the cruise mode [km/h], or −1 while it is off. */
+  setCruise(kph: number): void {
+    if (kph === this.cruiseShown) return;
+    this.cruiseShown = kph;
+    this.cruise.hidden = kph < 0;
+    if (kph >= 0) this.cruise.lastElementChild!.textContent = String(kph);
   }
 
   setMap(visible: boolean): void {

@@ -1,6 +1,6 @@
 /**
  * One share of the full-lap proof; `drive-lap.mjs` runs all of them.
- * Arguments: the car, then `lap <chapter>`, `rest` or `audit <share> <shares>`. Prints JSON.
+ * Arguments: the car, then `lap <chapter> [cruise]`, `rest` or `audit <share> <shares>`. Prints JSON.
  */
 import type { CarId } from '../src/vehicle/cars';
 import { CHAPTERS } from '../src/world/drive/chapters';
@@ -15,7 +15,7 @@ const [car, job, first, second] = process.argv.slice(2) as [CarId, ...string[]],
 
 if (job === 'lap') {
   const from = CHAPTERS[index].start, length = (CHAPTERS[index + 1]?.start ?? DRIVE_LENGTH) - from;
-  const solids = solidsAlong(terrain, from - 20, length + 60), [a, b] = [0, 1].map(() => driveTrail(terrain, from, length, { car, solids }));
+  const solids = solidsAlong(terrain, from - 20, length + 60), [a, b] = [0, 1].map(() => driveTrail(terrain, from, length, { car, solids, cruise: second === 'cruise' }));
   console.log(JSON.stringify({ name: CHAPTERS[index].name, length, ...a, same: JSON.stringify(a) === JSON.stringify(b) }));
 } else if (job === 'rest') {
   console.log(JSON.stringify(RESTS.map((r) => { const { mean, shake, jolt } = tour(terrain, r, car); return { ...r, mean, shake, jolt }; })));

@@ -8,6 +8,8 @@ import { ROUTE_STEP, ROUTE_UNITS } from './routeFormat';
 
 const [x, z, height, half, bank] = ROUTE.map((text, k) => Float64Array.from(unpack(text, ROUTE_COUNT, 0), (v) => v * ROUTE_UNITS[k]));
 
+/** An invisible wall keeps the car this close to the origin along x and z [m]. The trail reaches 2931 m. */
+export const DRIVE_BOUND = 3200;
 export const trail = new Curve(x, z, ROUTE_STEP, true);
 /** One lap [m]. */
 export const DRIVE_LENGTH = trail.length;

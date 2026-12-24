@@ -336,3 +336,12 @@ The stakeholder asked for reflections in the mirrors of the Jimny and the Prado 
 - **Baja keeps the painted reflections**, in the vertex colours of the glass. They also serve until the first picture is there. The pictures leave the graphics memory with the driver.
 - **Shapes from photographs.** The Prado's inside mirror hangs 2 cm higher and is narrower below, and its door glass lies deep in the frame. The Jimny's inside mirror also narrows below; its door glass is a sixth wider and higher, and the shell swells towards the door. That last change is in the body, so it shows outside too.
 - **Entering the seat** compiled the cabin's shaders in the first frame. They are now compiled when the cabin loads (`compileAhead`, shared with the Paseo).
+
+## D67 — Cruise mode: the pedals choose a speed · 2026-12-24 · pending
+
+Ordered directly by the stakeholder as an experiment (E2-S22): keyboard pedals are all or nothing, which is tiring and unnatural on a 28 km trail. Keeping a *throttle* share was the alternative; on a trail that climbs and falls all the time it would need constant correction, so the mode keeps a *speed*.
+
+- **Key E**, next to W, switches it. The same W and S then move the chosen speed: a tap by one step, holding steadily. No new keys to learn while driving, and Shift stays with the steering test.
+- **Emergency.** Holding S brakes harder with time, and the handbrake ends the mode.
+- **Controller.** A proportional and integral foot in `src/vehicle/cruise.ts`, stepped with the physics ahead of `Vehicle.step`, which does not know about it. Near rest the brake stays below the share that selects reverse, and the handbrake holds the car.
+- (D66 is reserved for the live mirrors, E2-S21, on their own branch.)
