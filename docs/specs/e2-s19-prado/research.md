@@ -45,13 +45,13 @@ The trim above is the 2.8 turbo diesel, not the 2.4 turbo petrol hybrid sold in 
 | Suspension | independent double wishbone front, four-link rigid rear with lateral rod, coils | Toyota UK |
 | Brakes, steering | ventilated discs 340 / 335 mm; 3.24 turns; turning radius 6.0 m | Toyota UK, Toyota Japan |
 | Kerb mass | 2,400 kg | Toyota UK 2,415–2,565; Toyota Japan 2,380–2,410; [auto-data](https://www.auto-data.net/en/toyota-land-cruiser-prado-j250-first-edition-2.8-d-4d-204hp-4wd-automatic-52102) 2,520 (First Edition) |
-| Weight split, CoM, inertia | 53 % front, 0.75 m above ground, 4,400 / 4,700 / 1,150 kg m² | Estimates: nothing published |
+| Weight split, CoM, inertia | 53 % front nominal (51 % measured at rest), 0.75 m above ground, 4,400 / 4,700 / 1,150 kg m² | Estimates: nothing published |
 
 | Behaviour | Published | Simulated (flat asphalt) |
 | --- | --- | --- |
 | 0–100 km/h | 12.3 s (Toyota); 11.0 s ([Auto Bild test](https://www.autobild.de/artikel/toyota-land-cruiser-2.8-l-d-4d-test-28772153.html)) | 10.8 s |
 | Top speed | 169 km/h (Toyota UK, 105 mph); 175 km/h (auto-data) | 167 km/h |
-| 100–0 km/h | about 39.7 m (Auto Bild) | 41.7 m |
+| 100–0 km/h | about 39.7 m (Auto Bild, taken from a search summary) | 41.7 m |
 | Turning circle | 12.0 m | 11.95 m at the outer front tyre |
 | Roll in a bend | not published | 7.0°/g, 0.69 g limit |
 
