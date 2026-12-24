@@ -293,6 +293,7 @@ For the Prado's own cabin:
 
 - **One cabin class.** `CarCabin` loads, hides the plain shell, turns the wheel and frees the files; each car adds only its instruments (`JimnyControls`, `PradoControls`). A third cabin is a model and one small class.
 - **Trim.** Panama TX-H, with the Australian GXL where the catalogue shows a higher trim. Details and doubts are in the [spec](specs/e2-s20-prado-cabin/spec.md#trim-shown).
+- **Brown seats.** The stakeholder chose the brown leather of the press photograph over the black of the first version: seats, console lid and door armrests, with tonal stitching. The wheel and selector stay black. The plain seats seen from outside through the tinted glass remain dark.
 - **Eye** at 0.395 m to the left and 1.52 m above the road (body frame 0.395, 0.812, −0.196): 11 cm further back and 4 cm lower than first proposed, where the seat and wheel of the photographs put the driver's head.
 - **Gear shown as D plus the number engaged**, or R. The game has no P nor N, so they never light up.
 - **Printed signs** travel as a list inside the model; the game paints them once on a sheet. No picture ships and the words stay sharp.

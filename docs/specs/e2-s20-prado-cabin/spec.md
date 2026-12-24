@@ -32,7 +32,7 @@ R11: ON every track in Alta and Baja, THE SYSTEM SHALL keep a clean console, det
 
 ## Trim shown
 
-Panama, TX-H 2.8 diesel automatic, from the importer's catalogue: 12.3-inch centre screen, 7-inch instrument display, two-zone climate, leather seats, sunroof, electric front seats, no multi-terrain monitor and no wireless charger. The catalogue shows the dashboard of a higher trim, so the 7-inch display, the console and the stitching follow the Australian GXL, which shares engine, gearbox and both screens. Not confirmed for the TX-H: the exact keys of the console, silver or black bezels on the wheel, seat perforation, headliner colour and third row. The mode names are the game's (4H, 4H BLOQ, 4L); the car's keys read H4 and L4.
+Panama, TX-H 2.8 diesel automatic, from the importer's catalogue: 12.3-inch centre screen, 7-inch instrument display, two-zone climate, leather seats, sunroof, electric front seats, no multi-terrain monitor and no wireless charger. The catalogue shows the dashboard of a higher trim, so the 7-inch display and the console follow the Australian GXL, which shares engine, gearbox and both screens. The brown leather of seats, console lid and door armrests is the stakeholder's choice, after Toyota's press photograph; it is not confirmed for the TX-H. Not confirmed for the TX-H: the exact keys of the console, silver or black bezels on the wheel, seat perforation, headliner colour and third row. The mode names are the game's (4H, 4H BLOQ, 4L); the car's keys read H4 and L4.
 
 What the game cannot know is not invented: there is no P nor N, so the selector rests in D or R. The game burns no fuel and starts with a warm engine, so both side gauges stand still. The centre screen shows a still home page with generic icons.
 
