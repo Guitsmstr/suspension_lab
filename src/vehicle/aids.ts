@@ -107,6 +107,8 @@ export class DriverAids {
   transferMode = 0;
   /** ESP suspended in low range (`TransferSpec.espOffInLow`, cold). */
   espOffInLow = false;
+  /** ESP suspended in mode 1 too (`TransferSpec.espOffLocked`, cold). */
+  espOffLocked = false;
   /** TCS engine-torque cut allowed in low range (`TransferSpec.tcsTorqueCutInLow`, cold). */
   tcsTorqueCutInLow = true;
   /** ESP currently suspended by low range (drives the static "ESP OFF" flag, R46). */
@@ -370,7 +372,7 @@ export class DriverAids {
   ): void {
     const esp = this.spec.esp;
     // ESP suspended in low range (E2-S8 §6.2, R42): decays as when toggled off.
-    const suspended = this.transferMode === 2 && this.espOffInLow;
+    const suspended = (this.transferMode === 2 && this.espOffInLow) || (this.transferMode === 1 && this.espOffLocked);
     this.espSuspended = suspended;
     const espOn = P.aidEsp >= 0.5 && !suspended;
     const beta = Math.abs(sigma);
@@ -450,7 +452,7 @@ export class DriverAids {
     const mode = this.transferMode;
     const engaged =
       P.aidHdc >= 0.5 &&
-      mode >= 1 &&
+      mode >= hdc.minMode &&
       speed < hdc.maxSpeed &&
       sinPath < -hdc.minSinGrade &&
       throttle < HDC_PEDAL &&

@@ -101,6 +101,7 @@ export class Drivetrain {
   private reverseRatio = 0;
   private finalDrive = 0;
   private efficiency = 0;
+  private speedLimit = Infinity;
   /** Idle-governor data (E2-S8 design §4.5); null = no governor (legacy, bit-exact). */
   private governor: EngineSpec['idleGovernor'] = null;
   /**
@@ -169,6 +170,7 @@ export class Drivetrain {
     this.reverseRatio = gearbox.reverseRatio;
     this.finalDrive = gearbox.finalDrive;
     this.efficiency = gearbox.efficiency;
+    this.speedLimit = gearbox.speedLimit ?? Infinity;
     this.idleRpm = engine.idleRpm;
     this.limiterRpm = engine.limiterRpm;
     this.overrevRpm = engine.overrevRpm;
@@ -428,6 +430,12 @@ export class Drivetrain {
     if ((throttleEff > 0.02 || governed) && this.rpm < this.limiterRpm) {
       crankTorque = this.curveTorque(this.rpm) * throttleEff * cfg.powerScale;
       load = throttleEff;
+      // Speed limiter: the torque fades out over the last metre per second.
+      if (this.speedLimit !== Infinity) {
+        const room = Math.max(0, Math.min(1, this.speedLimit - Math.abs(drivenOmega) * this.wheelRadius));
+        crankTorque *= room;
+        load *= room;
+      }
       // Shift in progress: torque drops to the residual, then ramps back.
       if (this.shiftCut > 0) {
         crankTorque *= k;

@@ -2,19 +2,21 @@
  * Drives the whole Paseo del Cocora headless, chapter by chapter in parallel,
  * and stops the car all over every obstacle to see that it gets out.
  *
- *   node scripts/drive-lap.mjs        about half a minute on ten cores
+ *   node scripts/drive-lap.mjs [car]  the Jimny by default; about half a minute on ten cores
  *
  * Everything solid beside the trail is in place. Fails when a chapter needs a
  * reset or backing up, strikes a solid, differs on a second run, or when any
- * place traps the car.
+ * place traps the car. The column `2H` is mode 0 of the transfer case: the
+ * Prado's 4H with the centre differential open.
  */
 import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+const car = process.argv[2] ?? 'jimny';
 const cwd = fileURLToPath(new URL('..', import.meta.url)), run = promisify(execFile), SHARES = 8;
 execFileSync('pnpm', ['exec', 'vite', 'build', '--ssr', 'scripts/drive-lap.ts', '--outDir', '.bake', '--logLevel', 'error'], { cwd, stdio: 'inherit' });
-const share = async (...args) => JSON.parse((await run('node', ['.bake/drive-lap.js', ...args.map(String)], { cwd, maxBuffer: 1 << 26 })).stdout);
+const share = async (...args) => JSON.parse((await run('node', ['.bake/drive-lap.js', car, ...args.map(String)], { cwd, maxBuffer: 1 << 26 })).stdout);
 const all = (job, ...rest) => Promise.all(Array.from({ length: SHARES }, (_, i) => share(job, i, ...rest)));
 
 const chapters = await all('lap'), rests = await share('rest'), obstacles = (await all('audit', SHARES)).flat().sort((a, b) => a.start - b.start);

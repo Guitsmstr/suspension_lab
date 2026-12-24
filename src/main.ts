@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { Input } from './input';
 import { ParamStore } from './vehicle/params';
-import { CARS, CAR_ORDER, type CarId } from './vehicle/cars';
+import { CARS, CAR_ORDER, type CarId, type CarSpec } from './vehicle/cars';
 import { Vehicle, type TransferMode } from './vehicle/vehicle';
 import { Terrain } from './world/terrain';
 import { applyMood, buildEnvironment, followSun } from './world/environment';
@@ -38,6 +38,7 @@ import { ChapterMenu } from './ui/chapterMenu';
 import { TrackLoading } from './ui/trackLoading';
 import { ringSpawn } from './world/ring/ringDef';
 import { CarVisual } from './render/carMesh';
+import { JimnyCabin } from './render/jimnyCabin';
 import { CameraRig, type CameraMode } from './render/cameraRig';
 import { Minimap } from './render/minimap';
 import { RaceDirector } from './world/race';
@@ -49,6 +50,7 @@ import { DesktopHud } from './ui/desktopHud';
 import { DRAWER_PX, TuneDrawer } from './ui/tuneDrawer';
 import { StartScreen } from './ui/startScreen';
 import { PauseMenu, SettingsScreen, type SettingsTab } from './ui/pauseScreens';
+import { hasCabin } from './ui/onboardView';
 import { ScreenFlow, type ScreenId } from './ui/screens';
 import { SettingsStore, browserStorage } from './ui/settings';
 import { Loader, installErrorReporter } from './ui/loader';
@@ -82,6 +84,8 @@ export interface SimDebug {
   params: ParamStore;
   settings: SettingsStore;
   cameraRig: CameraRig;
+  /** Cabin of the selected car once loaded, or null. */
+  cabin: () => JimnyCabin | null;
   minimap: Minimap;
   scenery: SceneryHandle;
   ring: RingWorld;
@@ -363,6 +367,8 @@ async function boot(): Promise<void> {
 
     let car = await CarVisual.create(carId);
     let carMounted = true;
+    /** Only while a car that has one is selected (E2-S18). */
+    let cabin: JimnyCabin | null = null;
     scene.add(car.group);
 
     // Crono y reglas: vive del eje del circuito activo.
@@ -453,14 +459,14 @@ async function boot(): Promise<void> {
         panel.setSoundLabel(!audio.toggleMuted());
       },
     });
-    panel.setCameraLabel(cameraRig.modeLabel);
+    const showCameraLabel = (): void => panel.setCameraLabel(cameraRig.modeLabel(hasCabin(carId)));
+    showCameraLabel();
     panel.syncFromStore();
     if (desktop) panel.telemetryVisible = false;
 
     // ---------------- Transfer case (E2-S8 R15–R19, design §8.2) ----------------
     // Cold paths only (key, touch chip, panel selector). The physics never reads
     // `P.transferMode`: every change goes through `Vehicle.requestTransfer`.
-    const TRANSFER_LABELS = ['2H', '4H', '4L'] as const;
     const NOTICE_TRANSFER_4WD = 'Reduce a menos de 100 km/h para cambiar la tracción';
     const NOTICE_TRANSFER_LOW = 'Detén el vehículo para engranar o soltar la reductora (4L)';
     /** Touch controls, assigned once they are built (after the first `applyCar`). */
@@ -474,7 +480,7 @@ async function boot(): Promise<void> {
       params.set('transferMode', mode);
       transferEcho = false;
       panel.syncFromStore();
-      touchControls?.setTransferLabel(TRANSFER_LABELS[mode]);
+      touchControls?.setTransferLabel(vehicle.transfer?.labels[mode] ?? '');
     };
     /** Requests a mode; a refusal shows the R15/R16 notice and leaves the mode. */
     const requestTransferMode = (mode: TransferMode): void => {
@@ -483,7 +489,7 @@ async function boot(): Promise<void> {
       else if (res === 'refused-speed-low') panel.showNotice(NOTICE_TRANSFER_LOW);
       syncTransfer();
     };
-    /** `L` key and touch chip: 2H → 4H → 4L → 2H; no effect without a transfer case (R17). */
+    /** `L` key and touch chip: next transfer mode (2H → 4H → 4L, Prado 4H → locked → 4L); no effect without a transfer case (R17). */
     const cycleTransfer = (): void => {
       if (vehicle.transfer === null) return;
       requestTransferMode(((vehicle.transferMode + 1) % 3) as TransferMode);
@@ -702,6 +708,17 @@ async function boot(): Promise<void> {
     // termine la primera carga, la primera promesa queda obsoleta y NO debe
     // montar su visual (si no, el visual fantasma queda en la escena).
     let carGen = 0;
+    const clearCabin = (): void => {
+      cabin?.dispose();
+      cabin = null;
+      cameraRig.seat = null;
+    };
+    const fitCabin = async (visual: CarVisual, spec: CarSpec, gen: number): Promise<void> => {
+      const loaded = await JimnyCabin.load(visual, spec.hud.redZoneRpm);
+      if (gen !== carGen) return loaded?.dispose();
+      cabin = loaded;
+      if (loaded) cameraRig.seat = spec.driverEye;
+    };
     const applyCar = (id: CarId): void => {
       void (async (): Promise<void> => {
         const gen = ++carGen;
@@ -715,7 +732,7 @@ async function boot(): Promise<void> {
         params.applyPreset(spec.preset);
         panel.syncFromStore();
         panel.setCar(spec);
-        // A car selection starts in 2H (R19): store, selector and chip follow.
+        // A car selection starts in mode 0 (R19): store, selector and chip follow.
         touchControls?.setCapabilities({ transfer: spec.transfer !== null });
         syncTransfer();
         panel.setRideModel(
@@ -730,6 +747,8 @@ async function boot(): Promise<void> {
           selectedTrail.carChanged();
           clearCountdown();
         }
+        showCameraLabel();
+        clearCabin();
         car.bindTrailMud(null);
         scene.remove(car.group);
         carMounted = false;
@@ -740,6 +759,7 @@ async function boot(): Promise<void> {
         car.setContoursVisible(!reducedGraphics());
         scene.add(car.group);
         carMounted = true;
+        if (spec.driverEye) void fitCabin(car, spec, gen);
         // A world switch already spawned the new car; the async visual mount
         // must never reset a run that started while it was loading.
         if (selectedWorld === trackGen && !selectedTrail) {
@@ -756,7 +776,8 @@ async function boot(): Promise<void> {
     };
 
     const nextCamera = (): void => {
-      panel.setCameraLabel(cameraRig.nextMode());
+      cameraRig.nextMode();
+      showCameraLabel();
       settings.set('camera', cameraRig.mode);
       refreshMenu();
     };
@@ -764,7 +785,7 @@ async function boot(): Promise<void> {
     const applyCamera = (mode: CameraMode): void => {
       while (cameraRig.mode !== mode) cameraRig.nextMode();
       settings.set('camera', mode);
-      panel.setCameraLabel(cameraRig.modeLabel);
+      showCameraLabel();
       refreshMenu();
     };
 
@@ -829,6 +850,7 @@ async function boot(): Promise<void> {
       params,
       settings,
       cameraRig,
+      cabin: () => cabin,
       minimap,
       scenery,
       ring,
@@ -909,7 +931,7 @@ async function boot(): Promise<void> {
     window.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       cameraRig.drag(e.clientX - lastX, e.clientY - lastY, !touchDrive);
-      panel.setCameraLabel(cameraRig.modeLabel);
+      showCameraLabel();
       lastX = e.clientX;
       lastY = e.clientY;
     });
@@ -969,7 +991,7 @@ async function boot(): Promise<void> {
     touchDrive = touch.isTouch;
     if (touch.isTouch) {
       while (cameraRig.mode !== 'chase') cameraRig.nextMode();
-      panel.setCameraLabel(cameraRig.modeLabel);
+      showCameraLabel();
       if (window.innerWidth < 860) panel.toggleCollapsed();
     }
     // Cold oracle for E2E (`page.evaluate` only): registered control keys plus
@@ -1151,6 +1173,10 @@ async function boot(): Promise<void> {
 
         if (carMounted) car.update(vehicle, dt, renderAlpha);
         cameraRig.apply(camera, vehicle, dt, renderAlpha);
+        if (cabin) {
+          cabin.visible = cameraRig.seated;
+          if (cabin.visible) cabin.update(vehicle, dt);
+        }
         ring.update(vehicle.position.x, vehicle.position.z);
         fwdMini.set(0, 0, 1).applyQuaternion(vehicle.quaternion);
         minimap.update(vehicle.position.x, vehicle.position.z, fwdMini.x, fwdMini.z, run?.gate ?? null);

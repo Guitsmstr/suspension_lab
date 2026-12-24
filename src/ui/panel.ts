@@ -29,8 +29,6 @@ function fmt(v: number, digits = 1): string {
   return v.toFixed(digits);
 }
 
-/** HUD transfer badge text per mode (precomputed; written only on change). */
-const TRANSFER_LABELS = ['2H', '4H', '4L'] as const;
 /** Transient HUD notice lifetime (E2-S8 design §8.1) [ms]. */
 const NOTICE_MS = 2500;
 
@@ -67,6 +65,8 @@ export class Panel {
   private kinFront: AxleKinematics = FRONT_KINEMATICS;
   private kinRear: AxleKinematics = REAR_KINEMATICS;
   private hud: HudSpec = LEGACY_HUD;
+  /** HUD transfer badge text per mode of the active car. */
+  private transferLabels: readonly string[] = [];
   /**
    * Capability-gated controls (E2-S8 design §8.3, R63): each is shown only for
    * cars with its `ParamSpec.capability` (aid toggles as before R29, HDC,
@@ -204,7 +204,7 @@ export class Panel {
         this.params.set(spec.key, Number(select.value));
         const v = this.params.get(spec.key);
         select.value = String(v);
-        value.textContent = options[v] ?? '';
+        value.textContent = select.options[v]?.textContent ?? '';
       });
       wrap.append(row, select);
       this.valueEls.set(spec.key, value);
@@ -263,7 +263,7 @@ export class Panel {
       }
       if (spec.kind === 'select') {
         input.value = String(v);
-        if (value) value.textContent = spec.options?.[v] ?? '';
+        if (value) value.textContent = (input as unknown as HTMLSelectElement).options[v]?.textContent ?? '';
         continue;
       }
       input.value = String(v);
@@ -286,6 +286,12 @@ export class Panel {
     }
     if (this.hudTransfer) this.hudTransfer.hidden = spec.transfer === null;
     this.transferShown = -1;
+    this.transferLabels = spec.transfer?.labels ?? [];
+    // The selector names the modes as this car does.
+    const select = this.inputEls.get('transferMode') as unknown as HTMLSelectElement | undefined;
+    this.transferLabels.forEach((text, i) => {
+      if (select) select.options[i].textContent = text;
+    });
     if (this.hudEspOff) this.hudEspOff.style.visibility = 'hidden';
     this.espOffShown = false;
     this.hud = spec.hud;
@@ -477,7 +483,7 @@ export class Panel {
     }
     if (this.hudTransfer && t.transferMode !== this.transferShown) {
       this.transferShown = t.transferMode;
-      this.hudTransfer.textContent = TRANSFER_LABELS[t.transferMode] ?? '2H';
+      this.hudTransfer.textContent = this.transferLabels[t.transferMode] ?? '';
       this.hudTransfer.classList.toggle('road', t.transferMode === 0);
     }
     if (this.hudSurface) this.hudSurface.textContent = SURFACE_BADGE[t.surface] ?? t.surface;

@@ -58,6 +58,7 @@ import { runDriveLand } from './drive-land';
 import { runDriveObstacles } from './drive-obstacles';
 import { runDriveWorld } from './drive-world';
 import { runDrivingRealism } from './driving-realism';
+import { runPrado } from './prado-physics';
 import { checkCocoraScenery } from './cocora-scenery';
 import { runSolidScenery } from './solid-scenery';
 import { routePoint } from '../src/world/cocora/route';
@@ -2102,15 +2103,15 @@ console.log('\n▶ Synthetic fourth car: one data entry suffices (T7)');
     `[${ENGINE_LOOPS.join(', ')}]`);
 
   // (4) Roster counting — shared pure helper over a roster array (mirrors E2E).
-  check('shipped roster stays 4 cars in order (E2-S8 R61)',
-    CAR_ORDER.length === 4 &&
+  check('shipped roster: the four cars of E2-S8 R61 in order, then the Prado (E2-S19)',
+    CAR_ORDER.length === 5 && CAR_ORDER[4] === 'prado' &&
     CAR_ORDER[0] === 'sport' && CAR_ORDER[1] === 'offroad' && CAR_ORDER[2] === 'kwid' && CAR_ORDER[3] === 'jimny',
     `[${CAR_ORDER.join(', ')}]`);
-  check('shipped CARS holds exactly the 4 cars (synth not added)',
-    Object.keys(CARS).length === 4 && !(SYNTH.id in CARS));
-  check('extended roster counts 5 via the shared helper',
-    countRoster(CAR_ORDER) === 4 && countRoster([...CAR_ORDER, SYNTH.id]) === 5,
-    `4 → ${countRoster([...CAR_ORDER, SYNTH.id])}`);
+  check('shipped CARS holds exactly the 5 cars (synth not added)',
+    Object.keys(CARS).length === 5 && !(SYNTH.id in CARS));
+  check('extended roster counts 6 via the shared helper',
+    countRoster(CAR_ORDER) === 5 && countRoster([...CAR_ORDER, SYNTH.id]) === 6,
+    `5 → ${countRoster([...CAR_ORDER, SYNTH.id])}`);
 }
 
 // ---------------- E2-S2 T4: drivetrain mechanics on a cold synthetic spec ----------------
@@ -3724,7 +3725,7 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
   // Exercise the real shell chain with the GLB loader reporting failure.
   {
     const visual = JM.visual;
-    if (visual.bodyBuilder !== 'jimny') throw new Error('Jimny fallback data missing');
+    if (visual.bodyBuilder !== 'boxy') throw new Error('Jimny fallback data missing');
     const original = REGISTRY.loadJimnyShell;
     let attempts = 0;
     Object.assign(REGISTRY, { loadJimnyShell: async () => { attempts++; return null; } });
@@ -4786,6 +4787,8 @@ console.log('\n▶ E2-S12: fixed-step Cocora trial');
 runCocoraTrial(cocora, check);
 console.log('\n▶ E2-S13: launch clutch, road-speed shifting and traction');
 runDrivingRealism(cocora, check);
+console.log('\n▶ E2-S19: the Prado');
+runPrado(check);
 checkCocoraMesh(cocora, check);
 checkCocoraScenery(cocora, check);
 console.log('\n▶ E2-S15: land, route and fords of the Paseo del Cocora');

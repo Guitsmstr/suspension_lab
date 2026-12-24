@@ -259,3 +259,24 @@ The Cocora asset limit rises from 5 to 7 MB. The far mountains change shape; hil
 The stakeholder found it unreal to drive through boulders and whole forests and asked for simple collisions (E2-S17). Cocora gets a new contact: a box of the car's real dimensions against vertical cylinders, as a capped penalty force with damping, friction and a correction of deep penetration. The small tracks keep their point contacts, so their recordings stay bit-exact. Solids live in a spatial hash filled and emptied by area, ready for the long drive (E2-S15). Where things stand comes from one list that does not depend on the graphics level; the low level draws every prop the car can reach and thins only the rest.
 
 Trunks and boulders stop the car, shrubs only drag, fence posts break and stand again on reset. Because any hit on a stiff trunk is a sharp change of speed, the impact sound follows the closing speed instead of the measured acceleration. The high level looks as before; the low level draws more trees, palms and rocks than it did.
+
+## D58 — Driver's seat replaces the bonnet view in the Jimny · 2026-12-23 · accepted
+
+The stakeholder ordered a driver's view from inside the Jimny in place of the bonnet view (E2-S18), directly and without the usual approval of spec, design and tasks; the result awaits their review. The saved camera value stays `hood`, so stored settings keep working; only the car's `driverEye` decides whether that slot is the seat or the bonnet. The cabin is a separate model that replaces the plain boxes and tinted front glass only while seated, so the outside look and its cost do not change.
+
+The mirrors are painted, not live: the Paseo draws only what the main camera sees, so a live mirror would show missing land and need a second pass over the world. The steering wheel turns 9 times the road wheels' angle, about 290° at full lock; the real car needs far more, which a keyboard would spin through in an instant. The head trails the body's pitch and roll by 0.16 s and at most 3°, and never trails the heading.
+
+## D59 — Prado 250: panels computed from measured curves, normals in 16 bits · 2026-12-23 · accepted
+
+The stakeholder ordered a white Land Cruiser Prado 2026 that looks the same as the photographs (E2-S19). The body is not sculpted: `scripts/prado_build.py` holds curves measured on Toyota Panama's turntable pictures through a calibrated camera, and trims each panel out of those surfaces, so a correction is a number in the script and the model can be rebuilt from nothing. The visual target is the Panama TX-H with rectangular lamps, in white; European white pictures serve for paint and light only.
+
+The body has more curvature than the other cars, so its normals are stored as 16-bit integers (`KHR_mesh_quantization`, read natively by three.js) to stay inside 1.3 MB. Brake calipers are separate nodes that the current wheel loader ignores. The car is not in the garage yet; driving it is a later story. D57 and D58 belong to branches in progress.
+
+## D60 — The Prado drives as the Panama TX-H 2.8 diesel · 2026-12-23 · accepted
+
+The finished model became the fifth car (`prado`) on a direct order; no spec, design or task document for this step was approved by the stakeholder.
+
+- **Trim.** 2.8 turbo diesel with 8-speed automatic and permanent 4WD, the trim the model depicts. Data and sources in `docs/specs/e2-s19-prado/research.md`. Roll stiffness, tyre grip and driveline efficiency are calibrated to published figures or plausible ranges.
+- **Transfer.** Keys and selector give `4H`, `4H BLOQ`, `4L`. `TransferSpec` now carries the labels and the mode-0 front torque share; locking the centre switches VSC off, as on the car. The downhill control works from mode 0.
+- **Other data fields.** Governed top speed (`speedLimit`), per-car camera framing, and the GLB calipers follow the hub without spinning.
+- **Proof driver.** The full-lap driver takes the Prado through bends at 1.4 m/s² (2.4 for the Jimny): faster, it runs wide in the 7 m downhill hairpin near 22.2 km, leaves the trail and cannot get back by itself.

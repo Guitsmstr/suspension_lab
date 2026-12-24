@@ -126,7 +126,8 @@ export async function runRetainedWorldParity(
     let resets = 0;
     let trailLeaks = 0;
     let trailVisits = 0;
-    for (const id of CAR_ORDER) {
+    // The baseline holds the cars that existed when it was taken.
+    for (const id of CAR_ORDER.filter((c) => `monaco/${c}` in RETAINED_WORLD.replays)) {
       params.applyPreset(CARS[id].preset);
       terrain.useRing = obstacles.useRing = false;
       const v = new Vehicle(params, terrain, obstacles, id);

@@ -4,6 +4,7 @@
  */
 import type { Settings, SettingsStore } from './settings';
 import { element } from './desktopHud';
+import { onboardLabel } from './onboardView';
 
 export type SettingsTab = 'graphics' | 'sound' | 'view' | 'keys';
 
@@ -32,7 +33,7 @@ const KEYS: ReadonlyArray<[action: string, keys: string[]]> = [
   ['Reiniciar', ['R']],
   ['Pausa y volver', ['Esc', 'P']],
   ['Cambiar cámara', ['C']],
-  ['Tracción 2H, 4H, 4L', ['L']],
+  ['Cambiar tracción 4x4', ['L']],
   ['Menú de coche y pista', ['M']],
   ['Siguiente coche', ['V']],
   ['Siguiente pista', ['T']],
@@ -200,6 +201,7 @@ export class SettingsScreen {
   }
 
   private refresh(): void {
+    this.root.querySelector('[data-value="hood"] b')!.textContent = onboardLabel(this.store.get('car'));
     for (const button of this.root.querySelectorAll<HTMLElement>('[data-set]')) {
       button.setAttribute('aria-pressed', String(this.store.get(button.dataset.set as keyof Settings) === button.dataset.value));
     }

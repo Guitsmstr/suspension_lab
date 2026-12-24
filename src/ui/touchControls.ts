@@ -154,7 +154,7 @@ export class TouchControls {
           <button class="tc-chip" data-tc="full" aria-label="Pantalla completa">⛶</button>
         </div>
         <div class="tc-group">
-          <button class="tc-chip hidden" data-tc="transfer" aria-label="Cambiar tracción (2H / 4H / 4L)">2H</button>
+          <button class="tc-chip hidden" data-tc="transfer" aria-label="Cambiar tracción 4x4">2H</button>
           <button class="tc-chip" data-tc="handbrake" aria-label="Freno de mano">🔥 MANO</button>
           <button class="tc-chip" data-tc="reset" aria-label="Reiniciar">↺</button>
           <button class="tc-chip" data-tc="pause" aria-label="Pausa">⏸</button>

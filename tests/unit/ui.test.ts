@@ -3,6 +3,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_SETTINGS, SETTINGS_KEY, SettingsStore, parseSettings } from '../../src/ui/settings';
 import { ScreenFlow } from '../../src/ui/screens';
+import { onboardLabel } from '../../src/ui/onboardView';
+import { CAR_ORDER } from '../../src/vehicle/cars';
+import { CameraRig } from '../../src/render/cameraRig';
 import { savedVolume } from '../../src/audio/gameAudio';
 
 describe('settings', () => {
@@ -28,6 +31,27 @@ describe('settings', () => {
     const blocked = new SettingsStore({ getItem: refuse, setItem: refuse });
     blocked.set('map', false);
     assert.equal(blocked.get('map'), false);
+  });
+});
+
+describe('view on board (E2-S18)', () => {
+  it('offers the driver only in the car with a cabin', () => {
+    assert.deepEqual(CAR_ORDER.map(onboardLabel), ['Capó', 'Capó', 'Capó', 'Conductor', 'Capó']);
+  });
+
+  it('keeps the camera saved before the cabin existed', () => {
+    const got = parseSettings(JSON.stringify({ camera: 'hood', car: 'jimny' }));
+    assert.deepEqual([got.camera, got.car], ['hood', 'jimny']);
+  });
+
+  it('names it in the C cycle and sits down only once the cabin is there', () => {
+    const rig = new CameraRig();
+    rig.nextMode();
+    assert.deepEqual([rig.mode, rig.modeLabel(true), rig.modeLabel(false), rig.seated], ['hood', 'conductor', 'capó', false]);
+    rig.seat = [0, 0, 0];
+    assert.equal(rig.seated, true);
+    rig.nextMode();
+    assert.equal(rig.seated, false);
   });
 });
 
