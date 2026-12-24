@@ -163,6 +163,7 @@ export class DriveRun implements TrailRun {
     try {
       drivePoint(target, 0, this.point);
       await this.world.prepare(this.point.x, this.point.z);
+      await this.world.warm(this.host.camera);
     } catch (error) {
       if (job === this.job) this.parts.failed(error);
       return;
