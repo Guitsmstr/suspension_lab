@@ -26,15 +26,14 @@ import math
 import sys
 from pathlib import Path
 
-from mathutils import Matrix
-
 ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True  # the import below must leave no cache in the tree
 sys.path.insert(0, str(ROOT / "scripts"))
 import cabin_kit as kit  # noqa: E402
 import jimny_build as jb  # noqa: E402
 from cabin_kit import (  # noqa: E402
-    beam, empty, finish, hang, join, land_behind, lathe, mirrored, rbox, rect, reflection, slab, slab_side, smooth, strip)
+    beam, empty, finish, frame, hang, join, land_behind, lathe, mirror_glass, mirrored, plate, rbox, rect, slab, slab_side, smooth,
+    strip)
 from jimny_build import Part, Z, box, revolve_y, round_poly, tube, x_side, y_ws  # noqa: E402
 
 OUT = ROOT / "public" / "assets" / "cars" / "jimny_cabin.glb"
@@ -337,19 +336,27 @@ def lining():
         objs.append(beam(outline, s * 0.115, s * 0.545, "Lining", 0.004))
         objs.append(Part("Hinge").add(tube([(s * 0.10, -0.178, 1.626), (s * 0.115, -0.178, 1.621), (s * 0.56, -0.178, 1.621),
                                             (s * 0.575, -0.178, 1.630)], 0.005), "Hard").build(smooth_angle=45))
-    # Inside mirror on its stalk.
-    shell = round_poly(rect(-0.125, 0.125, 1.518, 1.590), 0.022)
-    turn = Matrix.Translation((0, -0.135, Z(1.554))) @ Matrix.Rotation(math.radians(16), 4, "Z") @ Matrix.Rotation(math.radians(-6), 4, "X") \
-        @ Matrix.Translation((0, 0.135, -Z(1.554)))
-    glass = reflection(0.117, 0.030, cabin_behind, 32, 12)
-    glass.data.transform(Matrix.Translation((0, -0.1338, Z(1.554))))
-    parts = [slab(shell, -0.168, -0.135, "Gloss", 0.009, 3), glass]
-    for ob in parts:
-        ob.data.transform(turn)
-        objs.append(ob)
+    # Inside mirror on its stalk, narrower below, with the lever that dims it.
+    at = frame(*MIRROR, MIRROR_TILT, MIRROR_TURN)
+    objs.append(plate(at, round_poly([(0.115, -0.036), (0.126, 0.036), (-0.126, 0.036), (-0.115, -0.036)], 0.019), -0.033, 0.0, "Gloss", 0.009, 3))
+    objs.append(plate(at, rect(-0.012, 0.012, -0.043, -0.033), -0.022, -0.012, "Hard", 0.002, 1))
     objs.append(Part("MirrorStalk").add(tube([(0, -0.160, 1.560), (0, -0.190, 1.590), (0, -0.205, 1.625)], 0.008), "Hard").build(smooth_angle=45))
     objs.append(rbox(-0.075, 0.075, -0.115, 0.03, 1.622, 1.645, "Lining", 0.006))
     return objs
+
+
+# Middle of the inside mirror and how far it is turned to the driver and down [rad]; middle of the glass of a door mirror
+MIRROR, MIRROR_TURN, MIRROR_TILT = (0.0, -0.135, 1.554), 0.28, -0.07
+DOOR_MIRROR = (0.8435, -0.2630, 1.200)
+
+
+def glasses():
+    """The mirrors one looks into, each a node of its own."""
+    x, y, h = DOOR_MIRROR
+    pane = round_poly(rect(-0.0695, 0.0695, -0.0745, 0.0745), 0.019)
+    return [mirror_glass("MirrorInside", frame(*MIRROR, MIRROR_TILT, MIRROR_TURN)(0, 0, 0.0014), round_poly([(0.1075, -0.030), (0.1175, 0.030), (-0.1175, 0.030), (-0.1075, -0.030)], 0.014),
+                         cabin_behind, MIRROR_TURN, MIRROR_TILT)] \
+        + [mirror_glass(name, (s * x, y + 0.0055, Z(h)), pane, lambda u, v, s=s: road_behind(s * u, v), -s * 0.065) for name, s in (("MirrorLeft", 1), ("MirrorRight", -1))]
 
 
 def pillars(s):
@@ -448,10 +455,9 @@ def door(s):
     ]
     # Sail panel of the door mirror: the black triangle in the front corner of the window.
     objs.append(slab_side(s, [(-0.372, 1.090), (-0.258, 1.090), (-0.268, 1.150), (-0.322, 1.235), (-0.337, 1.225)], 0.655, 0.690, "Hard", 0.008))
-    # Glass of the door mirror, over the plain plate of the body.
-    glass = reflection(0.0615, 0.0645, lambda u, v: road_behind(s * u, v), 9, 10)
-    glass.data.transform(Matrix.Translation((s * 0.8435, -0.2600, Z(1.200))))
-    objs.append(glass)
+    # Rim of the door mirror, around its glass.
+    objs.append(plate(frame(s * DOOR_MIRROR[0], *DOOR_MIRROR[1:]), round_poly(rect(-0.0800, 0.0800, -0.0835, 0.0835), 0.026), -0.006, 0.013, "Hard", 0.004, 2,
+                      holes=[round_poly(rect(-0.0680, 0.0680, -0.0730, 0.0730), 0.018)]))
     objs.append(Part("Grab").add(tube([(s * 0.650, 0.02, 0.985), (s * 0.612, 0.035, 0.985), (s * 0.606, 0.06, 0.985), (s * 0.606, 0.19, 0.985),
                                        (s * 0.612, 0.215, 0.985), (s * 0.650, 0.23, 0.985)], 0.012), "Hard").build(smooth_angle=45))
     return objs
@@ -509,7 +515,7 @@ def build():
     jb.wipe_scene()
     fixed = dashboard() + column() + lining() + mirrored(pillars) + mirrored(door) + mirrored(seat)
     fixed += mirrored(rear_side) + mirrored(rear_seat) + tailgate() + shell() + pedals() + wipers()
-    static = join(fixed, "Cabin")
+    static, mirrors = join(fixed, "Cabin"), glasses()
     dials = empty("ClusterMount", (SEAT_X, -0.183, Z(1.094)), 17)
     empty("ScreenMount", (0, -0.1630, Z(1.107)))
     wheel_mount = empty("WheelMount", (SEAT_X, -0.010, Z(1.067)), 22)
@@ -518,7 +524,7 @@ def build():
     gear, transfer = join(lever(0.165, 0.026), "GearLever"), join(lever(0.115, 0.019), "TransferLever")
     gear.location = (GEAR[0], GEAR[1], Z(GEAR[2]))
     transfer.location = (TRANSFER[0], TRANSFER[1], Z(TRANSFER[2]))
-    kit.export(OUT, (static, housing, wheel, gear, transfer), (static, housing))
+    kit.export(OUT, (static, housing, wheel, gear, transfer, *mirrors), (static, housing))
 
 
 build()

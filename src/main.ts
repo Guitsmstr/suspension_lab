@@ -39,6 +39,8 @@ import { TrackLoading } from './ui/trackLoading';
 import { ringSpawn } from './world/ring/ringDef';
 import { CarVisual } from './render/carMesh';
 import { CarCabin } from './render/carCabin';
+import type { Reflect } from './render/cabinMirrors';
+import { DIRECT } from './render/layers';
 import { CameraRig, type CameraMode } from './render/cameraRig';
 import { Minimap } from './render/minimap';
 import { RaceDirector } from './world/race';
@@ -230,6 +232,7 @@ async function boot(): Promise<void> {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 1200);
     camera.position.set(0, 3, -8);
+    camera.layers.enable(DIRECT);
 
     // ---------------- Mundo ----------------
     loader.setProgress(0.2, 'Generando terreno');
@@ -554,6 +557,7 @@ async function boot(): Promise<void> {
       }
       renderer.shadowMap.enabled = env.sun.castShadow = !reduced;
       car.setContoursVisible(!reduced);
+      if (cabin) cabin.mirrors.live = !reduced;
       setPixelRatio();
     };
     settings.onChange((key) => {
@@ -720,8 +724,10 @@ async function boot(): Promise<void> {
     };
     const fitCabin = async (visual: CarVisual, spec: CarSpec, gen: number): Promise<void> => {
       const loaded = await CarCabin.load(visual, spec);
+      await loaded?.warm(renderer, camera, scene);
       if (gen !== carGen) return loaded?.dispose();
       cabin = loaded;
+      if (loaded) loaded.mirrors.live = !reducedGraphics();
       if (loaded) cameraRig.seat = spec.driverEye;
     };
     const applyCar = (id: CarId): void => {
@@ -973,6 +979,7 @@ async function boot(): Promise<void> {
       const q = camera.quaternion;
       audio.updateWater(dt, vehicle.trailWheels, camera.position, 1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.z - q.w * q.y), paused);
     };
+    const reflectRun: Reflect = (behind) => trail?.reflect?.(behind);
     const clock = new THREE.Clock();
     let accumulator = 0;
     let firstFrame = true;
@@ -1192,6 +1199,8 @@ async function boot(): Promise<void> {
         desktop?.update(dt, !paused, vehicle.telemetry.speedKph);
         audio.update(dt, vehicle, { paused });
 
+        // Before the world lists what the main view shows: both use the same places and lights.
+        if (cabin?.visible && !run?.busy) cabin.mirrors.draw(renderer, scene, camera, run?.reflect ? reflectRun : null);
         if (run) {
           run.frame(dt, paused);
           audio.setExposure(run.exposure);

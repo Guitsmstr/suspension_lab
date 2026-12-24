@@ -1834,12 +1834,22 @@ def build_cowl():
         disc("Trim", g(piv, zp, 0.034), 0.020, n, 10, mirror=False)
 
 
+# Door mirror: inner and outer side, front and back, bottom and top
+MIRROR = 0.864, 1.049, 1.778, 1.954, 1.214, 1.437
+
+
+def mirror_outline(d):
+    """Outline of the housing drawn in by `d`, seen from the front, inner side first; the lower outer corner is cut."""
+    x0, x1, _, _, z0, z1 = MIRROR
+    q = fillet([(x0, z0 + 0.006, .022), (x1 - 0.052, z0, .02), (x1, z0 + 0.060, .02), (x1 - 0.004, z1, .034), (x0, z1 - 0.004, .034)], step=9, arc=18)
+    return loop_offset(q, d)
+
+
 def build_mirrors():
-    x0, x1, s0, s1, z0, z1 = 0.864, 1.049, 1.778, 1.954, 1.214, 1.437
-    # Outline seen from the front, inner side first; the lower outer corner is cut
+    x0, x1, s0, s1, z0, z1 = MIRROR
+
     def ring(d, s, lean=0.0):
-        q = fillet([(x0, z0 + 0.006, .022), (x1 - 0.052, z0, .02), (x1, z0 + 0.060, .02), (x1 - 0.004, z1, .034), (x0, z1 - 0.004, .034)], step=9, arc=18)
-        q = loop_offset(q, d)
+        q = mirror_outline(d)
         return np.stack([q[:, 0], np.full(len(q), s) + lean * (q[:, 0] - x0), q[:, 1]], 1)
     m = np.array([0.96, 1.88, 1.33])
     out = lambda q: q - m

@@ -1041,6 +1041,18 @@ await screenIs('driving');
       turned && back && aside.mode === 'hood' && ahead.mode === 'hood' && aside.pitch < -0.1 && aside.fov < 50 && aside.hint && level,
       JSON.stringify({ level, aside, ahead }));
   };
+  /** E2-S21: what the mirrors have done over `frames` frames, and the picture of the one on the driver's door in 16 by 16 greys. */
+  const mirrors = (frames = 30) => page.evaluate(async (frames) => {
+    const { mirrors } = window.__sim.cabin(), own = Object.getPrototypeOf(mirrors).draw, from = mirrors.pictures;
+    mirrors.draw = function (renderer, ...rest) { window.__renderer = renderer; own.call(this, renderer, ...rest); };
+    await new Promise((done) => { const next = () => (frames-- > 0 ? requestAnimationFrame(next) : done()); next(); });
+    const renderer = window.__renderer, { target, drawn } = mirrors.mirrors.find((m) => m.glass.name === 'MirrorLeft'), { width, height } = target;
+    const data = new Uint8Array(width * height * 4), greys = new Array(256).fill(0);
+    if (drawn) renderer.readRenderTargetPixels(target, 0, 0, width, height, data);
+    for (let i = 0; i < width * height; i++) greys[Math.floor((i % width) * 16 / width) + 16 * Math.floor(Math.floor(i / width) * 16 / height)] += data[i * 4 + 1] * 256 / (width * height);
+    return { pictures: mirrors.pictures - from, draws: mirrors.draws, live: mirrors.mirrors.filter((m) => m.glass.material === m.live).length, textures: renderer?.info.memory.textures, greys };
+  }, frames);
+  const apart = (a, b) => a.greys.reduce((sum, v, i) => sum + Math.abs(v - b.greys[i]), 0) / 256;
   for (const car of ['jimny', 'prado']) {
     if (car !== 'jimny') await switchCar(car);
     await reach(() => window.__sim.cabin() !== null);
@@ -1053,6 +1065,7 @@ await screenIs('driving');
     check(`${car}: C enters the driver's view, with the cabin in place of the plain boxes (E2-S18 R1/R2, E2-S20)`,
       entered && inside.mode === 'hood' && inside.option === 'Conductor' && inside.near < outside.near && inside.far === outside.far
       && outside.shown === false && outside.shell.length >= 3 && outside.shell.every(Boolean) && !inside.shell.some(Boolean), JSON.stringify(inside));
+    const parked = await mirrors();
     await page.keyboard.down('d');
     await page.keyboard.down('w');
     const moving = await reach(() => window.__sim.cabin().steeringWheel.rotation.z > 0.5 && window.__sim.vehicle.telemetry.speedKph > 12);
@@ -1063,10 +1076,20 @@ await screenIs('driving');
     await page.keyboard.up('d');
     check(`${car}: steering wheel and instruments follow the car (E2-S18 R4, E2-S20 R9)`,
       moving && driven.steer < 0 && driven.gear && driven.dials.every((v, i) => v > inside.dials[i] + 0.05), JSON.stringify(driven));
+    const turned = await mirrors();
+    await page.evaluate(() => window.__sim.settings.set('graphics', 'low'));
+    const low = await mirrors();
+    await page.evaluate(() => window.__sim.settings.set('graphics', 'high'));
+    const again = await mirrors();
     await lookAround(car);
     await page.keyboard.press('c');
     await reach(() => !window.__sim.cabin().visible);
-    const left = await seat();
+    const left = await seat(), away = await mirrors();
+    const tell = ({ greys, ...rest }) => ({ ...rest, grey: Math.round(greys.reduce((a, b) => a + b) / 256) });
+    check(`${car}: the mirrors show what is behind, one picture a frame; none at the low level or outside the seat (E2-S21)`,
+      [parked, turned, again].every((m) => m.pictures > 20 && m.pictures <= 31 && m.draws > 5 && m.live >= 2) && apart(parked, turned) > 4
+      && [low, away].every((m) => m.pictures === 0 && m.live === 0) && away.textures < again.textures,
+      JSON.stringify({ apart: +apart(parked, turned).toFixed(1), parked: tell(parked), turned: tell(turned), low: tell(low), again: tell(again), away: tell(away) }));
     check(`${car}: leaving the seat restores the camera planes and the shell (E2-S18 R6)`,
       left.near === outside.near && left.far === outside.far && left.fov === outside.fov && left.shell.every(Boolean), JSON.stringify(left));
   }

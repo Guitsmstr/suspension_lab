@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { TrailWheelSample } from '../../vehicle/vehicle';
 import type { TrailSurfaceInfo } from '../surface';
 import { refresh } from '../refresh';
+import { DIRECT } from '../../render/layers';
 import { WIND, addAir } from './air';
 import { leafLight } from './foliage';
 import { MOOR_GLSL, PASTURE_GLSL } from './groundMaterial';
@@ -166,6 +167,7 @@ export class GrassField {
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       mesh.renderOrder = spec.order ?? 0;
+      mesh.layers.set(DIRECT);
       this.group.add(mesh);
       return { mesh, at, from, count: 0 };
     });

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SUN_WAY } from '../cocora/weather';
 import { refresh } from '../refresh';
+import { BEHIND, DIRECT } from '../../render/layers';
 import type { SolidStore } from '../solids';
 import { CELL, plantCell, plantSolids } from './cells';
 import { dissolve, PLANT_EYE, SMALLEST } from './dissolve';
@@ -20,6 +21,8 @@ const CAST_X = -SUN_WAY.x / SUN_WAY.y, CAST_Z = -SUN_WAY.z / SUN_WAY.y;
 const LOOSE = 1.25;
 /** Most plants of one shape at once; over the whole lap it is some 410. */
 const CAPACITY = 640;
+/** In a mirror: most plants of one shape, how far they are drawn [m], and the least a plant must measure for its distance. */
+const FEW = 160, MIRRORED = 70, SPECK = 0.03;
 
 /** One mesh with all plants of a shape that are drawn this frame: first those in view, then those that only cast a shadow. */
 interface Batch { readonly mesh: THREE.InstancedMesh; seen: number; count: number }
@@ -62,8 +65,12 @@ export class PlantsView {
   private bands: number[][] = [];
   /** Every batch once. */
   private all: Batch[] = [];
+  /** By look and part, for the mirrors: the plainest shape at every distance. Trees stand there as cards. */
+  private behind: Batch[][] = [];
+  private allBehind: Batch[] = [];
   /** Until a frame has been drawn, every shape is in it, if only as a point: none is met for the first time on the road. */
   private cold = true;
+  private coldBehind = true;
   private readonly missing = { i: 0, j: 0 };
   private readonly here = { x: 0, z: 0 };
 
@@ -80,6 +87,10 @@ export class PlantsView {
     this.all = [...new Set(this.batches.flat(2))];
     this.cold = true;
     this.all[0].mesh.onAfterRender = () => { this.cold = false; };
+    this.behind = looks.map((look, k) => look.card ? [] : this.batches[k][this.bands[k].length - 1].map(({ mesh }) => this.batch(mesh.geometry, mesh.material as THREE.Material, FEW, BEHIND)));
+    this.allBehind = this.behind.flat();
+    this.coldBehind = true;
+    this.allBehind[0].mesh.onAfterRender = () => { this.coldBehind = false; };
     for (const cell of this.cells.values()) cell.groups = this.sort(cell.plants);
   }
 
@@ -88,16 +99,12 @@ export class PlantsView {
     const { whole = 0 } = look, bands = this.bands[k], made = look.parts.map((part) => {
       const material = dissolve(part.material, part.geometry.hasAttribute('thin') ? look : { ...look, whole: 0 });
       return bands.slice(0, runsOf(part.geometry) ? undefined : 1).map((from, band): Batch => {
-        const geometry = fromAfar(part.geometry, from, whole, bands[1]), mesh = new THREE.InstancedMesh(geometry, material, CAPACITY);
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3).fill(1), 3).setUsage(THREE.DynamicDrawUsage);
+        const geometry = fromAfar(part.geometry, from, whole, bands[1]), batch = this.batch(geometry, material, CAPACITY, DIRECT), { mesh } = batch;
         mesh.name = `drive-${look.species[0]}-${k}-${band}`;
-        mesh.frustumCulled = false;
         mesh.renderOrder = DRAWN.plants + band;
         mesh.castShadow = look.shadow && from < SHADOWS;
         if (material.alphaTest === 0) mesh.customDepthMaterial = SOLID_SHADOW;
-        mesh.receiveShadow = true;
-        const batch: Batch = { mesh, seen: 0, count: 0 }, { start, count } = geometry.drawRange, shade = geometry.userData.shade as [number, number] | undefined;
+        const { start, count } = geometry.drawRange, shade = geometry.userData.shade as [number, number] | undefined;
         mesh.onBeforeShadow = () => {
           mesh.count = batch.count;
           if (shade) geometry.setDrawRange(shade[0], shade[1]);
@@ -106,11 +113,21 @@ export class PlantsView {
           mesh.count = batch.seen;
           geometry.setDrawRange(start, count);
         };
-        this.group.add(mesh);
         return batch;
       });
     });
     return bands.map((_, band) => made.map((list) => list[Math.min(band, list.length - 1)]));
+  }
+
+  private batch(geometry: THREE.BufferGeometry, material: THREE.Material, most: number, layer: number): Batch {
+    const mesh = new THREE.InstancedMesh(geometry, material, most);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(most * 3).fill(1), 3).setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    mesh.layers.set(layer);
+    this.group.add(mesh);
+    return { mesh, seen: 0, count: 0 };
   }
 
   /** Finds the nearest missing cell within `reach`; returns its distance or Infinity. */
@@ -222,13 +239,39 @@ export class PlantsView {
         }
       }
     }
-    for (let i = 0; i < all.length; i++) {
-      if (this.cold && all[i].count === 0) this.put(all[i], NOTHING, 0, null, true);
-      const { mesh, seen, count } = all[i];
+    this.send(all, this.cold);
+  }
+
+  /** Fills the batches of the mirrors with what stands behind the car at (x, z), as the last update left the cells. */
+  reflect(x: number, z: number, frustum: THREE.Frustum): void {
+    const { behind, allBehind: all, order, looks } = this, planes = frustum.planes;
+    for (let i = 0; i < all.length; i++) all[i].seen = all[i].count = 0;
+    for (let c = 0; c < order.length && order[c].away < MIRRORED; c++) {
+      const { box, groups } = order[c];
+      if (!frustum.intersectsBox(box)) continue;
+      for (let i = 0; i < groups.length; i++) {
+        const { look, count, at, far, tint, matrices } = groups[i], parts = behind[look];
+        if (parts.length === 0) continue;
+        for (let k = 0; k < count; k++) {
+          const px = at[k * 4], py = at[k * 4 + 1], pz = at[k * 4 + 2], r = at[k * 4 + 3], away = Math.sqrt((px - x) * (px - x) + (pz - z) * (pz - z));
+          if (away > far[k] || r < away * SPECK) continue;
+          let seen = true;
+          for (let q = 0; q < 6 && seen; q++) seen = planes[q].normal.x * px + planes[q].normal.y * py + planes[q].normal.z * pz + planes[q].constant > -r;
+          if (seen) for (let part = 0; part < parts.length; part++) this.put(parts[part], matrices[part], k, looks[look].parts[part].tinted ? tint : null, true);
+        }
+      }
+    }
+    this.send(all, this.coldBehind);
+  }
+
+  private send(batches: readonly Batch[], cold: boolean): void {
+    for (let i = 0; i < batches.length; i++) {
+      if (cold && batches[i].count === 0) this.put(batches[i], NOTHING, 0, null, true);
+      const { mesh, seen, count } = batches[i];
       mesh.count = seen;
       mesh.visible = count > 0;
       if (count === 0) continue;
-      mesh.position.copy(anchor);
+      mesh.position.copy(this.anchor);
       refresh(mesh.instanceMatrix, count * 16);
       refresh(mesh.instanceColor!, count * 3);
     }
@@ -247,7 +290,7 @@ export class PlantsView {
   }
 
   private put(b: Batch, from: Float32Array, k: number, colour: Float32Array | null, seen: boolean): void {
-    if (b.count === CAPACITY) return;
+    if (b.count === b.mesh.instanceMatrix.count) return;
     const m = b.mesh.instanceMatrix.array as Float32Array, c = b.mesh.instanceColor!.array as Float32Array, o = b.count * 16;
     for (let i = 0; i < 16; i++) m[o + i] = from[k * 16 + i];
     m[o + 12] -= this.anchor.x;
@@ -266,8 +309,10 @@ export class PlantsView {
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
     }
+    for (const { mesh } of this.allBehind) mesh.dispose();
     this.batches = [];
-    this.all = [];
+    this.behind = [];
+    this.all = this.allBehind = [];
     this.group.clear();
   }
 }

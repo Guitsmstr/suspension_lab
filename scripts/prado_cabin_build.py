@@ -35,7 +35,7 @@ import cabin_kit as kit  # noqa: E402
 import jimny_build as jb  # noqa: E402
 import prado_build as pb  # noqa: E402
 from cabin_kit import (  # noqa: E402
-    bend, circle, cushion, empty, frame, hang, join, land_behind, lined, look_at, mirrored, plate, rect, reflection, rings,
+    bend, circle, cushion, empty, frame, hang, join, land_behind, lined, look_at, mirror_glass, mirrored, plate, rect, rings,
     slab_side, smooth, stitches, strip)
 from jimny_build import Part, offset_poly, round_poly, tube  # noqa: E402
 
@@ -775,14 +775,40 @@ def roof_parts(sign):
     return objs
 
 
+# Inside mirror: its middle, and how far it is turned to the driver and down [rad]
+MIRROR, MIRROR_TURN, MIRROR_TILT = (0.0, 2.060, 1.602), 0.28, -0.07
+
+
 def mirror():
-    at = frame(0.0, 2.085, 1.580, -0.06, 0.10)
-    shape = round_poly([(0.126, -0.028), (0.122, 0.036), (-0.122, 0.036), (-0.126, -0.028), (-0.100, -0.038), (0.100, -0.038)], 0.014)
-    glass = reflection(0.1175, 0.0325, lambda u, v: land_behind(v * 0.5 + 0.10), 12, 6)
-    glass.data.transform(Matrix.Translation((0, 2.0925, 1.5795)) @ Matrix.Rotation(-0.10, 4, "Z") @ Matrix.Rotation(0.06, 4, "X"))
-    stem = tube([(0.0, 2.068, 1.590), (0.0, 2.010, 1.655), (0.0, 1.930, 1.705)], 0.0105, 10)
-    return [plate(at, shape, -0.028, 0.004, "Gloss", 0.006, 3), glass, Part("Stem").add(stem, "Hard").build(smooth_angle=60),
+    """Housing and foot of the inside mirror: a thin black frame, narrower below, with its keys under the middle."""
+    at = frame(*MIRROR, MIRROR_TILT, MIRROR_TURN)
+    shape = round_poly([(0.123, -0.034), (0.131, 0.036), (-0.131, 0.036), (-0.123, -0.034)], 0.011)
+    stem = tube([(0.0, 2.045, 1.612), (0.0, 1.995, 1.665), (0.0, 1.930, 1.705)], 0.0105, 10)
+    keys = [plate(at, rect(x - w, x + w, -0.0385, -0.030), -0.010, 0.001, "Deep", 0.001, 1) for x, w in ((0.0, 0.010), (0.020, 0.005), (-0.020, 0.005))]
+    return keys + [plate(at, shape, -0.028, 0.004, "Deep", 0.006, 3), Part("Stem").add(stem, "Hard").build(smooth_angle=60),
             plate(frame(0.0, 1.905, 1.690, -0.85), round_poly(rect(-0.075, 0.075, -0.050, 0.045), 0.02), -0.05, 0.012, "Hard", 0.010, 3)]
+
+
+# The glass of a door mirror lies this far back from the nose, deep in its frame [m]
+DOOR_GLASS = pb.MIRROR[3] - 0.024
+
+
+def mirror_wells():
+    """Walls between the frames of the door mirrors and their glass."""
+    rows = [[(x, s, z) for x, z in [*q, q[0]]] for q, s in ((pb.mirror_outline(d), s) for d, s in (
+        (0.0170, pb.MIRROR[3] - 0.0005), (0.0195, pb.MIRROR[3] - 0.012), (0.0225, DOOR_GLASS - 0.001)))]
+    return [strip([[(sign * x, s, z) for x, s, z in row[::-sign]] for row in rows], "Deep", 40) for sign in (1, -1)]
+
+
+def glasses():
+    """The mirrors one looks into, each a node of its own."""
+    inside = mirror_glass("MirrorInside", frame(*MIRROR, MIRROR_TILT, MIRROR_TURN)(0, 0, 0.0052), round_poly([(0.1175, -0.0290), (0.1250, 0.0305), (-0.1250, 0.0305), (-0.1175, -0.0290)], 0.007),
+                          lambda u, v: land_behind(v * 0.5 + 0.10), MIRROR_TURN, MIRROR_TILT)
+    door = pb.mirror_outline(0.0215)
+    (x0, z0), (x1, z1) = door.min(0), door.max(0)
+    x, z = (x0 + x1) / 2, (z0 + z1) / 2
+    return [inside] + [mirror_glass(name, (sign * x, DOOR_GLASS, z), [(sign * (u - x), h - z) for u, h in door], lambda u, v: land_behind(v - 0.1), -sign * 0.065)
+                       for name, sign in (("MirrorLeft", 1), ("MirrorRight", -1))]
 
 
 # ---------------------------------------------------------------------------
@@ -841,8 +867,8 @@ def build():
     jb.wipe_scene()
     fixed = dashboard() + binnacle() + mirrored(vent) + centre_stack() + driver_switches() + console() + column()
     fixed += windscreen() + mirrored(pillar_a) + mirrored(windows) + mirrored(pillars_behind) + mirrored(front_door) + mirrored(rear_door)
-    fixed += mirrored(rear_wall) + tailgate() + lining() + mirrored(roof_parts) + mirror() + mirrored(front_seat) + rear_seats() + floor()
-    static = join(fixed, "Cabin")
+    fixed += mirrored(rear_wall) + tailgate() + lining() + mirrored(roof_parts) + mirror() + mirror_wells() + mirrored(front_seat) + rear_seats() + floor()
+    static, mirrors = join(fixed, "Cabin"), glasses()
     at = frame(0.381, 1.882, 1.272, 0.12)
     dials, screen = empty("ClusterMount", at(0, 0, 0.0012), math.degrees(0.12)), empty("ScreenMount", HOUSE(0.015, 0.0015, 0.0068), math.degrees(0.15))
     wheel_mount = empty("WheelMount", WHEEL, math.degrees(WHEEL_TILT))
@@ -851,9 +877,9 @@ def build():
     lever = join(selector(), "SelectorLever")
     lever.location = LEVER
     printed = labels.build()
-    for ob in (static, dials, screen, wheel_mount, lever, printed):
+    for ob in (static, dials, screen, wheel_mount, lever, printed, *mirrors):
         ob.location = [a + b for a, b in zip(ob.location, TO_BODY)]
-    kit.export(OUT, (static, wheel, signs, lever, printed), (static,), printed=True)
+    kit.export(OUT, (static, wheel, signs, lever, printed, *mirrors), (static,), printed=True)
 
 
 build()

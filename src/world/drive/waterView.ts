@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BEHIND, DIRECT } from '../../render/layers';
 import { waterMaterial, type Wakes } from '../cocora/water';
 import { buildPonds, COLUMNS, FAR_COLUMNS, REACH, reaches, RINGS, ROWS, SPOKES, WATER_WORDS, farRows } from './brook';
 import type { JobOwner, JobPool } from './jobPool';
@@ -35,17 +36,22 @@ export class WaterView implements JobOwner {
       this.middles[i * 2 + 1] = at.z;
     });
     this.buffer = new THREE.InterleavedBuffer(new Float32Array(HELD * VERTICES * WATER_WORDS), WATER_WORDS).setUsage(THREE.DynamicDrawUsage);
-    const index: number[] = [];
-    for (let slot = 0; slot < HELD; slot++) grid(ROWS, COLUMNS, slot * VERTICES, index);
-    this.add('drive-streams', this.buffer, index);
-    this.group.add(buildSpray());
+    // The mirrors make do with a quarter of the rows and half of the columns, and go without the ribbons and the spray.
+    for (const [name, layer, rows, columns] of [['drive-streams', DIRECT, 1, 1], ['drive-streams-behind', BEHIND, 4, 2]] as const) {
+      const index: number[] = [];
+      for (let slot = 0; slot < HELD; slot++) grid(ROWS, COLUMNS, slot * VERTICES, index, rows, columns);
+      this.add(name, this.buffer, index).layers.set(layer);
+    }
+    const spray = buildSpray();
+    spray.layers.set(DIRECT);
+    this.group.add(spray);
     const still = new Float32Array(ponds.length * (RINGS + 1) * (SPOKES + 1) * WATER_WORDS), rings: number[] = [];
     buildPonds(terrain, still);
     ponds.forEach((_, k) => grid(RINGS, SPOKES, k * (RINGS + 1) * (SPOKES + 1), rings));
     this.add('drive-ponds', new THREE.InterleavedBuffer(still, WATER_WORDS), rings, waterMaterial({ part: 'near', from: 900, to: 1400, banks: [0.02, 0.24] }));
   }
 
-  private add(name: string, buffer: THREE.InterleavedBuffer, index: number[], material = this.material): void {
+  private add(name: string, buffer: THREE.InterleavedBuffer, index: number[], material = this.material): THREE.Mesh {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.InterleavedBufferAttribute(buffer, 3, 0));
     // The shader makes its own normals but wants the attribute to exist.
@@ -59,6 +65,7 @@ export class WaterView implements JobOwner {
     mesh.renderOrder = 1;
     mesh.receiveShadow = true;
     this.group.add(mesh);
+    return mesh;
   }
 
   urgency(x: number, z: number): number {
@@ -98,7 +105,7 @@ export class WaterView implements JobOwner {
     if (kind === 'stream') {
       const count = (farRows(a) + 1) * (FAR_COLUMNS + 1) * WATER_WORDS, index: number[] = [];
       grid(farRows(a), FAR_COLUMNS, 0, index);
-      this.add(`drive-stream-${a}`, new THREE.InterleavedBuffer(new Float32Array(buffers[0].slice(0, count * 4)), WATER_WORDS), index, this.afar);
+      this.add(`drive-stream-${a}`, new THREE.InterleavedBuffer(new Float32Array(buffers[0].slice(0, count * 4)), WATER_WORDS), index, this.afar).layers.set(DIRECT);
       return;
     }
     const slot = this.held.indexOf(a);
@@ -132,10 +139,10 @@ export class WaterView implements JobOwner {
   }
 }
 
-/** Triangles of a grid of `rows` by `columns` cells whose rows follow each other, seen from above. */
-function grid(rows: number, columns: number, first: number, index: number[]): void {
-  for (let j = 0; j < rows; j++) for (let i = 0; i < columns; i++) {
-    const a = first + j * (columns + 1) + i, b = a + columns + 1;
-    index.push(a, b, a + 1, a + 1, b, b + 1);
+/** Triangles of a grid of `rows` by `columns` cells whose rows follow each other, seen from above; or of every so many of them. */
+function grid(rows: number, columns: number, first: number, index: number[], down = 1, across = 1): void {
+  for (let j = 0; j < rows; j += down) for (let i = 0; i < columns; i += across) {
+    const a = first + j * (columns + 1) + i, b = a + down * (columns + 1);
+    index.push(a, b, a + across, a + across, b, b + across);
   }
 }

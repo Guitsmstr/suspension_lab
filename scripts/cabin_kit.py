@@ -265,7 +265,7 @@ def mirrored(make):
 
 
 # ---------------------------------------------------------------------------
-# Painted mirrors
+# Mirrors
 # ---------------------------------------------------------------------------
 def smooth(a, b, x):
     t = min(1, max(0, (x - a) / (b - a)))
@@ -277,17 +277,21 @@ def land_behind(v):
     return [g * (1 - sky) + sky for g in (0.24, 0.26, 0.17)]
 
 
-def reflection(half_w, half_h, picture, nx, nz):
-    """Convex mirror about the origin, facing back. Its colours paint what a mirror
-    would show in broad strokes and the sky map lights them: a live one would
-    draw the whole world again."""
-    rows = [[(half_w * (2 * i / nx - 1), -0.12 * ((half_w * (2 * i / nx - 1)) ** 2 + (half_h * (1 - 2 * j / nz)) ** 2), half_h * (1 - 2 * j / nz))
-             for i in range(nx + 1)] for j in range(nz + 1)]
-    ob = strip(rows, "Mirror", 180)
+def mirror_glass(name, at, outline, picture, turn=0.0, tilt=0.0, steps=7):
+    """The glass of a mirror as a node of its own: the game draws the land behind the car on it.
+    Its colours paint that in broad strokes, for the low graphics level, and the sky map lights them.
+    `outline`: (x, z) about the middle; it faces back, turned to the car's left by `turn` and up by `tilt` [rad]."""
+    n, half_w, half_h = len(outline), max(x for x, _ in outline), max(z for _, z in outline)
+    verts = [(x * k / steps, -0.10 * (x * x + z * z) * (k / steps) ** 2, z * k / steps) for k in range(1, steps + 1) for x, z in outline] + [(0, 0, 0)]
+    faces = [(i * n + k, i * n + (k + 1) % n, (i + 1) * n + (k + 1) % n, (i + 1) * n + k) for i in range(steps - 1) for k in range(n)]
+    faces += [(len(verts) - 1, (k + 1) % n, k) for k in range(n)]
+    ob = look_at(Part("Glass").add((verts, faces), "Mirror").build(recalc=False, smooth_angle=180), (0, 9, 0))
     layer = ob.data.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
     for loop in ob.data.loops:
         x, _, z = ob.data.vertices[loop.vertex_index].co
         layer.data[loop.index].color = (*picture(x / half_w, z / half_h), 1.0)
+    ob.name = ob.data.name = name
+    ob.location, ob.rotation_euler = at, (tilt, 0, -turn)
     return ob
 
 

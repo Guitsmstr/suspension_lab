@@ -142,6 +142,11 @@ export class DriveRun implements TrailRun {
     if (before < ROOF_AFTER && this.onRoof >= ROOF_AFTER) this.parts.notice('Pulsa R para volver al camino');
   }
 
+  reflect(camera: THREE.Camera): void {
+    const { x, z } = this.host.vehicle.position;
+    this.world.reflect(camera, x, z);
+  }
+
   dispose(): void {
     this.job++;
     this.world.dispose();

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { groundMaterial, type GroundBody } from '../cocora/groundMaterial';
 import type { ShadeWindow } from '../cocora/shade';
 import { refresh } from '../refresh';
+import { BEHIND as MIRRORED, DIRECT } from '../../render/layers';
 import { DRAWN } from './drawOrder';
 import { BlockUpload } from './blockUpload';
 import { VERGE, WORDS } from './groundGrid';
@@ -71,6 +72,9 @@ gAt.y -= .03 + .5 * under;`,
   depth: 'vec4 lean = projectionMatrix * vec4(mvPosition.xyz * (1. - .006 * (1. - under)), 1.); gl_Position.z = lean.z / lean.w * gl_Position.w;',
 };
 
+/** Pieces of the strip drawn with every row and column, or with some of them. */
+interface Strip { readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry>; readonly piece: THREE.InstancedBufferAttribute }
+
 /** The trail: a fine strip around the car and a light ribbon for the rest of the lap. */
 export class TrailView implements JobOwner {
   readonly group = new THREE.Group();
@@ -89,7 +93,12 @@ export class TrailView implements JobOwner {
   /** Ends of the strip before and beyond the car [m]. */
   private readonly ends = { value: new THREE.Vector2() };
   private readonly lapEye = { value: new THREE.Vector3(0, DRIVE_LENGTH, 0) };
-  private readonly strips: { mesh: THREE.Mesh<THREE.InstancedBufferGeometry>; piece: THREE.InstancedBufferAttribute }[];
+  private readonly strips: readonly Strip[];
+  /** For the mirrors, which show no finer detail. */
+  private readonly behind: readonly Strip[];
+  /** Pieces around the car that are there, counted from the one it is on. */
+  private first = 0;
+  private last = -1;
   private readonly ribbon: THREE.MeshStandardMaterial;
   private readonly origin = { x: 0, z: 0 };
   private readonly lengths: THREE.Mesh<THREE.BufferGeometry>[] = [];
@@ -101,7 +110,7 @@ export class TrailView implements JobOwner {
     pieces.internalFormat = 'RGBA32UI';
     pieces.needsUpdate = true;
     const material = groundMaterial(shade, { ...STRIP, uniforms: { pieces: { value: pieces }, trailGround: { value: this.ground }, trailCover: { value: this.cover }, stripEnds: this.ends } });
-    this.strips = [1, 2].map((stride) => {
+    const strip = (stride: number, layer: number): Strip => {
       const geo = stripGeometry(stride), piece = new THREE.InstancedBufferAttribute(new Float32Array(RING * 4), 4).setUsage(THREE.DynamicDrawUsage);
       geo.setAttribute('piece', piece);
       const mesh = new THREE.Mesh(geo, material);
@@ -109,9 +118,12 @@ export class TrailView implements JobOwner {
       mesh.renderOrder = DRAWN.trail;
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
+      mesh.layers.set(layer);
       this.group.add(mesh);
       return { mesh, piece };
-    });
+    };
+    this.strips = [strip(1, DIRECT), strip(2, DIRECT)];
+    this.behind = [strip(4, MIRRORED)];
     this.ribbon = groundMaterial(shade, { ...LAP, uniforms: { lapEye: this.lapEye, stripEnds: this.ends } });
     this.group.name = 'drive-trail';
   }
@@ -191,7 +203,7 @@ export class TrailView implements JobOwner {
       const { center, radius } = mesh.geometry.boundingSphere!, dx = mesh.position.x + center.x - x, dz = mesh.position.z + center.z - z;
       mesh.visible = Math.sqrt(dx * dx + dz * dz) < RIBBON_REACH + radius;
     }
-    const { anchor, origin, ends, s } = this, here = Math.floor(s / PIECE);
+    const { ends, s } = this, here = Math.floor(s / PIECE);
     let first = 0, last = -1;
     const has = (k: number): boolean => { const piece = (here + k + PIECES) % PIECES; return this.held[piece % RING] === piece && this.ready[piece % RING] === 1; };
     if (has(0)) {
@@ -204,23 +216,36 @@ export class TrailView implements JobOwner {
     ends.value.x = Math.max(from, ends.value.x - 40 * dt);
     ends.value.y = last < 0 ? from : Math.min(to, ends.value.y + 40 * dt);
     this.lapEye.value.x = s;
-    const counts = [0, 0];
-    for (let k = first; k <= last; k++) {
-      const piece = (here + k + PIECES) % PIECES, start = k * PIECE - into, fine = start < FULL[1] && start + PIECE > -FULL[1] ? 0 : 1;
+    this.first = first;
+    this.last = last;
+    this.list(this.strips, frustum);
+  }
+
+  /** The same pieces for a mirror. */
+  reflect(frustum: THREE.Frustum): void {
+    this.list(this.behind, frustum);
+  }
+
+  private list(strips: readonly Strip[], frustum: THREE.Frustum): void {
+    const { anchor, origin, s } = this, here = Math.floor(s / PIECE), into = s - here * PIECE;
+    counts.fill(0);
+    for (let k = this.first; k <= this.last; k++) {
+      const piece = (here + k + PIECES) % PIECES, start = k * PIECE - into, fine = strips.length === 1 || (start < FULL[1] && start + PIECE > -FULL[1]) ? 0 : 1;
       const slot = piece % RING;
       trail.point((piece + 0.5) * PIECE, 0, middle);
       SPHERE.center.set(middle.x, this.heights[(slot * (ROWS + 1) * (COLUMNS + 1) + MIDDLE) * WORDS + 1], middle.z);
       SPHERE.radius = Math.hypot(PIECE / 2, trailHalfWidth(piece * PIECE) + VERGE) + 0.8;
       if (!frustum.intersectsSphere(SPHERE)) continue;
       pieceOrigin(piece, origin);
-      this.strips[fine].piece.setXYZW(counts[fine]++, origin.x - anchor.x, origin.z - anchor.z, start, slot);
+      strips[fine].piece.setXYZW(counts[fine]++, origin.x - anchor.x, origin.z - anchor.z, start, slot);
     }
-    this.strips.forEach(({ mesh, piece }, i) => {
+    for (let i = 0; i < strips.length; i++) {
+      const { mesh, piece } = strips[i];
       mesh.geometry.instanceCount = counts[i];
       mesh.visible = counts[i] > 0;
       mesh.position.copy(anchor);
       if (counts[i]) refresh(piece, counts[i] * 4);
-    });
+    }
   }
 
   dispose(): void {
@@ -238,6 +263,8 @@ export class TrailView implements JobOwner {
 /** Bounds of a piece around the middle of the trail in it, and the vertex there. */
 const SPHERE = new THREE.Sphere(), MIDDLE = (ROWS / 2) * (COLUMNS + 1) + COLUMNS / 2;
 const middle = { x: 0, z: 0, yaw: 0 };
+/** Pieces listed for each strip. */
+const counts = [0, 0];
 
 function mapTexture(): THREE.DataTexture {
   const texture = new THREE.DataTexture(new Uint8Array(RING * MAP_ALONG * MAP_ACROSS * 4), MAP_ACROSS, RING * MAP_ALONG);

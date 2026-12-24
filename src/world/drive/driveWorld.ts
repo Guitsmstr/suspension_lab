@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { compileAhead } from '../../render/compileAhead';
 import type { TrailWheelSample } from '../../vehicle/vehicle';
 import { AIR } from '../cocora/air';
 import { GrassField } from '../cocora/grass';
@@ -101,7 +102,7 @@ export class DriveWorld {
     this.pool.own('stream', this.water);
     this.pool.own('relief', this.sky);
     this.detail.name = 'drive-detail';
-    this.group.add(this.growth.group, this.fences.group, this.landmarks.group, this.trail.group, this.ground.mesh, this.groves.mesh, this.water.group, this.sky.group, this.detail);
+    this.group.add(this.growth.group, this.fences.group, this.landmarks.group, this.trail.group, this.ground.group, this.groves.group, this.water.group, this.sky.group, this.detail);
     this.buildDetail();
   }
 
@@ -132,14 +133,14 @@ export class DriveWorld {
     this.impostors = bakeImpostors(this.renderer, looks);
     for (const old of this.singles) {
       old.dispose();
-      old.mesh.removeFromParent();
+      old.group.removeFromParent();
       this.streams.splice(this.streams.indexOf(old), 1);
     }
     this.singles = [singleField(looks, this.impostors), singleField(looks, this.impostors, true)];
     for (const field of this.singles) {
       this.pool.own(field.kind, field);
       this.streams.push(field);
-      this.group.add(field.mesh);
+      this.group.add(field.group);
     }
   }
 
@@ -198,17 +199,12 @@ export class DriveWorld {
     this.ready = true;
   }
 
-  /** Compiles the shaders that the world has not used yet, and asks for what the renderer wants to know before a first use: on the road it would have to wait for that. */
+  /** Compiles the shaders that the world has not used yet: on the road it would have to wait for them. */
   async warm(camera: THREE.Camera): Promise<void> {
     const { renderer, group } = this, scene = group.parent;
     if (!renderer || this.warmed || !(scene instanceof THREE.Scene)) return;
     this.warmed = true;
-    await renderer.compileAsync(group, camera, scene);
-    group.traverse(({ material }: THREE.Object3D & { material?: THREE.Material }) => {
-      const { currentProgram } = (material ? renderer.properties.get(material) : {}) as { currentProgram?: THREE.WebGLProgram };
-      currentProgram?.getUniforms();
-      currentProgram?.getAttributes();
-    });
+    await compileAhead(renderer, group, camera, scene);
   }
 
   /** Puts the drawing around the car. */
@@ -225,6 +221,25 @@ export class DriveWorld {
     for (const field of this.singles) field.update(x, z, this.frustum);
   }
 
+  /** Lists what a mirror shows: the land behind the car at (x, z) as the last frame left it. */
+  reflect(camera: THREE.Camera, x: number, z: number): void {
+    if (!this.ready) return;
+    this.look(camera, x, this.terrain.heightAt(x, z), z);
+    const { frustum } = this;
+    this.ground.reflect(x, z, frustum);
+    this.trail.reflect(frustum);
+    this.growth.reflect(x, z, frustum);
+    this.groves.reflect(x, z, frustum);
+    for (const field of this.singles) field.reflect(x, z, frustum);
+  }
+
+  /** What the camera sees, and where the car at (x, y, z) is for it. */
+  private look(camera: THREE.Camera, x: number, y: number, z: number): void {
+    camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    clearSight(camera, x, y + 1, z);
+  }
+
   animate(dt: number, x: number, z: number, _speed: number, wheels: readonly Readonly<TrailWheelSample>[], camera: THREE.Camera): void {
     if (!this.ready) return;
     this.locate(x, z);
@@ -237,10 +252,8 @@ export class DriveWorld {
     this.waves.follow(this.trail.s);
     AIR.airTime.value += dt;
     this.air.follow(dt, this.trail.s, this.sky);
-    camera.updateMatrixWorld();
-    this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const y = this.terrain.heightAt(x, z);
-    clearSight(camera, x, y + 1, z);
+    this.look(camera, x, y, z);
     this.arrange(dt, x, z);
     this.fences.update(dt, this.anchor);
     this.waves.animate(dt, wheels);

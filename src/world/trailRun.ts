@@ -60,6 +60,8 @@ export interface TrailRun {
   step(dt: number, priorResets: number, throttle: number, brake: number, counting: boolean): void;
   /** Once per frame. `paused` while the simulation is stopped. */
   frame(dt: number, paused: boolean): void;
+  /** Lists the land that `camera` sees, for worlds that draw only what is in view. */
+  reflect?(camera: THREE.Camera): void;
 }
 
 /** A car this far under the ground has left the world [m]. */

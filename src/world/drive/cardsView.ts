@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { addAir } from '../cocora/air';
 import { billboardMaterial, cardGeometry, FAR_WOOD_GLSL, leafLight } from '../cocora/foliage';
 import { cocoraTexture } from '../cocora/textures';
+import { BEHIND, DIRECT } from '../../render/layers';
+import { refresh } from '../refresh';
 import { DITHER_GLSL } from './dissolve';
 import { SIDES, type Impostors } from './impostors';
 import type { JobOwner, JobPool } from './jobPool';
@@ -17,26 +19,32 @@ const SINGLE_REACH = 640, THIN = 260;
 const PALM_REACH = 1500;
 /** Groves take over between the first two and end at the third [m]. */
 const GROVE_FROM = 430, GROVE_FULL = 640, GROVE_REACH = 2700;
+/** In a mirror every tree is a card, from here on, and there are at most so many [m]. */
+const MIRRORED = 5, MOST_BEHIND = 9000;
+
+/** The cards that one kind of camera draws. */
+interface Cards { readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.Material>; readonly refs: THREE.InstancedBufferAttribute; readonly from: number }
 
 /**
  * Cards in squares around the car. Their data lies in a texture, a row for
  * each square, and every frame lists the ones in view, nearest squares first.
  */
 class CardField implements JobOwner {
-  readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.Material>;
+  readonly group = new THREE.Group();
   readonly data: THREE.DataTexture;
   private readonly held: Int32Array;
   private readonly counts: Int32Array;
   private readonly low: Float32Array;
   private readonly high: Float32Array;
   private readonly next = { i: 0, j: 0 };
-  private readonly refs: THREE.InstancedBufferAttribute;
+  private readonly ahead: Cards;
+  private readonly behind: Cards;
   private readonly box = new THREE.Box3();
   private readonly order: number[] = [];
   private readonly squares: number;
 
-  constructor(readonly kind: JobKind, private readonly side: number, private readonly from: number, private readonly reach: number,
-    private readonly holds: number, private readonly tall: number, geometry: THREE.InstancedBufferGeometry, material: (data: THREE.Texture) => THREE.Material, most: number) {
+  constructor(readonly kind: JobKind, private readonly side: number, from: number, private readonly reach: number,
+    private readonly holds: number, private readonly tall: number, geometry: THREE.BufferGeometry, material: (data: THREE.Texture, mirrored: boolean) => THREE.Material, most: number, fromBehind = from) {
     const squares = this.squares = 2 * Math.ceil(reach / side) + 2, slots = squares * squares;
     this.held = new Int32Array(slots * 2).fill(NONE);
     this.counts = new Int32Array(slots).fill(-1);
@@ -44,14 +52,22 @@ class CardField implements JobOwner {
     this.high = new Float32Array(slots);
     this.data = new THREE.DataTexture(new Float32Array(slots * holds * CARD_WORDS), holds * CARD_WORDS / 4, slots, THREE.RGBAFormat, THREE.FloatType);
     this.data.needsUpdate = true;
-    this.refs = new THREE.InstancedBufferAttribute(new Uint32Array(most), 1).setUsage(THREE.DynamicDrawUsage);
-    this.refs.gpuType = THREE.IntType;
-    geometry.setAttribute('ref', this.refs);
-    this.mesh = new THREE.Mesh(geometry, material(this.data));
-    this.mesh.name = `drive-${kind}`;
-    this.mesh.frustumCulled = false;
-    // After the hills that hide most of them.
-    this.mesh.renderOrder = 1;
+    const cards = (most: number, from: number, mirrored: boolean): Cards => {
+      const refs = new THREE.InstancedBufferAttribute(new Uint32Array(most), 1).setUsage(THREE.DynamicDrawUsage), own = new THREE.InstancedBufferGeometry().setIndex(geometry.index);
+      refs.gpuType = THREE.IntType;
+      for (const [name, attribute] of Object.entries(geometry.attributes)) own.setAttribute(name, attribute);
+      own.setAttribute('ref', refs);
+      const mesh = new THREE.Mesh(own, material(this.data, mirrored));
+      mesh.name = `drive-${kind}${mirrored ? '-behind' : ''}`;
+      mesh.frustumCulled = false;
+      // After the hills that hide most of them.
+      mesh.renderOrder = 1;
+      mesh.layers.set(mirrored ? BEHIND : DIRECT);
+      this.group.add(mesh);
+      return { mesh, refs, from };
+    };
+    this.ahead = cards(most, from, false);
+    this.behind = cards(MOST_BEHIND, fromBehind, true);
   }
 
   private slot(i: number, j: number): number {
@@ -101,7 +117,16 @@ class CardField implements JobOwner {
   }
 
   update(x: number, z: number, frustum: THREE.Frustum): void {
-    const { side, from, reach, box, order } = this, refs = this.refs.array as Uint32Array;
+    this.list(this.ahead, x, z, frustum);
+  }
+
+  /** The same cards for a mirror. */
+  reflect(x: number, z: number, frustum: THREE.Frustum): void {
+    this.list(this.behind, x, z, frustum);
+  }
+
+  private list({ mesh, refs: listed, from }: Cards, x: number, z: number, frustum: THREE.Frustum): void {
+    const { side, reach, box, order } = this, refs = listed.array as Uint32Array;
     order.length = 0;
     const i0 = Math.floor((x - reach) / side), j0 = Math.floor((z - reach) / side), n = this.squares;
     for (let j = j0; j < j0 + n; j++) for (let i = i0; i < i0 + n; i++) {
@@ -119,17 +144,17 @@ class CardField implements JobOwner {
       const slot = code % 4096;
       for (let k = 0; k < this.counts[slot] && count < refs.length; k++) refs[count++] = slot * this.holds + k;
     }
-    this.mesh.geometry.instanceCount = count;
-    this.mesh.visible = count > 0;
-    this.refs.clearUpdateRanges();
-    this.refs.addUpdateRange(0, count);
-    this.refs.needsUpdate = true;
+    mesh.geometry.instanceCount = count;
+    mesh.visible = count > 0;
+    refresh(listed, count);
   }
 
   dispose(): void {
     this.data.dispose();
-    this.mesh.geometry.dispose();
-    this.mesh.material.dispose();
+    for (const { mesh } of [this.ahead, this.behind]) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
   }
 }
 const ascending = (a: number, b: number): number => a - b;
@@ -165,13 +190,14 @@ export function singleField(looks: readonly Look[], impostors: Impostors, far = 
   geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
   const frames = rows.map((r) => { const c = looks[r].card!; return new THREE.Vector4(c.width, c.height, c.low, c.crown ? 1 : 0); });
   const from = rows.map((r) => new THREE.Vector4(looks[r].to - looks[r].fade, r, looks[r].fade, looks[r].card!.through));
-  const uniforms = { cardFrames: { value: frames }, cardFrom: { value: from }, cardEye: CARD_EYE, cardC: { value: impostors.colour }, cardN: { value: impostors.normal }, barkC: { value: cocoraTexture('bark_c') } };
-  return new CardField(far ? 'palms' : 'singles', far ? PALMS : SINGLES, far ? SINGLE_REACH - 60 : Math.min(...from.map((f) => f.x)), far ? PALM_REACH : SINGLE_REACH, holds, 60, geometry, (data) => {
+  const near = from.map(({ y, w }) => new THREE.Vector4(MIRRORED, y, 1, w));
+  const uniforms = { cardFrames: { value: frames }, cardEye: CARD_EYE, cardC: { value: impostors.colour }, cardN: { value: impostors.normal }, barkC: { value: cocoraTexture('bark_c') } };
+  return new CardField(far ? 'palms' : 'singles', far ? PALMS : SINGLES, far ? SINGLE_REACH - 60 : Math.min(...from.map((f) => f.x)), far ? PALM_REACH : SINGLE_REACH, holds, 60, geometry, (data, mirrored) => {
     const material = new THREE.MeshLambertMaterial();
     material.onBeforeCompile = (s) => {
       addAir(s);
       leafLight(s, 'vThrough');
-      Object.assign(s.uniforms, uniforms, { cards: { value: data } });
+      Object.assign(s.uniforms, uniforms, { cards: { value: data }, cardFrom: { value: mirrored ? near : from } });
       s.vertexShader = s.vertexShader
         .replace('#include <common>', /* glsl */`#include <common>
           attribute uint ref; uniform highp sampler2D cards; uniform vec2 cardEye; uniform vec4 cardFrames[${rows.length}]; uniform vec4 cardFrom[${rows.length}];
@@ -215,6 +241,6 @@ export function singleField(looks: readonly Look[], impostors: Impostors, far = 
     };
     material.customProgramCacheKey = () => `drive-cards-${rows.length}-${far}`;
     return material;
-  }, 26000);
+  }, 26000, far ? undefined : MIRRORED);
 }
 export type { CardField };

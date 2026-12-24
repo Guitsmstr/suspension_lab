@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DIRECT } from '../../render/layers';
 import { AIR, AIR_GLSL, WIND } from '../cocora/air';
 import { lattice } from '../cocora/route';
 import { bankMaterial, cocoraDome } from '../cocora/sky';
@@ -131,6 +132,7 @@ export class DriveSky implements JobOwner {
           gl_FragColor = vec4(vec3(1., .93, .74) * vBeam.z * across * across * up * .16, 1.);
         }`,
     }));
+    mesh.layers.set(DIRECT);
     return placed(mesh, 'drive-shafts', 6);
   }
 
