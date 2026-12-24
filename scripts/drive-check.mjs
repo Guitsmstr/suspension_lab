@@ -189,7 +189,61 @@ check('nivel Baja sin sombras y con menos resolución', high.shadows && !low.sha
 await shot('67-paseo-low');
 await sim(() => window.__sim.settings.set('graphics', 'high'));
 
+// A long drive: the world streams past, and holds no more at the end than after the first time.
+const devtools = await page.context().newCDPSession(page);
+const heap = async () => {
+  await devtools.send('HeapProfiler.collectGarbage');
+  return (await devtools.send('Runtime.getHeapUsage')).usedSize / 1e6;
+};
+const toChapter = async (n) => {
+  await page.keyboard.press('Escape');
+  await page.locator('#pause [data-do="chapters"]').click();
+  await page.locator(`#chapters [data-chapter="${n}"]`).click();
+  await ready();
+};
+/** Carries the car along the trail at 144 km/h, and notes the most and least of what is there on the way. */
+const carry = (metres) => sim((metres) => new Promise((done) => {
+  const { vehicle, drive, drivePoint, world } = window.__sim, from = drive().s, start = performance.now(), seen = { draws: 0, solids: [Infinity, 0], late: 0 };
+  let last = start;
+  const frame = (now) => {
+    const s = from + (now - start) * 0.04, p = drivePoint(s);
+    if (now - last > 100) seen.late++;
+    last = now;
+    vehicle.position.set(p.x, p.y + 0.75, p.z);
+    vehicle.velocity.set(Math.sin(p.yaw) * 40, 0, Math.cos(p.yaw) * 40);
+    vehicle.omega.set(0, 0, 0);
+    vehicle.quaternion.set(0, Math.sin(p.yaw / 2), 0, Math.cos(p.yaw / 2));
+    const { solids } = drive();
+    seen.draws = Math.max(seen.draws, world().drawCalls);
+    seen.solids = [Math.min(seen.solids[0], solids), Math.max(seen.solids[1], solids)];
+    if (s < from + metres) requestAnimationFrame(frame);
+    else done(seen);
+  };
+  requestAnimationFrame(frame);
+}), metres);
+const laps = [];
+for (let lap = 0; lap < 2; lap++) {
+  const seen = [];
+  for (const chapter of [0, 3, 5]) {
+    await toChapter(chapter);
+    seen.push(await carry(320));
+  }
+  await toChapter(0);
+  await page.waitForTimeout(1500);
+  laps.push({ seen, heap: await heap(), solids: (await drive()).solids, live: await sim(() => Object.values(window.__liveGl).join('/')) });
+}
+const ways = laps.flatMap(({ seen }) => seen);
+// 220 and not 180: a plant that keeps its shape at every distance needs a draw for each band.
+check('de camino no pasa de 220 dibujos por fotograma', ways.every(({ draws }) => draws > 40 && draws <= 220), ways.map(({ draws }) => draws).join(' '));
+// The moor is the densest: some 8800 frailejones and stones around the car.
+check('siempre hay sólidos alrededor, y no se amontonan', ways.every(({ solids: [least, most] }) => least > 0 && most < 11000), ways.map(({ solids }) => solids.join('–')).join(' '));
+check('volver al mismo sitio encuentra lo mismo', laps[0].solids === laps[1].solids, laps.map(({ solids }) => solids).join(' → '));
+check('un camino largo no acumula memoria', laps[1].heap - laps[0].heap < 6 && laps[1].live === laps[0].live,
+  laps.map(({ heap, live }) => `${heap.toFixed(1)} MB ${live}`).join(' → '));
+check('ningún parón de más de 100 ms por el camino', ways.every(({ late }) => late === 0), ways.map(({ late }) => late).join(' '));
+
 // Remembered chapter after a reload: the start screen offers to carry on.
+await toChapter(5);
 await page.reload({ waitUntil: 'domcontentloaded' });
 await booted();
 await ready();

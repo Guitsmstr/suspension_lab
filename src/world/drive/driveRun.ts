@@ -85,6 +85,11 @@ export class DriveRun implements TrailRun {
     return { chapter: CHAPTERS[chapterAt(this.progress.s)].name, km: this.progress.s / 1000 };
   }
 
+  /** Place and heading of the trail at metre `s` of the lap. */
+  pointAt(s: number): Readonly<{ x: number; y: number; z: number; yaw: number }> {
+    return drivePoint(s, 0, this.point);
+  }
+
   start(chapter: number): void {
     const s = CHAPTERS[chapter].spawns[0];
     this.progress.start(s);

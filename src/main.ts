@@ -103,7 +103,9 @@ export interface SimDebug {
     trial: { cleared: number; clean: number; stuck: number; resets: number; points: number } | null;
   };
   /** Cold snapshot of the Paseo, null while it is not the open world. */
-  drive: () => { s: number; driven: number; left: number; busy: boolean; chapter: string; geometries: number; textures: number } | null;
+  drive: () => { s: number; driven: number; left: number; busy: boolean; chapter: string; solids: number; geometries: number; textures: number } | null;
+  /** Trail of the Paseo at metre `s`, for checks that carry the car along it. */
+  drivePoint: (s: number) => { x: number; y: number; z: number; yaw: number } | null;
   /**
    * Cold touch-controls snapshot for E2E only (`page.evaluate`), same shape
    * as `tracks()`: registered `els` keys plus sensor/tilt gating state.
@@ -868,9 +870,10 @@ async function boot(): Promise<void> {
       },
       drive: () => (driveRun && trail === driveRun ? {
         s: driveRun.progress.s, driven: driveRun.progress.driven, left: driveRun.progress.left, busy: driveRun.busy,
-        chapter: driveRun.where().chapter,
+        chapter: driveRun.where().chapter, solids: driveRun.world.obstacles.size,
         geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
       } : null),
+      drivePoint: (s) => driveRun ? { ...driveRun.pointAt(s) } : null,
       // Cold audio-boot oracle (E2E only, allocates per call — never per frame).
       audio: () => ({
         engineReady: audio.isEngineReady(carId),
