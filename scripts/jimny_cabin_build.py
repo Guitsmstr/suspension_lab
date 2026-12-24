@@ -16,33 +16,30 @@ Nodes the game animates (`src/render/jimnyCabin.ts`)
     ScreenMount                  empty in the plane of the centre screen
     GearLever, TransferLever     tilt about their own origin
 
-Shading: every vertex carries its ambient occlusion as a grey colour.
+Shared builders, occlusion and export: `scripts/cabin_kit.py`.
 
 Usage
     Blender -b --factory-startup --python scripts/jimny_cabin_build.py
 """
 
-import json
 import math
-import struct
 import sys
 from pathlib import Path
 
-import bmesh
-import bpy
-from mathutils import Matrix, Vector
-from mathutils.bvhtree import BVHTree
+from mathutils import Matrix
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True  # the import below must leave no cache in the tree
 sys.path.insert(0, str(ROOT / "scripts"))
+import cabin_kit as kit  # noqa: E402
 import jimny_build as jb  # noqa: E402
+from cabin_kit import (  # noqa: E402
+    beam, empty, finish, hang, join, land_behind, lathe, mirrored, rbox, rect, reflection, slab, slab_side, smooth, strip)
 from jimny_build import Part, Z, box, prism_x, revolve_y, round_poly, tube, x_side, y_ws  # noqa: E402
 
 OUT = ROOT / "public" / "assets" / "cars" / "jimny_cabin.glb"
 SEAT_X = 0.335  # the driver's centre line
-MAX_EDGE = 0.14  # longest edge, so the occlusion has vertices to live on
-AO_RAYS, AO_REACH = 48, 0.55
+kit.road = jb.GROUND
 
 jb.MATERIAL_SPECS.update({
     # name: (sRGB 0-255, roughness, metallic, coat)
@@ -62,69 +59,11 @@ jb.MATERIAL_SPECS.update({
 # ---------------------------------------------------------------------------
 # Builders
 # ---------------------------------------------------------------------------
-def finish(ob, radius=0.0, segments=2, angle=40):
-    """Rounds the edges, splits long ones and keeps the big faces flat."""
-    if radius:
-        jb.bevel(ob, radius, segments, 30)
-    bm = bmesh.new()
-    bm.from_mesh(ob.data)
-    while True:
-        long = [e for e in bm.edges if e.calc_length() > MAX_EDGE]
-        if not long:
-            break
-        bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=True)
-        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
-    bm.to_mesh(ob.data)
-    bm.free()
-    jb.weighted_normals(ob, angle)
-    return ob
-
-
-def rbox(x0, x1, y0, y1, h0, h1, mat, r=0.006, seg=2):
-    return finish(Part("Box").add(box(*sorted((x0, x1)), y0, y1, Z(h0), Z(h1)), mat).build(), r, seg)
-
-
-def beam(profile, x0, x1, mat, r=0.008, seg=2):
-    """A (y, h) section run across the car."""
-    return finish(Part("Beam").add(prism_x([(y, Z(h)) for y, h in profile], *sorted((x0, x1))), mat).build(), r, seg)
-
-
-def slab(outline, y0, y1, mat, r=0.003, seg=2):
-    """A (x, h) outline given thickness along the car."""
-    n = len(outline)
-    v = [(x, y, Z(h)) for y in (y0, y1) for x, h in outline]
-    f = [tuple(range(n)), tuple(range(2 * n - 1, n - 1, -1))]
-    f += [(i, n + i, n + (i + 1) % n, (i + 1) % n) for i in range(n)]
-    return finish(Part("Slab").add((v, f), mat).build(), r, seg)
-
-
-def rect(x0, x1, h0, h1):
-    return [(x0, h0), (x1, h0), (x1, h1), (x0, h1)]
-
-
-def lathe(profile, x, y, h, mat, n=32, smooth=35):
-    """(radius, towards the driver) points turned about the car's long axis."""
-    return Part("Lathe").add(revolve_y(profile, n, (x, y, Z(h))), mat).build(smooth_angle=smooth)
-
-
 def screw(x, y, h, r=0.0095):
     """The exposed hexagon-socket bolts of the JB74 dashboard."""
     return [lathe([(r * 1.35, 0), (r * 1.35, 0.0025), (r * 1.1, 0.0035), (r, 0.001), (r * 0.95, 0.004),
                    (r * 0.5, 0.0045)], x, y, h, "Hard", 14),
             lathe([(r * 0.5, 0.0045), (r * 0.42, 0.0005), (0, 0.0005)], x, y, h, "Deep", 6)]
-
-
-def strip(rings, mat, smooth=50):
-    """Open surface through rows of points of equal length."""
-    n = len(rings[0])
-    faces = [(i * n + j, i * n + j + 1, (i + 1) * n + j + 1, (i + 1) * n + j)
-             for i in range(len(rings) - 1) for j in range(n - 1)]
-    return Part("Strip").add(([p for r in rings for p in r], faces), mat).build(recalc=False, smooth_angle=smooth)
-
-
-def smooth(a, b, x):
-    t = min(1, max(0, (x - a) / (b - a)))
-    return t * t * (3 - 2 * t)
 
 
 def cabin_behind(u, v):
@@ -138,30 +77,6 @@ def road_behind(u, v):
     """Reflection of a door mirror: the car's flank on the inner edge, the land beyond."""
     flank = smooth(-0.62, -0.70, u - 0.12 * v)
     return [c * (1 - flank) + 0.10 * flank for c in land_behind(v - 0.1)]
-
-
-def land_behind(v):
-    sky = smooth(-0.06, 0.06, v)
-    return [g * (1 - sky) + sky for g in (0.24, 0.26, 0.17)]
-
-
-def reflection(half_w, half_h, picture, nx, nz):
-    """Convex mirror about the origin, facing back. Its colours paint what a mirror
-    would show in broad strokes and the sky map lights them: a live one would
-    draw the whole world again."""
-    rows = [[(half_w * (2 * i / nx - 1), -0.12 * ((half_w * (2 * i / nx - 1)) ** 2 + (half_h * (1 - 2 * j / nz)) ** 2), half_h * (1 - 2 * j / nz))
-             for i in range(nx + 1)] for j in range(nz + 1)]
-    ob = strip(rows, "Mirror", 180)
-    layer = ob.data.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
-    for loop in ob.data.loops:
-        x, _, z = ob.data.vertices[loop.vertex_index].co
-        layer.data[loop.index].color = (*picture(x / half_w, z / half_h), 1.0)
-    return ob
-
-
-def mirrored(make):
-    """The same part on both sides of the car."""
-    return [ob for s in (1, -1) for ob in make(s)]
 
 
 # ---------------------------------------------------------------------------
@@ -408,7 +323,8 @@ def lever(length, knob):
 def lining():
     rows = []
     # Lengthways stations: over the glass, the header roll and the flat roof.
-    stations = [(-0.236, 1.6385), (-0.205, 1.6235), (-0.165, 1.6235), (-0.12, 1.634), (0.0, 1.640), (0.3, 1.643), (0.7, 1.643)]
+    stations = [(-0.236, 1.6385), (-0.205, 1.6235), (-0.165, 1.6235), (-0.12, 1.634), (0.0, 1.640), (0.3, 1.643), (0.7, 1.643),
+                (1.2, 1.643), (1.60, 1.641), (1.668, 1.630)]
     for y, h in stations:
         side = x_side(1.60) - 0.052
         half = [(side + 0.012, 1.600), (side, 1.612), (side - 0.030, min(h, 1.630)), (side - 0.090, h), (0.36, h + 0.002), (0.18, h + 0.003)]
@@ -448,9 +364,67 @@ def pillars(s):
         rows.append([(s * (glass_x + 0.010), ws + 0.004, Z(h)), (s * (glass_x - 0.004), ws + 0.020, Z(h)), (s * (glass_x - 0.012), ws + 0.045, Z(h)),
                      (s * (skin - 0.090), door_y - 0.022, Z(h)), (s * (skin - 0.080), door_y - 0.002, Z(h)), (s * (skin - 0.030), door_y + 0.004, Z(h))])
     a = strip(rows, "Lining", 60)
-    # B pillar and the panel behind it.
-    b = strip([[(s * (x_side(h) - 0.060), y, Z(h)) for y in (0.605, 0.66, 0.85)] for h in (0.65, 1.15, 1.40, 1.61)], "Lining")
-    return [a, b]
+    return [a]
+
+
+def side_skin(s):
+    return lambda y, h, off: (s * (x_side(h) + off), y, Z(h))
+
+
+def tail_skin(x, h, off):
+    return (x, jb.y_rear(h) + off, Z(h))
+
+
+EYE = (0, 0.6, Z(1.3))
+WALL = -0.046  # lining of the rear walls, from the skin
+
+
+def rear_side(s):
+    """Behind the door: its frame, the B pillar with the belt, and the wall around the quarter glass."""
+    skin = side_skin(s)
+
+    def upright(plan, h0, h1, mat):
+        rows = [[skin(y, h0 + (h1 - h0) * k / 5, off) for y, off in plan] for k in range(6)]
+        return strip(rows if s > 0 else [row[::-1] for row in rows], mat, 40)
+
+    def tail(h):
+        return jb.y_rear(h) - 0.05
+    pane = jb.offset_poly(round_poly([(0.850, 1.155), (1.490, 1.155), (1.490, 1.605), (0.850, 1.605)], 0.055), 0.006)
+    objs = [
+        upright([(0.612, -0.010), (0.620, -0.038), (0.690, -0.044)], 1.08, 1.645, "Hard"),
+        upright([(0.688, -0.046), (0.692, -0.070), (0.708, -0.082), (0.795, -0.082), (0.820, -0.070), (0.838, WALL)], 1.10, 1.645, "Lining"),
+        upright([(0.688, -0.046), (0.692, -0.076), (0.710, -0.090), (0.800, -0.090), (0.828, -0.074), (0.846, WALL)], 0.64, 1.102, "Hard"),
+        kit.lined(skin, [(0.69, 1.12), (tail(1.12), 1.12), (tail(1.645), 1.645), (0.69, 1.645)], pane, "Lining", WALL, -0.012, EYE),
+        # Hard lower trim with its ledge, over the wheel box that serves as an armrest.
+        beam([(0.812, 1.147), (tail(1.147), 1.147), (tail(0.65), 0.65), (0.812, 0.65)], s * 0.640, s * (x_side(1.0) - 0.004), "Hard", 0.008),
+        rbox(s * 0.475, s * 0.655, 0.98, 1.66, 0.64, 0.925, "Hard", 0.03, 3),
+    ]
+    # Seat belt: anchor, strap and the reel's slot.
+    strap = [skin(y, h, off) for y, h, off in ((0.752, 1.520, -0.095), (0.742, 1.25, -0.098), (0.735, 0.98, -0.104), (0.735, 0.70, -0.104))]
+    belt = [[(x, y - 0.023, z), (x, y + 0.023, z)] for x, y, z in strap]
+    objs += [strip(belt if s > 0 else [row[::-1] for row in belt], "Deep"),
+             slab_side(s, [(0.722, 1.495), (0.782, 1.495), (0.782, 1.545), (0.722, 1.545)], x_side(1.52) - 0.102, x_side(1.52) - 0.078, "Hard", 0.012)]
+    return objs
+
+
+def rear_seat(s):
+    """Half of the two-seat bench: cushion, backrest and head restraint."""
+    x = s * 0.235
+    return [
+        kit.cushion([(1.02, 0.86), (1.10, 0.885), (1.30, 0.875), (1.46, 0.868)], [0.22, 0.225, 0.225, 0.22], 0.16, "Cloth", x, 0.012),
+        kit.cushion([(1.445, 0.85), (1.435, 1.00), (1.470, 1.20), (1.500, 1.345)], [0.22, 0.225, 0.225, 0.205], 0.10, "Cloth", x, 0.014),
+        kit.cushion([(1.495, 1.365), (1.505, 1.43), (1.520, 1.495)], [0.115, 0.12, 0.105], 0.075, "Cloth", x, r=0.03, rows=3),
+    ]
+
+
+def tailgate():
+    half = [(x_side(h) + WALL, h) for h in (0.65, 1.12, 1.645)]
+    pane = jb.offset_poly(round_poly([(-0.52, 1.375), (0.52, 1.375), (0.51, 1.632), (-0.51, 1.632)], 0.04), 0.006)
+    gate = kit.lined(tail_skin, half + [(-x, h) for x, h in reversed(half)], pane, "Hard", -0.052, -0.012, EYE)
+    # Pressed panel over the lock, with the strap that pulls the door shut.
+    y = jb.y_rear(1.0) - 0.052
+    return [gate, slab(round_poly(rect(-0.50, 0.50, 0.78, 1.28), 0.05), y - 0.012, y + 0.02, "Hard", 0.006, 2),
+            slab(round_poly(rect(0.30, 0.44, 1.08, 1.115), 0.012), y - 0.026, y, "Deep", 0.004)]
 
 
 def door(s):
@@ -483,27 +457,21 @@ def door(s):
     return objs
 
 
-def slab_side(s, outline, x0, x1, mat, r):
-    """A (y, h) outline given thickness across the car, with rounded corners."""
-    pts = round_poly(outline, r, 4)
-    return finish(Part("Side").add(prism_x([(y, Z(h)) for y, h in pts], *sorted((s * x0, s * x1))), mat).build(), 0.003)
-
-
 def seat(s):
-    x, objs = s * SEAT_X, []
-    for args in ((x - 0.225, x + 0.225, 0.14, 0.66, 0.70, 0.86, 0.05), (x - 0.13, x + 0.13, 0.16, 0.62, 0.80, 0.872, 0.03)):
-        *b, r = args
-        objs.append(rbox(*b, "Cloth", r))
-    back = rbox(x - 0.225, x + 0.225, 0.60, 0.72, 0.80, 1.36, "Cloth", 0.05)
-    head = rbox(x - 0.125, x + 0.125, 0.75, 0.83, 1.385, 1.55, "Cloth", 0.035)
-    back.data.transform(Matrix.Translation((0, 0.66, Z(0.80))) @ Matrix.Rotation(math.radians(-10), 4, "X") @ Matrix.Translation((0, -0.66, -Z(0.80))))
-    return objs + [back, head]
+    x = s * SEAT_X
+    return [
+        kit.cushion([(0.13, 0.855), (0.22, 0.880), (0.45, 0.872), (0.67, 0.862)], [0.235, 0.24, 0.24, 0.225], 0.15, "Cloth", x, 0.022),
+        kit.cushion([(0.650, 0.82), (0.630, 0.98), (0.655, 1.20), (0.700, 1.365)], [0.235, 0.24, 0.235, 0.17], 0.115, "Cloth", x, 0.028),
+        kit.cushion([(0.735, 1.385), (0.745, 1.47), (0.765, 1.555)], [0.125, 0.13, 0.11], 0.085, "Cloth", x, rows=3),
+        *(Part("Post").add(tube([(x + dx, 0.765, Z(1.33)), (x + dx, 0.785, Z(1.41))], 0.006, 8), "Metal").build(smooth_angle=60)
+          for dx in (-0.05, 0.05)),
+    ]
 
 
 def shell():
-    """Floor and bulkhead: whatever else the eye could look through."""
+    """Floor and bulkhead."""
     return [
-        Part("Floor").add(box(-0.66, 0.66, -0.36, 0.70, Z(0.655), Z(0.67)), "Deep").build(),
+        Part("Floor").add(box(-0.66, 0.66, -0.36, 1.70, Z(0.655), Z(0.67)), "Deep").build(),
         Part("Bulkhead").add(box(-0.66, 0.66, -0.385, -0.36, Z(0.655), Z(1.10)), "Deep").build(),
     ]
 
@@ -535,120 +503,12 @@ def wipers():
 
 
 # ---------------------------------------------------------------------------
-# Occlusion, assembly and export
+# Assembly
 # ---------------------------------------------------------------------------
-def hemisphere():
-    """Cosine-weighted directions about +Z on a golden spiral: the same every run."""
-    out = []
-    for k in range(AO_RAYS):
-        r = math.sqrt((k + 0.5) / AO_RAYS)
-        a = k * math.pi * (3 - math.sqrt(5))
-        out.append(Vector((r * math.cos(a), r * math.sin(a), math.sqrt(max(0.0, 1 - r * r)))))
-    return out
-
-
-def scene_tree(objs):
-    verts, faces = [], []
-    for ob in objs:
-        base = len(verts)
-        verts += [ob.matrix_world @ v.co for v in ob.data.vertices]
-        faces += [tuple(base + i for i in p.vertices) for p in ob.data.polygons]
-    return BVHTree.FromPolygons(verts, faces)
-
-
-def shade(ob, tree, rays):
-    """Writes occlusion as a vertex colour; far hits count less than near ones."""
-    me = ob.data
-    layer = me.color_attributes.get("Color") or me.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
-    me.color_attributes.active_color = layer
-    me.color_attributes.render_color_index = me.color_attributes.active_color_index
-    painted = {i for p in me.polygons if me.materials[p.material_index].name == "Mirror" for i in p.loop_indices}
-    world, turn = ob.matrix_world, ob.matrix_world.to_3x3()
-    cache = {}
-    for loop in me.loops:
-        if loop.index in painted:
-            continue
-        n = (turn @ me.corner_normals[loop.index].vector).normalized()
-        key = (loop.vertex_index, round(n.x, 1), round(n.y, 1), round(n.z, 1))
-        if key not in cache:
-            frame = n.to_track_quat("Z", "Y")
-            origin = world @ me.vertices[loop.vertex_index].co + n * 0.0015
-            blocked = 0.0
-            for d in rays:
-                hit = tree.ray_cast(origin, frame @ d, AO_REACH)
-                if hit[0] is not None:
-                    blocked += 1 - 0.6 * hit[3] / AO_REACH
-            cache[key] = max(0.12, 1 - blocked / len(rays))
-        g = cache[key]
-        layer.data[loop.index].color = (g, g, g, 1.0)
-
-
-def join(objs, name):
-    bpy.ops.object.select_all(action="DESELECT")
-    for ob in objs:
-        ob.select_set(True)
-    bpy.context.view_layer.objects.active = objs[0]
-    bpy.ops.object.join()
-    objs[0].name = objs[0].data.name = name
-    return objs[0]
-
-
-def empty(name, location, tilt=0.0):
-    ob = bpy.data.objects.new(name, None)
-    bpy.context.scene.collection.objects.link(ob)
-    ob.location = location
-    ob.rotation_euler = (math.radians(tilt), 0, 0)
-    return ob
-
-
-def hang(ob, parent):
-    ob.parent = parent
-    return ob
-
-
-def pack(path):
-    """Rewrites normals as bytes and occlusion as byte colours (KHR_mesh_quantization, read natively by three.js)."""
-    data = path.read_bytes()
-    size = struct.unpack_from("<I", data, 12)[0]
-    gltf, blob = json.loads(data[20:20 + size]), data[28 + size:]
-    kinds = {}
-    for mesh in gltf["meshes"]:
-        for prim in mesh["primitives"]:
-            kinds[prim["attributes"]["NORMAL"]] = "NORMAL"
-            kinds[prim["attributes"]["COLOR_0"]] = "COLOR"
-    out, views = bytearray(), []
-    for i, acc in enumerate(gltf["accessors"]):
-        view = gltf["bufferViews"][acc["bufferView"]]
-        raw = blob[view.get("byteOffset", 0):][:view["byteLength"]]
-        new = {"buffer": 0, "byteOffset": len(out)}
-        if i in kinds:
-            normal = kinds[i] == "NORMAL"
-            values = struct.unpack("<%d%s" % (acc["count"] * (3 if normal else 4), "f" if normal else "H"), raw)
-            step = 3 if normal else 4
-            packed = bytearray()
-            for k in range(0, len(values), step):
-                packed += struct.pack("<3bx", *(round(v * 127) for v in values[k:k + 3])) if normal \
-                    else struct.pack("<3Bx", *(round(v / 257) for v in values[k:k + 3]))
-            acc.update(componentType=5120 if normal else 5121, type="VEC3", normalized=True)
-            raw, new["byteStride"] = bytes(packed), 4
-        if "target" in view:
-            new["target"] = view["target"]
-        new["byteLength"] = len(raw)
-        out += raw + bytes(-len(raw) % 4)
-        acc["bufferView"] = len(views)
-        views.append(new)
-    gltf["bufferViews"], gltf["buffers"] = views, [{"byteLength": len(out)}]
-    for key in ("extensionsUsed", "extensionsRequired"):
-        gltf[key] = sorted({*gltf.get(key, []), "KHR_mesh_quantization"})
-    head = json.dumps(gltf, separators=(",", ":")).encode()
-    head += b" " * (-len(head) % 4)
-    path.write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + len(out)) + struct.pack("<I4s", len(head), b"JSON") + head
-                     + struct.pack("<I4s", len(out), b"BIN\0") + out)
-
-
 def build():
     jb.wipe_scene()
-    fixed = dashboard() + column() + lining() + mirrored(pillars) + mirrored(door) + mirrored(seat) + shell() + pedals() + wipers()
+    fixed = dashboard() + column() + lining() + mirrored(pillars) + mirrored(door) + mirrored(seat)
+    fixed += mirrored(rear_side) + mirrored(rear_seat) + tailgate() + shell() + pedals() + wipers()
     static = join(fixed, "Cabin")
     dials = empty("ClusterMount", (SEAT_X, -0.183, Z(1.094)), 17)
     empty("ScreenMount", (0, -0.1630, Z(1.107)))
@@ -658,17 +518,7 @@ def build():
     gear, transfer = join(lever(0.165, 0.026), "GearLever"), join(lever(0.115, 0.019), "TransferLever")
     gear.location = (GEAR[0], GEAR[1], Z(GEAR[2]))
     transfer.location = (TRANSFER[0], TRANSFER[1], Z(TRANSFER[2]))
-    bpy.context.view_layer.update()
-    tree, rays = scene_tree([static, housing]), hemisphere()
-    for ob in (static, housing, wheel, gear, transfer):
-        shade(ob, tree, rays)
-    bpy.ops.export_scene.gltf(
-        filepath=str(OUT), export_format="GLB", use_selection=False, export_yup=True, export_materials="EXPORT",
-        export_texcoords=False, export_normals=True, export_apply=True, export_vertex_color="ACTIVE",
-        export_all_vertex_colors=False)
-    pack(OUT)
-    tris = sum(len(p.vertices) - 2 for ob in bpy.data.objects if ob.type == "MESH" for p in ob.data.polygons)
-    print("CABIN", OUT.stat().st_size, "bytes", tris, "triangles")
+    kit.export(OUT, (static, housing, wheel, gear, transfer), (static, housing))
 
 
 build()

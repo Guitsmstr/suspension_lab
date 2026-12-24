@@ -16,7 +16,7 @@ R5: WHILE moving, THE SYSTEM SHALL gently damp body pitch and roll at the driver
 
 R6: WHEN leaving Conductor, THE SYSTEM SHALL restore normal camera clipping distances. Cabin resources shall load only for the Jimny and be released when no longer needed.
 
-R7: THE SYSTEM SHALL use an original reproducible cabin asset of at most 700 KB with documented provenance. Reference photos shall not ship.
+R7: THE SYSTEM SHALL use an original reproducible cabin asset of at most 700 KB (900 KB since E2-S20, which finishes the rear) with documented provenance. Reference photos shall not ship.
 
 R8: ON every track in Alta and Baja, THE SYSTEM SHALL maintain a clean console, deterministic physics and allocation-free per-frame cabin animation (RNF-02/RNF-04).
 

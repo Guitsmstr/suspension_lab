@@ -1,10 +1,12 @@
 /**
  * Cámara: persecución suave, vista desde el capó y órbita libre con ratón.
- * A car with a modelled cabin is seen from the driver's seat instead of the bonnet (E2-S18).
+ * A car with a modelled cabin is seen from the driver's seat instead of the bonnet (E2-S18),
+ * where the mouse turns the driver's head (E2-S20).
  */
 import * as THREE from 'three';
 import type { Vehicle } from '../vehicle/vehicle';
 import type { CameraFraming } from '../vehicle/cars';
+import { HeadLook } from './headLook';
 
 export type CameraMode = 'chase' | 'hood' | 'orbit';
 
@@ -16,9 +18,10 @@ const MODE_LABEL: Record<CameraMode, string> = {
 
 const SHOWCASE_ANGLE = 0.78;
 
-/** Lens outside the car and from the driver's seat, where the wheel is an arm away. */
-const OPEN_LENS = { near: 0.1, fov: 58 };
-const SEAT_LENS = { near: 0.07, fov: 60 };
+/** Nearest thing drawn outside the car and from the driver's seat, where the wheel is an arm away. */
+const OPEN_NEAR = 0.1;
+const SEAT_NEAR = 0.07;
+const OPEN_FOV = 58;
 /** The driver looks a little down, to see the trail over the bonnet and the dials. */
 const SEAT_PITCH = -0.18;
 /** The head trails the body's pitch and roll by this time [s] and at most this angle [rad]. */
@@ -58,6 +61,8 @@ export class CameraRig {
   showcase = false;
   /** Driver's eye in the body frame once the cabin is ready; null: bonnet camera. */
   seat: readonly [number, number, number] | null = null;
+  /** Where the driver looks; the mouse turns it. */
+  readonly head = new HeadLook();
   private readonly headEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly headQuat = new THREE.Quaternion();
   /** Pitch and roll the head has reached, and its turn into the bend [rad]. */
@@ -69,11 +74,13 @@ export class CameraRig {
   snapAtNextFrame(): void {
     this.snap = true;
     this.chaseInit = false;
+    this.head.centre(true);
   }
 
   nextMode(): CameraMode {
     const order: CameraMode[] = ['chase', 'hood', 'orbit'];
     this.mode = order[(order.indexOf(this.mode) + 1) % order.length];
+    this.head.centre(true);
     return this.mode;
   }
 
@@ -89,15 +96,21 @@ export class CameraRig {
   /**
    * Arrastre para orbitar. En táctil (`switchMode = false`) no cambia de modo:
    * con la persecución se conduce, y la órbita se elige desde el menú/cámara.
+   * In the driver's seat it turns the head and never leaves the seat.
    */
   drag(dx: number, dy: number, switchMode = true): void {
+    if (this.seated) {
+      this.head.drag(dx, dy);
+      return;
+    }
     this.azimuth -= dx * 0.005;
     this.polar = Math.max(0.35, Math.min(1.52, this.polar - dy * 0.005));
     if (switchMode && (this.mode === 'chase' || this.mode === 'hood')) this.mode = 'orbit';
   }
 
   zoom(delta: number): void {
-    this.distance = Math.max(3.5, Math.min(22, this.distance + delta * 0.012));
+    if (this.seated) this.head.zoom(delta);
+    else this.distance = Math.max(3.5, Math.min(22, this.distance + delta * 0.012));
   }
 
   /** Fija una vista de órbita concreta (presets y pruebas automáticas). */
@@ -117,7 +130,11 @@ export class CameraRig {
     this.snap = false;
     const forward = this.tmp.copy(this.up).set(0, 0, 1).applyQuaternion(this.carQuat);
     const speed = vehicle.velocity.length();
-    this.fitLens(camera, this.seated ? SEAT_LENS : OPEN_LENS);
+    if (this.seated) {
+      this.sit(camera, vehicle, dt, snap, speed);
+      return;
+    }
+    fitLens(camera, OPEN_NEAR, OPEN_FOV);
     const framing = vehicle.framing ?? FRAMING;
 
     if (this.showcase) {
@@ -127,11 +144,6 @@ export class CameraRig {
       camera.position.set(pos.x + sin * framing.showcase, pos.y + 1.15, pos.z + cos * framing.showcase);
       // Aim left of the car and below it: the text and the cards stay clear.
       camera.lookAt(this.look.set(pos.x - cos * 0.75, pos.y - 0.55, pos.z + sin * 0.75));
-      return;
-    }
-
-    if (this.seated) {
-      this.sit(camera, vehicle, dt, snap);
       return;
     }
 
@@ -226,21 +238,17 @@ export class CameraRig {
     camera.lookAt(this.smoothTarget);
   }
 
-  private fitLens(camera: THREE.PerspectiveCamera, lens: { near: number; fov: number }): void {
-    if (camera.near === lens.near && camera.fov === lens.fov) return;
-    camera.near = lens.near;
-    camera.fov = lens.fov;
-    camera.updateProjectionMatrix();
-  }
-
   /**
    * Driver's seat: the eye is fixed to the cabin and the head follows the
    * body's pitch and roll a moment later, which takes the edge off a rough
    * trail. Heading is followed at once: a late turn is what makes people ill.
    */
-  private sit(camera: THREE.PerspectiveCamera, vehicle: Vehicle, dt: number, snap: boolean): void {
+  private sit(camera: THREE.PerspectiveCamera, vehicle: Vehicle, dt: number, snap: boolean, speed: number): void {
+    const { head } = this;
+    head.update(dt, speed);
+    fitLens(camera, SEAT_NEAR, head.fov);
     const [x, y, z] = this.seat!;
-    camera.position.set(x, y, z).applyQuaternion(this.carQuat).add(this.carPos);
+    camera.position.set(x, y, z).add(head.shift).applyQuaternion(this.carQuat).add(this.carPos);
 
     const { x: qx, y: qy, z: qz, w: qw } = this.carQuat;
     const pitch = Math.asin(Math.max(-1, Math.min(1, 2 * (qy * qz - qw * qx))));
@@ -249,12 +257,22 @@ export class CameraRig {
     this.headPitch = trail(this.headPitch, pitch, follow);
     this.headRoll = trail(this.headRoll, roll, follow);
     const steer = 0.5 * (vehicle.cornerStates[0].steer + vehicle.cornerStates[1].steer);
-    this.headYaw += (LOOK_SHARE * steer - this.headYaw) * (snap ? 1 : 1 - Math.exp(-LOOK_RATE * dt));
+    this.headYaw += (LOOK_SHARE * steer * head.ahead - this.headYaw) * (snap ? 1 : 1 - Math.exp(-LOOK_RATE * dt));
 
     // The camera looks along its -Z and the car along +Z: half a turn between them.
-    this.headEuler.set(SEAT_PITCH + this.headPitch - pitch, Math.PI + this.headYaw, roll - this.headRoll);
+    // The comfort of the neck belongs to the car, whatever way the eyes look.
+    this.headEuler.set(this.headPitch - pitch, Math.PI, roll - this.headRoll);
     camera.quaternion.copy(this.carQuat).multiply(this.headQuat.setFromEuler(this.headEuler));
+    this.headEuler.set(SEAT_PITCH * head.ahead + head.pitch, this.headYaw + head.yaw, 0);
+    camera.quaternion.multiply(this.headQuat.setFromEuler(this.headEuler));
   }
+}
+
+function fitLens(camera: THREE.PerspectiveCamera, near: number, fov: number): void {
+  if (camera.near === near && Math.abs(camera.fov - fov) < 0.01) return;
+  camera.near = near;
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
 }
 
 /** Moves `from` towards `to` by `share`, never left behind by more than `HEAD_LIMIT`. */

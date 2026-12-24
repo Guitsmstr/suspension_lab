@@ -1005,6 +1005,30 @@ await screenIs('driving');
       await reach((was) => window.__sim.cameraRig.mode !== was, mode);
     }
   };
+  /** E2-S20: the mouse turns the driver's head, zooms, and a double click looks ahead again. */
+  const lookAround = async (car) => {
+    const view = () => page.evaluate(() => {
+      const { cameraRig: { mode, head }, camera } = window.__sim;
+      return { mode, yaw: +head.yaw.toFixed(3), pitch: +head.pitch.toFixed(3), fov: +camera.fov.toFixed(1),
+        hint: !document.getElementById('key-help-look').hidden };
+    });
+    const { width, height } = page.viewportSize();
+    await page.mouse.move(width * 0.6, height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(width * 0.6 - 300, height * 0.3 + 60, { steps: 6 });
+    const turned = await reach(() => window.__sim.cameraRig.head.yaw > 0.9);
+    await page.mouse.up();
+    await page.mouse.wheel(0, -400);
+    await reach(() => window.__sim.camera.fov < 50);
+    const aside = await view();
+    await page.screenshot({ path: `${OUT}/09g-${car}-look.png` });
+    await page.mouse.dblclick(width * 0.6, height * 0.3);
+    const back = await reach(() => Math.abs(window.__sim.cameraRig.head.yaw) < 0.01 && window.__sim.camera.fov > 59.9);
+    const ahead = await view();
+    check(`${car}: dragging turns the driver's head without leaving the seat; double click looks ahead (E2-S20)`,
+      turned && back && aside.mode === 'hood' && ahead.mode === 'hood' && aside.pitch < -0.1 && aside.fov < 50 && aside.hint,
+      JSON.stringify({ aside, ahead }));
+  };
   await reach(() => window.__sim.cabin() !== null);
   await chase();
   await renderedFrame(page);
@@ -1025,6 +1049,7 @@ await screenIs('driving');
   await page.keyboard.up('d');
   check('jimny: steering wheel and both needles follow the car (E2-S18 R4)',
     moving && driven.steer < 0 && driven.tach < inside.tach - 0.1 && driven.speedo < inside.speedo - 0.05, JSON.stringify(driven));
+  await lookAround('jimny');
   await page.keyboard.press('c');
   await reach(() => !window.__sim.cabin().visible);
   const left = await seat();
