@@ -92,6 +92,9 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 - [ ] **E2-S20 · Prado driver's view and looking around** · `in progress` (ordered directly 2026-12-23, result pending stakeholder review)
   - Mouse look in the driver's seat of the cars with a cabin, the Jimny's interior finished all round (D61), and the Prado's own cabin. Spec: `docs/specs/e2-s20-prado-cabin/spec.md`.
 
+- [ ] **E2-S22 · Cruise mode** · `in progress` (ordered directly 2026-12-24 as something to try, result pending stakeholder review)
+  - E keeps the present speed; W and S raise or lower it a little (D67). Spec: `docs/specs/e2-s22-cruise/spec.md`.
+
 - [ ] **E2-S15 · Long scenic off-road drive through Cocora** · `in progress` (implemented 2026-12-23, awaiting stakeholder review)
   - Stakeholder idea (2026-12-22): a drive almost as long as the 28 km Nordschleife, without scored tests. The land itself leads the car through obstacles (crossed ruts several times, a stony climb, fords, mud), and the ride is also a visual experience that never looks repeated. Decided 2026-12-22: it replaces the scored seven-section trial in the menu. Depends on E2-S14.
   - «Paseo del Cocora»: 28 km in eight chapters, streamed, with solid plants and landmarks (D62–D65). Artifacts: `docs/specs/e2-s15-paseo-cocora/`. Proof: `node scripts/drive-lap.mjs [car]`, `node scripts/drive-check.mjs`.

@@ -29,6 +29,7 @@ const KEYS: ReadonlyArray<[action: string, keys: string[]]> = [
   ['Frenar y marcha atrás', ['S', '↓']],
   ['Girar', ['A', 'D', '←', '→']],
   ['Freno de mano', ['Espacio']],
+  ['Modo crucero', ['E']],
   ['Girar más (prueba)', ['Shift']],
   ['Reiniciar', ['R']],
   ['Pausa y volver', ['Esc', 'P']],
@@ -142,7 +143,8 @@ export class SettingsScreen {
           ${toggle('set-map', 'Mostrar el mapa', 'Abajo a la izquierda, mientras conduces')}
           ${toggle('set-keyHelp', 'Ayuda de teclas al empezar', 'Desaparece sola cuando arrancas')}</div>
         <div class="page" role="tabpanel" id="page-keys" aria-labelledby="tab-keys"><h2>Controles</h2>
-          <dl>${KEYS.map(([action, keys]) => `<div><dt>${action}</dt><dd>${kbd(keys)}</dd></div>`).join('')}<div data-seat><dt>Mirar alrededor</dt><dd><kbd>Ratón</kbd></dd></div></dl></div></div>`,
+          <dl>${KEYS.map(([action, keys]) => `<div><dt>${action}</dt><dd>${kbd(keys)}</dd></div>`).join('')}<div data-seat><dt>Mirar alrededor</dt><dd><kbd>Ratón</kbd></dd></div></dl>
+          <p>En modo crucero el coche mantiene su velocidad. Cada toque de W o S la sube o la baja un poco; si mantienes la tecla, cambia poco a poco. El freno de mano lo apaga.</p></div></div>`,
     });
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-label', 'Ajustes');

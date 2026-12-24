@@ -323,3 +323,12 @@ What makes a kilometre recognisable is placed by hand instead: farmhouses, cabin
 The stakeholder accepted some loss of frame rate so that things stop changing as one drives past. Swapping models by distance was the cause. Each plant now has one shape: with distance its leaves narrow away one by one while the others widen, and the wood stays. Far trees are pictures baked from the same shapes at start, so they have the same form and colour. Grass follows one rule from the wheels to the hills and lies along the slope.
 
 Plants are drawn in bands of distance with one instanced mesh each. That costs draw calls, not frame time, so the limit of R8 goes from 180 to 220. When the camera is inside the car nothing outside fades to give a clear view; that fade serves the chase camera only.
+
+## D67 — Cruise mode: the pedals choose a speed · 2026-12-24 · pending
+
+Ordered directly by the stakeholder as an experiment (E2-S22): keyboard pedals are all or nothing, which is tiring and unnatural on a 28 km trail. Keeping a *throttle* share was the alternative; on a trail that climbs and falls all the time it would need constant correction, so the mode keeps a *speed*.
+
+- **Key E**, next to W, switches it. The same W and S then move the chosen speed: a tap by one step, holding steadily. No new keys to learn while driving, and Shift stays with the steering test.
+- **Emergency.** Holding S brakes harder with time, and the handbrake ends the mode.
+- **Controller.** A proportional and integral foot in `src/vehicle/cruise.ts`, stepped with the physics ahead of `Vehicle.step`, which does not know about it. Near rest the brake stays below the share that selects reverse, and the handbrake holds the car.
+- (D66 is reserved for the live mirrors, E2-S21, on their own branch.)

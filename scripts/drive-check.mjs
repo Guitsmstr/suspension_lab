@@ -142,7 +142,7 @@ await reset();
 pose = await car();
 at = await drive();
 check('R devuelve al camino, unos metros atrás, en reposo', at.s < before.s - 4 && at.s > before.s - 90 && pose.speed < 0.5 && pose.up > 0.95
-  && await page.locator('#countdown').isHidden(), `${before.s.toFixed(0)} → ${at.s.toFixed(0)} m`);
+  && await page.locator('#countdown').isHidden(), `${before.s.toFixed(0)} → ${at.s.toFixed(0)} m, ${pose.speed.toFixed(2)} m/s, up ${pose.up.toFixed(3)}`);
 const first = at.s;
 await reset();
 at = await drive();
@@ -155,6 +155,43 @@ await page.waitForTimeout(300);
 await ready();
 const fell = await car();
 check('caerse recupera al coche', Math.abs(fell.y - pose.y) < 20 && fell.up > 0.95, `y=${fell.y.toFixed(1)}`);
+
+// Cruise mode: taps choose a speed, the car keeps it, and it ends as expected.
+const cruise = () => sim(() => ({ on: window.__sim.cruise.active, target: window.__sim.cruise.target, kph: window.__sim.vehicle.telemetry.speedKph,
+  shown: document.getElementById('cruise').hidden ? '' : document.getElementById('cruise').innerText.replace(/\s+/g, ' ') }));
+/** A tap that lasts at least two frames, however busy the machine is: the game reads the keys once per frame. */
+const frames = () => sim(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(0))); }));
+const tap = async (key) => {
+  await page.keyboard.down(key);
+  await frames();
+  await page.keyboard.up(key);
+  await frames();
+};
+await tap('e');
+let kept = await cruise();
+check('E enciende el crucero y se ve', kept.on && kept.target === 0 && kept.shown === 'Crucero 0', JSON.stringify(kept));
+for (let i = 0; i < 6; i++) await tap('w');
+await page.waitForTimeout(4500);
+kept = await cruise();
+check('toques de W fijan la velocidad y se mantiene sola', kept.target === 8 && Math.abs(kept.kph - 8) < 1.5 && kept.shown === 'Crucero 8', JSON.stringify(kept));
+await shot('63b-paseo-cruise');
+await tap('s');
+await tap('s');
+await page.waitForTimeout(1500);
+kept = await cruise();
+check('toques de S la bajan', kept.target === 6 && Math.abs(kept.kph - 6) < 1.5, JSON.stringify(kept));
+await page.keyboard.press('Escape');
+await page.locator('#pause').waitFor({ state: 'visible' });
+await tap('e');
+await page.keyboard.press('Escape');
+await frames();
+check('la pausa no lo cambia', (await cruise()).on);
+await tap(' ');
+kept = await cruise();
+check('el freno de mano lo apaga', !kept.on && kept.shown === '', JSON.stringify(kept));
+await tap('e');
+await reset();
+check('volver al camino lo apaga', !(await cruise()).on);
 
 // Chapter list from the pause menu, with the keyboard.
 await page.keyboard.press('Escape');

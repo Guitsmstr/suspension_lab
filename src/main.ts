@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { Input } from './input';
 import { ParamStore } from './vehicle/params';
 import { CARS, CAR_ORDER, type CarId, type CarSpec } from './vehicle/cars';
+import { CruiseControl } from './vehicle/cruise';
 import { Vehicle, type TransferMode } from './vehicle/vehicle';
 import { Terrain } from './world/terrain';
 import { applyMood, buildEnvironment, followSun } from './world/environment';
@@ -81,6 +82,7 @@ export interface SimDebug {
   carVisual: CarVisual;
   camera: THREE.PerspectiveCamera;
   input: Input;
+  cruise: CruiseControl;
   params: ParamStore;
   settings: SettingsStore;
   cameraRig: CameraRig;
@@ -397,6 +399,11 @@ async function boot(): Promise<void> {
     let held = false;
     const isPaused = (): boolean =>
       held || loading !== null || trail?.busy === true || (desktop ? flow.stopped : touchPaused);
+    /** Pedals that choose a speed (E2-S22); the `E` key switches them. */
+    const cruise = new CruiseControl();
+    const ahead = new THREE.Vector3();
+    const forwardSpeed = (): number => vehicle.velocity.dot(ahead.set(0, 0, 1).applyQuaternion(vehicle.quaternion));
+
     const togglePause = (): void => {
       if (desktop) {
         if (flow.current === 'pause') flow.drive();
@@ -426,6 +433,7 @@ async function boot(): Promise<void> {
       if (countdownEl) countdownEl.hidden = true;
     };
     const manualReset = (): void => {
+      cruise.off();
       cameraRig.head.centre(true);
       if (trail) {
         trail.restart();
@@ -529,6 +537,7 @@ async function boot(): Promise<void> {
 
     /** Reaparece el coche en la salida del circuito activo (cada mundo, la suya). */
     const spawnOnTrack = (chapter = 0): void => {
+      cruise.off();
       if (loading !== null) return;
       if (trail) {
         trail.start(chapter);
@@ -852,6 +861,7 @@ async function boot(): Promise<void> {
       carVisual: car,
       camera,
       input,
+      cruise,
       params,
       settings,
       cameraRig,
@@ -1118,6 +1128,7 @@ async function boot(): Promise<void> {
         if (input.consumePress('KeyT')) cycleTrack();
         if (input.consumePress('KeyV')) cycleCar();
         if (input.consumePress('KeyL')) cycleTransfer();
+        if (input.consumePress('KeyE') && !isPaused() && !countdown.active) cruise.toggle(forwardSpeed());
         if (input.consumePress('KeyO')) panel.toggleCollapsed();
         if (input.consumePress('KeyN')) panel.setSoundLabel(!audio.toggleMuted());
         if (input.consumePress('KeyM')) {
@@ -1138,12 +1149,13 @@ async function boot(): Promise<void> {
           accumulator += dt;
           let steps = 0;
           // En cuenta atrás la entrada se ignora (el coche espera clavado).
-          const drive = countdown.active ? COUNTDOWN_DRIVE : input.state;
           while (accumulator >= PHYSICS_DT && steps < MAX_SUBSTEPS) {
             // Contact projection can lift a fallen car above the safety threshold
             // within one step. Recover first so the run sees the respawn, not the projection.
-            if (!run?.recoverFall()) {
+            if (run?.recoverFall()) cruise.off();
+            else {
               const priorResets = vehicle.resetCount;
+              const drive = countdown.active ? COUNTDOWN_DRIVE : cruise.active ? cruise.step(PHYSICS_DT, input.state, forwardSpeed()) : input.state;
               vehicle.step(PHYSICS_DT, drive);
               run?.step(PHYSICS_DT, priorResets, drive.throttle, drive.handbrake ? 1 : drive.brake, countdown.active);
             }
@@ -1189,6 +1201,7 @@ async function boot(): Promise<void> {
         minimap.update(vehicle.position.x, vehicle.position.z, fwdMini.x, fwdMini.z, run?.gate ?? null);
         followSun(env, carMounted ? car.group.position : vehicle.position);
         panel.update(vehicle.telemetry);
+        desktop?.setCruise(cruise.active ? Math.round(cruise.target) : -1);
         desktop?.update(dt, !paused, vehicle.telemetry.speedKph);
         audio.update(dt, vehicle, { paused });
 
