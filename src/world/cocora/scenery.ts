@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DIRECT } from '../../render/layers';
 import { breathe } from './air';
 import { buildBillboards, foliage, palmCrown, treeGeometry, trunkGeometry } from './foliage';
 import { FenceView } from './fence';
@@ -150,6 +151,8 @@ function scatterScan(group: THREE.Group, file: string, name: string, pieces: num
     });
     mesh.castShadow = shadow;
     mesh.receiveShadow = true;
+    // The mirrors go without ferns: many triangles for a few pixels.
+    if (name === 'fern-clumps') mesh.layers.set(DIRECT);
     // Cobbles stay out of the shadow pass.
     const large = mine.filter(({ size }) => size > 0.35).length;
     mesh.onBeforeShadow = () => { mesh.count = large; };

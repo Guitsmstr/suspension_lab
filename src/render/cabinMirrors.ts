@@ -45,7 +45,6 @@ export class CabinMirrors {
   /** `settings`: the mirrors of this car, whose glass is found with `node`; `eye`: the driver's usual place. */
   constructor(private readonly car: THREE.Object3D, settings: readonly MirrorSetting[], eye: THREE.Vector3, node: (name: string) => THREE.Object3D) {
     this.camera.layers.enable(BEHIND);
-    this.camera.matrixAutoUpdate = true;
     this.mirrors = settings.map((setting) => fit(car, node(setting.node) as Mirror['glass'], setting, eye));
   }
 

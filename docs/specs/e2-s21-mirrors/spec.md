@@ -26,7 +26,21 @@ R8: Entering the seat and the first picture SHALL NOT wait for shaders. The cons
 
 ## What is left out of the pictures
 
-Grass, small and distant plants, spray, the ribbons of distant streams, and new shadows: the pictures use the shadow map of the last frame. Ground, trail, water and trees are drawn with fewer triangles. Plants thinner than about a pixel of the mirror are skipped.
+Grass, ferns, small and distant plants, spray, the ribbons of distant streams, and new shadows: the pictures use the shadow map of the last frame. Ground, trail, water and trees are drawn with fewer triangles. Plants thinner than about a pixel of the mirror are skipped.
+
+## Measured cost
+
+Prado, Alta, 2560×1330, seated and looking ahead, painted mirrors against live ones in ABBA order on 2026-12-24, 1040 frames each. Another program was using part of the GPU. "As played" lets frames run free, with CPU and GPU at work together. "In line" waits for the GPU after every frame, which counts more than a player feels but gives a dependable 95th percentile.
+
+| Place | Average as played | Median as played | Median in line | 95th percentile in line |
+|---|---|---|---|---|
+| Paseo, km 10.0 | 9.4 → 10.0 ms | +0.4 ms | +0.6 ms | +0.5 ms |
+| Paseo, km 12.7 | 10.7 → 11.2 ms | +0.4 ms | +0.7 ms | +1.0 ms |
+| Trocha del Cocora | 8.6 → 9.3 ms | +0.4 ms | +1.6 ms | +0.5 and +1.7 ms |
+
+The Jimny pays +0.5 and +0.6 ms in line at the two places of the Paseo (95th percentile +0.9 and +0.4 ms). With frames running free the 95th percentile is not dependable, because frames then arrive in bunches: it rose by 0.5 to 1.3 ms for the Prado, and by about 9 ms for the Jimny at km 10.0, where it falls between two bunches. With display sync at 60 Hz no frame came late in either case. A 75 Hz display was not measured.
+
+The Trocha has no target of its own. Its land and trees are a few large meshes that cannot be drawn in part, so its mirrors cost more, on top of a lighter picture.
 
 ## Acceptance evidence
 
