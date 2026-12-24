@@ -424,6 +424,7 @@ async function boot(): Promise<void> {
       if (countdownEl) countdownEl.hidden = true;
     };
     const manualReset = (): void => {
+      cameraRig.head.centre(true);
       if (trail) {
         trail.restart();
         if (!trail.countdown) return clearCountdown();
@@ -457,7 +458,11 @@ async function boot(): Promise<void> {
         panel.setSoundLabel(!audio.toggleMuted());
       },
     });
-    const showCameraLabel = (): void => panel.setCameraLabel(cameraRig.modeLabel(hasCabin(carId)));
+    const showCameraLabel = (): void => {
+      const seat = hasCabin(carId);
+      panel.setCameraLabel(cameraRig.modeLabel(seat));
+      desktop?.setSeated(seat && cameraRig.mode === 'hood');
+    };
     showCameraLabel();
     panel.syncFromStore();
     if (desktop) panel.telemetryVisible = false;
@@ -910,20 +915,22 @@ async function boot(): Promise<void> {
       audioProbe: probeSynthPeak,
     };
 
-    // Ratón: arrastrar orbita, rueda hace zoom. En táctil el arrastre NO saca
+    // Ratón: arrastrar orbita, rueda hace zoom; at the driver's seat both belong to the
+    // head, and a double click looks ahead again (E2-S20). En táctil el arrastre NO saca
     // de la persecución (si no, sería imposible conducir): la órbita se elige
     // con 📷 o desde el menú.
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
     renderer.domElement.addEventListener('pointerdown', (e) => {
-      dragging = true;
+      dragging = cameraRig.head.held = true;
       lastX = e.clientX;
       lastY = e.clientY;
     });
     window.addEventListener('pointerup', () => {
-      dragging = false;
+      dragging = cameraRig.head.held = false;
     });
+    renderer.domElement.addEventListener('dblclick', () => cameraRig.head.centre());
     window.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       cameraRig.drag(e.clientX - lastX, e.clientY - lastY, !touchDrive);

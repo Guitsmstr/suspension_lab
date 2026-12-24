@@ -4,7 +4,7 @@
  */
 import type { Settings, SettingsStore } from './settings';
 import { element } from './desktopHud';
-import { onboardLabel } from './onboardView';
+import { hasCabin, onboardLabel } from './onboardView';
 
 export type SettingsTab = 'graphics' | 'sound' | 'view' | 'keys';
 
@@ -138,10 +138,11 @@ export class SettingsScreen {
         <div class="page" role="tabpanel" id="page-view" aria-labelledby="tab-view"><h2>Cámara</h2>
           <div class="choices three">${choice('camera', 'chase', 'Detrás')}${choice('camera', 'hood', 'Capó')}${choice('camera', 'orbit', 'Libre')}</div>
           <p>La cámara libre se mueve arrastrando con el ratón. La rueda acerca y aleja.</p>
+          <p data-seat>Como conductor, arrastra con el ratón para mirar alrededor. Doble clic para volver a mirar al frente.</p>
           ${toggle('set-map', 'Mostrar el mapa', 'Abajo a la izquierda, mientras conduces')}
           ${toggle('set-keyHelp', 'Ayuda de teclas al empezar', 'Desaparece sola cuando arrancas')}</div>
         <div class="page" role="tabpanel" id="page-keys" aria-labelledby="tab-keys"><h2>Controles</h2>
-          <dl>${KEYS.map(([action, keys]) => `<div><dt>${action}</dt><dd>${kbd(keys)}</dd></div>`).join('')}</dl></div></div>`,
+          <dl>${KEYS.map(([action, keys]) => `<div><dt>${action}</dt><dd>${kbd(keys)}</dd></div>`).join('')}<div data-seat><dt>Mirar alrededor</dt><dd><kbd>Ratón</kbd></dd></div></dl></div></div>`,
     });
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-label', 'Ajustes');
@@ -201,7 +202,9 @@ export class SettingsScreen {
   }
 
   private refresh(): void {
-    this.root.querySelector('[data-value="hood"] b')!.textContent = onboardLabel(this.store.get('car'));
+    const car = this.store.get('car');
+    this.root.querySelector('[data-value="hood"] b')!.textContent = onboardLabel(car);
+    for (const help of this.root.querySelectorAll<HTMLElement>('[data-seat]')) help.hidden = !hasCabin(car);
     for (const button of this.root.querySelectorAll<HTMLElement>('[data-set]')) {
       button.setAttribute('aria-pressed', String(this.store.get(button.dataset.set as keyof Settings) === button.dataset.value));
     }
