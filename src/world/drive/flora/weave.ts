@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { orderByRank, rankOf } from '../thinning';
+import { inOrder, rankOf } from '../thinning';
 import { cellUv, type Cell } from './atlas';
 
 export type Rgb = readonly [number, number, number];
@@ -201,6 +201,6 @@ export class Weave {
     g.setAttribute('thin', new THREE.Float32BufferAttribute(this.thin, 4));
     g.computeBoundingSphere();
     g.computeBoundingBox();
-    return orderByRank(g, this.index, this.coarse, (v) => this.thin[v * 4 + 3], (v) => v < this.casting);
+    return inOrder(g, this.index, this.coarse, (v) => this.thin[v * 4 + 3], (v) => v < this.casting);
   }
 }

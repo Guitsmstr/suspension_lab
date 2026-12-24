@@ -12,7 +12,7 @@ import { SHADOWS, type Look } from '../../src/world/drive/looks';
 import { drivePoint } from '../../src/world/drive/route';
 import { SPECIES, speciesIndex, type Plant } from '../../src/world/drive/species';
 import { DriveTerrain } from '../../src/world/drive/terrain';
-import { fromAfar, runsOf } from '../../src/world/drive/thinning';
+import { coarsened, fromAfar, runsOf } from '../../src/world/drive/thinning';
 
 /** Most triangles one plant may cost: close by, and from the end of its shadow on. */
 const LIMITS: Record<string, readonly [number, number]> = {
@@ -53,17 +53,19 @@ describe('plants of the páramo and the cloud forest', () => {
 
   it('is one plant at every distance: leaves only go one by one, wood stays', () => {
     for (const look of [...full, ...low]) {
-      const { fine, coarse, shade } = runsOf(shape(look))!, thin = shape(look).getAttribute('thin'), index = shape(look).index!;
-      for (const { start, ranks } of [fine, coarse]) {
-        ranks.forEach((rank, t) => {
-          assert.ok(t === 0 || rank >= ranks[t - 1], look.species[0]);
-          for (let k = 0; k < 3; k++) assert.equal(thin.getW(index.getX(start + t * 3 + k)), Math.fround(rank));
-        });
-      }
-      assert.ok(shade[1] > 0 && shade[1] <= fine.ranks.length * 3);
+      const { fine, coarse, shade } = runsOf(shape(look))!, thin = shape(look).getAttribute('thin');
+      for (const { index, ranks } of [fine, coarse, shade]) index.forEach((v, k) => assert.equal(thin.getW(v), Math.fround(ranks[Math.floor(k / 3)]), look.species[0]));
+      assert.ok(shade.ranks.length > 0 && shade.ranks.length <= fine.ranks.length);
       // A band never lacks a leaf that the shader still shows at its near end.
       for (let away = coarseOf(look); away < look.to; away += 10) assert.ok(sent(look, away) >= sent(look, away + 10));
     }
+  });
+
+  it('sends every triangle of a shape that never thins out', () => {
+    const scan = coarsened(new THREE.SphereGeometry(1, 24, 16), 0.3), near = fromAfar(scan, 0, 0, 24), far = fromAfar(scan, 24, 0, 24), shade = far.userData.shade as [number, number];
+    assert.equal(near.drawRange.count, new THREE.SphereGeometry(1, 24, 16).index!.count);
+    assert.ok(far.drawRange.count > 0 && far.drawRange.count < near.drawRange.count);
+    assert.deepEqual(shade, [far.drawRange.count, far.index!.count - far.drawRange.count]);
   });
 
   it('frames each far card around its plant, and lets it take over far away', () => {

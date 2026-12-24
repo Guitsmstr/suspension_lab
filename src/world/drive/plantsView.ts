@@ -97,7 +97,7 @@ export class PlantsView {
         mesh.castShadow = look.shadow && from < SHADOWS;
         if (material.alphaTest === 0) mesh.customDepthMaterial = SOLID_SHADOW;
         mesh.receiveShadow = true;
-        const batch: Batch = { mesh, seen: 0, count: 0 }, { start, count } = geometry.drawRange, shade = runsOf(geometry)?.shade;
+        const batch: Batch = { mesh, seen: 0, count: 0 }, { start, count } = geometry.drawRange, shade = geometry.userData.shade as [number, number] | undefined;
         mesh.onBeforeShadow = () => {
           mesh.count = batch.count;
           if (shade) geometry.setDrawRange(shade[0], shade[1]);
