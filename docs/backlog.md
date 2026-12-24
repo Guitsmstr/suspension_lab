@@ -89,6 +89,9 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
   - Model and comparison pictures (D59). [Spec](specs/e2-s19-prado/spec.md) and [reference survey](specs/e2-s19-prado/research.md) on `feat/e2-s19-prado`.
   - Drivable as the fifth car, «Prado», with the data of the 2.8 diesel TX-H (ordered directly; D60). Behaviour checks in `scripts/prado-physics.ts`; full lap with `node scripts/drive-lap.mjs prado`.
 
+- [ ] **E2-S20 · Prado driver's view and looking around** · `in progress` (ordered directly 2026-12-23, result pending stakeholder review)
+  - Mouse look in the driver's seat of the cars with a cabin, the Jimny's interior finished all round (D61), and the Prado's own cabin. Spec: `docs/specs/e2-s20-prado-cabin/spec.md`.
+
 - [ ] **E2-S15 · Long scenic off-road drive through Cocora** · `draft`
   - Stakeholder idea (2026-12-22): a drive almost as long as the 28 km Nordschleife, without scored tests. The land itself leads the car through obstacles (crossed ruts several times, a stony climb, fords, mud), and the ride is also a visual experience that never looks repeated. Decided 2026-12-22: it replaces the scored seven-section trial in the menu. Depends on E2-S14.
 

@@ -280,3 +280,9 @@ The finished model became the fifth car (`prado`) on a direct order; no spec, de
 - **Transfer.** Keys and selector give `4H`, `4H BLOQ`, `4L`. `TransferSpec` now carries the labels and the mode-0 front torque share; locking the centre switches VSC off, as on the car. The downhill control works from mode 0.
 - **Other data fields.** Governed top speed (`speedLimit`), per-car camera framing, and the GLB calipers follow the hub without spinning.
 - **Proof driver.** The full-lap driver takes the Prado through bends at 1.4 m/s² (2.4 for the Jimny): faster, it runs wide in the 7 m downhill hairpin near 22.2 km, leaves the trail and cannot get back by itself.
+
+## D61 — The mouse turns the driver's head; cabins are finished all round · 2026-12-23 · accepted
+
+The stakeholder asked to look around inside the cabin to enjoy the landscape (E2-S20), by direct order and with the result awaiting their review. In a car with a cabin, dragging no longer jumps to the free camera: it turns the head, up to 150° to each side. The pointer stays free, because the HUD and the menus use it. The view returns to the road by itself only when the car drives and the mouse was let go for 2 s; standing still it stays, so one can contemplate.
+
+Three choices follow from that. The damping of pitch and roll belongs to the car's frame, so it feels the same whatever way one looks. The look into the bend fades out while looking aside. Privacy glass is drawn lighter from the seat (30 % instead of 80 %) than from outside: the outside value hides the simple parts, but from inside it would hide the landscape. The Jimny's cabin grows from 700 to 890 KB for the rear bench, side walls, tailgate and floor; its limit is now 900 KB.

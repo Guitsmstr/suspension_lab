@@ -13,6 +13,9 @@ import { buildCentreScreen, CabinGauges } from './cabinGauges';
 const CABIN_URL = '/assets/cars/jimny_cabin.glb';
 /** Materials of the body shell the cabin stands in for. */
 const REPLACED = new Set(['Interior', 'Seat', 'Glass']);
+/** Privacy glass hides the cabin from outside; an eye used to its shade sees out well. */
+const PRIVACY = 'GlassPrivacy';
+const PRIVACY_INSIDE = 0.3;
 /** Turns of the steering wheel per turn of the road wheels: about 290° at full lock. */
 const STEERING_RATIO = 9;
 /** The closed cabin sees little of the sky that lights the car. */
@@ -38,6 +41,7 @@ export class JimnyCabin {
   private readonly gear: THREE.Object3D;
   private readonly transfer: THREE.Object3D;
   private readonly replaced: THREE.Object3D[] = [];
+  private readonly privacy: Array<{ material: THREE.Material; outside: number }> = [];
   private rpm = 0;
   private speed = 0;
 
@@ -54,7 +58,10 @@ export class JimnyCabin {
     node(root, 'ClusterMount').add(this.gauges.group);
     node(root, 'ScreenMount').add(buildCentreScreen());
     car.bodyGroup.traverse((o) => {
-      if (o instanceof THREE.Mesh && REPLACED.has((o.material as THREE.Material).name)) this.replaced.push(o);
+      if (!(o instanceof THREE.Mesh)) return;
+      const material = o.material as THREE.Material;
+      if (REPLACED.has(material.name)) this.replaced.push(o);
+      else if (material.name === PRIVACY) this.privacy.push({ material, outside: material.opacity });
     });
     root.visible = false;
     // Beside the shell, not in it: trail mud is only for the outside.
@@ -80,6 +87,7 @@ export class JimnyCabin {
     if (this.root.visible === on) return;
     this.root.visible = on;
     for (const part of this.replaced) part.visible = !on;
+    for (const { material, outside } of this.privacy) material.opacity = on ? PRIVACY_INSIDE : outside;
   }
 
   /** Per frame, after `CarVisual.update`; allocation-free. */

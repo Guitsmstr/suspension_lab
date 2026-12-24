@@ -34,6 +34,7 @@ export function element(tag: string, props: { id?: string; className?: string; h
 export class DesktopHud {
   private readonly keyHelp: HTMLElement;
   private readonly transferHelp: HTMLElement;
+  private readonly lookHelp: HTMLElement;
   private readonly fps: HTMLElement;
   private helpLeft = 0;
   private frames = 0;
@@ -55,13 +56,15 @@ export class DesktopHud {
       html:
         '<span><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> conducir</span>' +
         '<span><kbd>Espacio</kbd> freno de mano</span><span class="extra"><kbd>R</kbd> reiniciar</span>' +
-        '<span class="extra"><kbd>C</kbd> cámara</span><span id="key-help-transfer"><kbd>L</kbd> 4x4</span>',
+        '<span class="extra"><kbd>C</kbd> cámara</span><span id="key-help-transfer"><kbd>L</kbd> 4x4</span>' +
+        '<span id="key-help-look"><kbd>Ratón</kbd> mirar alrededor</span>',
     });
     this.keyHelp.hidden = true;
     this.fps = element('div', { id: 'fps' });
     this.fps.hidden = true;
     document.body.append(pause, this.keyHelp, this.fps);
     this.transferHelp = byId('key-help-transfer');
+    this.lookHelp = byId('key-help-look');
   }
 
   private arrangeDash(): void {
@@ -120,6 +123,11 @@ export class DesktopHud {
     this.fps.hidden = !visible;
     this.frames = this.frameTime = 0;
     this.fps.textContent = '… fps';
+  }
+
+  /** The mouse turns the head only in the driver's seat (E2-S20). */
+  setSeated(seated: boolean): void {
+    this.lookHelp.hidden = !seated;
   }
 
   /** Shows the basic keys until the player has driven for a few seconds. */

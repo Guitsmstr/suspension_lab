@@ -256,7 +256,8 @@ body.desktop #fps {
 
 /* Below 1400 px the centre strip would touch the side panels. */
 @media (max-width: 1399px) {
-  body.desktop #key-help { gap: 12px; padding: 9px 13px; font-size: 13px; }
+  /* Between the map and the dash, which leave it less room on the right. */
+  body.desktop #key-help { left: 44%; gap: 12px; padding: 9px 13px; font-size: 13px; }
   body.desktop #key-help .extra { display: none; }
 }
 
@@ -505,7 +506,7 @@ body.desktop input[type='range']::-webkit-slider-thumb { width: 19px; height: 19
 body.desktop input[type='range']::-moz-range-thumb { width: 19px; height: 19px; border: 0; }
 
 body.desktop .page dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0 34px; margin: 0; }
-body.desktop .page dl div { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--panel-border); }
+body.desktop .page dl div:not([hidden]) { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--panel-border); }
 body.desktop .page dd { margin: 0; white-space: nowrap; }
 
 /* ---------- Tuning drawer ---------- */
