@@ -1020,6 +1020,12 @@ def build_seams():
     z = np.array([0.44, 0.60, 0.75, 0.845])
     xo = side_x(np.full(4, 4.262), z) - 0.002
     loft("Under", [np.stack([np.full(4, 0.78), np.full(4, 4.262), z], 1), np.stack([xo, np.full(4, 4.262), z], 1)], 60, True, out=BACK)
+    # Between lamp and tailgate, seen from the side, and round the quarter light
+    z = np.linspace(0.72, 1.20, 7)
+    x = np.full(7, 0.600)
+    loft("Under", [np.stack([x, np.full(7, 4.72), z], 1), gate_all(np.stack([x, z], 1)) - [0, 0.006, 0]], 60, True, out=LEFT)
+    q = quarter_loop()
+    under(green_srf, q[(q[:, 0] > 4.15)], 0.030, 0.014)
     # Upper corner beside the tailgate glass
     loft("Under", [[(0.50, 4.600, z), (0.585, 4.580, z), (0.620, 4.576, z)] for z in (1.63, 1.705)], 60, True, out=(0.5, 1, 0))
     # Behind the shut line between bonnet, lamp and wing, seen from the far side
@@ -1201,8 +1207,9 @@ def build_grille():
         def f(p):
             k = p[:, 1]
             return np.stack([p[:, 0], grille_s(p[:, 0]) + s0 + (s1 - s0) * k, z0 + (z1 - z0) * k], 1)
+        hh = 0.17 if up > 0 else 0.25
         lp = refill([(-xo, 0), (xo, 0), (xo, 1), (-xo, 1)], 0.12)
-        hs = [np.array([(c - 0.0105, holes_at - 0.17), (c + 0.0105, holes_at - 0.17), (c + 0.0105, holes_at + 0.17), (c - 0.0105, holes_at + 0.17)])
+        hs = [np.array([(c - 0.0105, holes_at - hh), (c + 0.0105, holes_at - hh), (c + 0.0105, holes_at + hh), (c - 0.0105, holes_at + hh)])
               for c in np.arange(-8, 9) * 0.0515]
         p, tr = triangulate([lp] + hs)
         v = f(p)
@@ -1295,7 +1302,7 @@ def build_lamps():
             v = np.concatenate([lamp_srf(0.030)(q), lamp_srf(0.016 + 0.010 * rng.random())(tip[None])])
             solid("Lamp", v, [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)], 5)
     for x in (0.5237, 0.5645, 0.6053, 0.6460, 0.6870):
-        rbox("LampBezel", (x, float(lamp_s(x)) + 0.020, 0.988), (0.0028, 0.020, 0.070), 0.0, axes=None)
+        rbox("LampBezel", (x, float(lamp_s(x)) + 0.024, 0.988), (0.0018, 0.012, 0.070), 0.0, axes=None)
     # Upper light bar and the amber end
     loft("Lamp", [[(x, lamp_s(x) + d, z) for x in np.linspace(0.482, 0.728, 7)] for z, d in ((1.0245, 0.022), (1.0262, 0.012), (1.0335, 0.010), (1.0370, 0.014))], 50, True, out=(0, -1, 0))
     am = [np.array([(0.7315, 0.952), (0.752, 0.952), (0.7735, 0.952)]), np.array([(0.7315, 1.038), (0.752, 1.039), (0.7735, 1.040)])]
@@ -1331,13 +1338,13 @@ def build_pods():
     x = np.array([0.4665, 0.5170, 0.5520, 0.61, 0.66, 0.72, 0.768, 0.7815])
     zf = np.interp(x, [p[0] for p in top], [p[1] for p in top])
     f = np.stack([x, pod_s(x, zf), zf], 1)
-    b = np.stack([x, np.interp(x, [.4665, .552, .768, .7815], [.100, .150, .268, .283]), np.interp(x, [.4665, .552, .7815], [.8735, .8745, .8790])], 1)
+    b = np.stack([x, np.append(lamp_s(x[:-1]) + 0.024, 0.2835), np.interp(x, [.4665, .552, .7815], [.8790, .8800, .8815])], 1)
     d = b - f
     rows = [f + [0, 0.0045, -0.0008], f + d * 0.10 + [0, 0, 0.0014], f + d * 0.5, b]
     loft("Paint", rows, 70, True, out=(0, -0.3, 1))
     loft("Paint", [[r[0] for r in rows], [r[0] + np.array([0, 0.03, -0.05]) for r in rows]], 30, True, out=(-1, 0, 0))
     # Dark backing of the joints around it
-    loft("Under", [[(q, float(pod_s(np.array([q]), np.array([0.75]))[0]) + g, z) for q in (0.44, 0.54, 0.62, 0.70, 0.76, 0.80)] for z, g in ((0.53, 0.125), (0.70, 0.075), (0.90, 0.085))], 40, True, out=FRONT)
+    loft("Under", [[(q, float(pod_s(np.array([q]), np.array([0.75]))[0]) + g, z) for q in (0.44, 0.54, 0.62, 0.70, 0.76, 0.80)] for z, g in ((0.53, 0.125), (0.70, 0.075), (0.850, 0.085))], 40, True, out=FRONT)
     # Fog lamp in its recess
     v0 = pod_srf(fog)
     v1 = v0 * [1, 0, 1] + [0.0, 0.150, 0.0]
@@ -1349,7 +1356,7 @@ def build_pods():
     disc("LampGlass", (0.632, 0.122, 0.669), 0.0235, (0, -1, 0), 16)
     disc("Lamp", (0.632, 0.129, 0.669), 0.021, (0, -1, 0), 16, dome=0.012)
     disc("Trim", (0.632, 0.125, 0.669), 0.029, (0, -1, 0), 16, inner=0.0235)
-    disc("Black", (0.733, float(pod_s(np.array([0.733]), np.array([0.672]))[0]) - 0.0035, 0.672), 0.0085, (-0.55, -0.83, 0), 12, inner=0.0068)
+    disc("Black", (0.733, float(pod_s(np.array([0.733]), np.array([0.672]))[0]) - 0.0035, 0.672), 0.0085, (0.66, -0.75, 0), 12, inner=0.0068)
 
 
 def disc(mat, c, r, axis, n=16, dome=0.0, inner=0.0, mirror=True):
@@ -1392,7 +1399,8 @@ def build_front_bumper():
     fs = lambda x: 0.012 + 0.0 * x + 3.0 * np.maximum(np.abs(x) - 0.36, 0) ** 2
     rows = [np.stack([xs, fs(xs) + d, np.full_like(xs, z)], 1) for z, d in
             ((0.866, 0.075), (0.853, 0.050), (0.829, 0.010), (0.822, 0.0015), (0.812, 0.0), (0.703, 0.0), (0.6985, 0.004), (0.6975, 0.06))]
-    loft("Black", rows, 32, False, out=lambda q: (0, -1, q[2] - 0.77))
+    loft("Under", rows[:3], 32, False, out=(0, -1, 0.5))
+    loft("Black", rows[2:], 32, False, out=lambda q: (0, -1, q[2] - 0.77))
     for x in (0.271,):
         extrude("Black", np.array([(-0.0, -0.060), (0.185, -0.060), (0.185, 0.0545), (-0.004, 0.0545)]), ((x, 0.009, 0.762), (1, 0.02, 0), (0, 0, 1)), 0.02, 0.004)
     # Uprights beside the lower grille, running down around the skid plate
@@ -1448,14 +1456,12 @@ def build_front_bumper():
     f = FB.surface(fb_off)
     a = lambda x=None, s=None: FB.a_of(x, s)
     a0, a1 = a(x=0.4665), a(s=0.500)
-    diag = [(a(x=0.7100), 0.5650), (a(x=0.7880), 0.6590), (a(x=0.7880), 0.7285)]
-    lp = fillet([(a0, 0.5560, .004), (*diag[0], .02), (*diag[1], .012), (diag[2][0], diag[2][1], .004), (a1, 0.7345, 0), (a1, 0.42, 0), (a(x=0.80), 0.385, .10), (a0, 0.395, .01)], step=0.05)
-    h1 = fillet([(a(x=0.842), 0.6735, .006), (a(x=0.802), 0.6715, .004), (a(x=0.779), 0.6350, .004), (a(x=0.806), 0.6290, .006), (a(x=0.829), 0.6480, .010)], step=0.05)
-    h2 = fillet([(a(x=0.804), 0.6180, .006), (a(x=0.770), 0.6235, .004), (a(x=0.731), 0.5785, .004), (a(x=0.756), 0.5840, .010)], step=0.05)
-    panel(f, lp, "Black", (0.5, -1, 0), holes=[h1, h2], r=0.004, depth=0.03, tol=8, small=0.02, hole_depth=0.0)
+    lp = fillet([(a0, 0.5560, .004), (a(x=0.7100), 0.5650, .02), (a(x=0.7620), 0.6275, .006), (a(x=0.7790), 0.6350, .004), (a(x=0.8060), 0.6290, .006), (a(x=0.8290), 0.6480, .010), (a(x=0.8430), 0.6740, .010), (a(x=0.8440), 0.7285, .004), (a1, 0.7345, 0), (a1, 0.42, 0), (a(x=0.80), 0.385, .10), (a0, 0.395, .01)], step=0.05)
+    slot = fillet([(a(x=0.804), 0.6180, .006), (a(x=0.770), 0.6235, .004), (a(x=0.731), 0.5785, .004), (a(x=0.756), 0.5840, .010)], step=0.05)
+    panel(f, lp, "Black", (0.5, -1, 0), holes=[slot], r=0.004, depth=0.03, tol=8, small=0.02, hole_depth=0.0)
     fd = FB.surface(lambda q, z: fb_off(q, z) - 0.028)
     lo, hi = a(x=0.735), a(x=0.885)
-    p, tr = triangulate([refill([(lo, 0.575), (hi, 0.60), (hi, 0.70), (lo, 0.70)], 0.05)])
+    p, tr = triangulate([refill([(lo, 0.575), (hi, 0.60), (hi, 0.735), (lo, 0.735)], 0.05)])
     v = fd(p)
     n = srf_normal(fd, p, (0.5, -1, 0))
     if (np.cross(v[tr[:, 1]] - v[tr[:, 0]], v[tr[:, 2]] - v[tr[:, 0]]) * n[tr[:, 0]]).sum() < 0:
@@ -1662,7 +1668,7 @@ def build_tail():
     i = np.stack([xi, back_s(xi, q[:, 1]), q[:, 1]], 1)
     i[:2, 1] = [4.792, 4.790]
     m = 0.5 * (o + i) + [0.004, 0.004, 0]
-    loft("Trim", [o - [0.0, 0.02, 0], o, m, i + [0.003, 0.0, 0], i - [0.012, 0.014, 0]], 60, True, out=(0.6, 1, 0))
+    loft("Trim", [o + [0.016, -0.012, 0], o, m, i + [0.003, 0.0, 0], i - [0.012, 0.014, 0]], 60, True, out=(0.6, 1, 0))
     # Garnish over the plate with the embossed name
     x = np.linspace(-0.350, 0.350, 11)
     s = gate_k(np.full_like(x, 1.15)) - 0.148 * x * x
@@ -1747,7 +1753,7 @@ def build_rear_bumper():
         s = float(RB.at(np.array([a(x=x)]))[0, 1])
         nx = RB.normal(np.array([a(x=x)]))[0]
         rbox("Silver", (x + nx[0] * 0.007, s + nx[1] * 0.007, 0.5585), (0.150, 0.010, 0.020), 0.0035, axes=np.array([(nx[1], -nx[0], 0), (nx[0], nx[1], 0), (0, 0, 1)]))
-    rbox("Trim", (0.0, 4.9425, 0.505), (0.110, 0.004, 0.056), 0.0015, mirror=False)
+    rbox("Trim", (0.0, 4.9425, 0.520), (0.125, 0.004, 0.050), 0.0015, mirror=False)
     prof = [(0.6660, 4.840), (0.6655, 4.898), (0.6580, 4.916), (0.620, 4.9350), (0.590, 4.9425), (0.440, 4.9430), (0.434, 4.936), (0.430, 4.84)]
     rows = [[(x, s + d, z) for z, s in prof] for x, d in ((0.1665, -0.05), (0.1665, -0.005), (0.1615, 0.0))]
     rows += [[(-r[0], r[1], r[2]) for r in q_] for q_ in rows[::-1]]
