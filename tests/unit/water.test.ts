@@ -5,6 +5,10 @@ import { streamEarsInto, type StreamEars } from '../../src/audio/streamField';
 import { softCeiling, wheelWaterInto, type WheelWater } from '../../src/audio/water';
 import type { TrailWheelSample } from '../../src/vehicle/vehicle';
 import { FordWater } from '../../src/world/cocora/fordWater';
+import { FordWaves } from '../../src/world/drive/fordWaves';
+import { drivePoint, fords } from '../../src/world/drive/route';
+import { DriveTerrain } from '../../src/world/drive/terrain';
+import { waterAt } from '../../src/world/drive/water';
 import { PATCHES, STREAM_X, WATER_Y, routePoint, streamLevel, streamZ } from '../../src/world/cocora/route';
 
 const wheel = (over: Partial<TrailWheelSample> = {}): TrailWheelSample => ({
@@ -40,6 +44,26 @@ test('ford: still water stays flat, wheels raise bounded waves, and it calms dow
     assert.ok(peak > 0.008 && peak <= 0.0701, `peak wave ${peak}`);
     for (let i = 0; i < 60 * 20; i++) water.animate(1 / 60, []);
     assert.ok(heights(water).max < 1e-6, 'the ford settles');
+  }
+});
+
+test('drive: wheels stir the water of every ford, the current takes the foam along, and it calms down again', () => {
+  const terrain = new DriveTerrain(), waves = new FordWaves(terrain), at = { x: 0, y: 0, z: 0, yaw: 0, halfWidth: 0 };
+  const picture = waves.wakes.wakeMap.value.image as { data: Uint8Array };
+  for (const { s } of fords) {
+    waves.follow(s - 60, true);
+    const frame = waves.wakes.wakeFrame.value;
+    let most = 0;
+    for (let d = -9; d < 9; d += 4 / 60) {
+      drivePoint(s + d, 0.7, at);
+      const depth = waterAt(at.x, at.z) - terrain.heightAt(at.x, at.z);
+      waves.animate(1 / 60, [wheel({ x: at.x, z: at.z, kind: depth > 0 ? 'shallowWater' : 'gravel', immersion: Math.max(0, depth), speed: 4 })]);
+      for (let i = 2; i < picture.data.length; i += 4) most = Math.max(most, picture.data[i]);
+    }
+    assert.ok(most > 60, `ford at ${s}: foam ${most}`);
+    assert.ok(Math.hypot(frame.x - at.x, frame.y - at.z) < 40, 'the picture lies over the ford');
+    for (let i = 0; i < 60 * 25; i++) waves.animate(1 / 60, []);
+    for (let i = 0; i < picture.data.length; i += 4) assert.ok(picture.data[i + 2] <= 2 && Math.abs(picture.data[i] - 128) <= 2, `ford at ${s} settles`);
   }
 });
 

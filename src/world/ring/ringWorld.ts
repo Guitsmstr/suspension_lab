@@ -61,6 +61,10 @@ export class SwitchableObstacles implements ObstacleSampler {
   cocora: ObstacleSampler | undefined;
   useRing = false;
 
+  get solids(): ObstacleSampler['solids'] {
+    return this.cocora?.solids;
+  }
+
   near(x: number, z: number, out: Obstacle[]): number {
     const f = this.cocora ?? (this.useRing ? this.ring : this.small);
     return f ? f.near(x, z, out) : 0;

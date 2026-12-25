@@ -21,8 +21,8 @@ export function cocoraDome(mirror = false): THREE.Mesh<THREE.SphereGeometry, THR
       void main() {
         vec3 d = normalize(vD); float up = max(d.y, 0.);
         vec2 p = d.xz / (up + .16) * 1.25 - vec2(${WIND.join(', ')}) * airTime * .006;
-        float n = cover(p), thick = smoothstep(.40, .66, n), toSun = max(dot(d, airSun), 0.);
-        float lit = clamp((n - cover(p + normalize(airSun.xz) * .30)) * 3.2 + .5, 0., 1.);
+        float n = cover(p) + airCover.z, thick = smoothstep(.40, .66, n), toSun = max(dot(d, airSun), 0.);
+        float lit = clamp((n - airCover.z - cover(p + normalize(airSun.xz) * .30)) * 3.2 + .5, 0., 1.);
         vec3 blue = mix(vec3(.50, .63, .74), vec3(.17, .32, .52), pow(up, .55));
         vec3 cloud = mix(vec3(.47, .51, .56), vec3(.98, .96, .92), lit * .75 + .25 * (1. - thick));
         // Thin cloud glows around the sun and its edges catch fire.
@@ -30,6 +30,7 @@ export function cocoraDome(mirror = false): THREE.Mesh<THREE.SphereGeometry, THR
         vec3 c = mix(blue, cloud, smoothstep(.36, .54, n) * .95);
         c += vec3(1., .80, .52) * (glow * .34 * (1.15 - thick) + rim * .9 * (1.05 - thick));
         c = mix(c, hazeColor(d), exp(-up * 7.));
+        c = mix(c, mistColor(d), airVeil * (1. - .45 * up * up));
         ${mirror ? /* glsl */`
         c += vec3(1., .82, .58) * pow(toSun, 90.) * 9. * (1.1 - thick);
         float ridge = .13 + .10 * texture2D(airNoise, vec2(atan(d.z, d.x) * .32, .4)).r + .10 * abs(d.x);
@@ -63,6 +64,44 @@ function landTexture(): THREE.DataTexture {
 }
 
 /**
+ * Banks of cloud that thin out where they touch the ground. `land` holds its
+ * height over `span` metres around the origin. `place` reads `at` (place and
+ * width) and `look` (density, mirror) and sets the middle `c`, whether it
+ * `flows` along the ground, and `ends`, its share where it comes and goes.
+ */
+export function bankMaterial(land: THREE.IUniform<THREE.Texture>, span: readonly [number, number], uniforms: Record<string, THREE.IUniform>, head: string, place: string): THREE.ShaderMaterial {
+  const window = span.map((v) => v.toFixed(1)).join(', ');
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: false, toneMapped: false,
+    uniforms: { ...AIR, ...uniforms, map: { value: cocoraTexture('cloud', true, false) }, land },
+    vertexShader: /* glsl */`attribute vec4 at; ${head} varying vec2 vUv; varying vec4 vA; varying vec3 vWay; varying float vLit;
+      uniform sampler2D land; ${AIR_GLSL}
+      float landAt(vec2 p) { return textureLod(land, p / vec2(${window}) + .5, 0.).r; }
+      void main() {
+        ${place}
+        vec2 span = position.xy * at.w * mix(vec2(1., .9), vec2(1.35, .62), flows);
+        vec4 v = viewMatrix * vec4(c, 1.); float d = -v.z;
+        v.xy += span;
+        vUv = vec2(position.x * .5 * look.y + .5, position.y + .5);
+        vWay = v.xyz * mat3(viewMatrix); vLit = cloudLight(c);
+        vA = vec4(look.x * ends * smoothstep(18., 90., d - at.w * .3), at.w * .20, flows, 0.);
+        gl_Position = projectionMatrix * v;
+      }`,
+    fragmentShader: /* glsl */`varying vec2 vUv; varying vec4 vA; varying vec3 vWay; varying float vLit; uniform sampler2D map, land; ${AIR_GLSL}
+      void main() {
+        vec4 c = texture2D(map, vUv); vec3 dir = normalize(vWay), at = cameraPosition + vWay;
+        float a = c.a * vA.x;
+        if (vA.z > 0.) a *= smoothstep(0., vA.y, at.y - texture2D(land, at.xz / vec2(${window}) + .5).r);
+        // Sun catches the upper side of a bank and glows through it when it stands ahead.
+        float ahead = max(dot(dir, airSun), 0.);
+        vec3 k = mix(c.rgb * vec3(.86, .89, .92), hazeColor(dir), .5) + vec3(.13, .105, .06) * vLit * (vUv.y * .7 + ahead * ahead * .8);
+        gl_FragColor = vec4(k, a);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/**
  * The dome, cloud banks that rest on the far slopes, and mist that flows up
  * the valley with the wind: each bank rides over the land below it and thins
  * out where it touches the ground.
@@ -88,13 +127,7 @@ export function buildCocoraSky(reduced: boolean): THREE.Group {
   geo.setAttribute('at', new THREE.InstancedBufferAttribute(at, 4));
   geo.setAttribute('look', new THREE.InstancedBufferAttribute(look, 3));
   geo.instanceCount = count;
-  const banks = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, fog: false, toneMapped: false,
-    uniforms: { ...AIR, map: { value: cocoraTexture('cloud', true, false) }, land: { value: landTexture() } },
-    vertexShader: /* glsl */`attribute vec4 at; attribute vec3 look; varying vec2 vUv; varying vec4 vA; varying vec3 vWay; varying float vLit;
-      uniform sampler2D land; ${AIR_GLSL}
-      float landAt(vec2 p) { return textureLod(land, p / vec2(${LAND_X}., ${LAND_Z}.) + .5, 0.).r; }
-      void main() {
+  const banks = new THREE.Mesh(geo, bankMaterial({ value: landTexture() }, [LAND_X, LAND_Z], {}, 'attribute vec3 look;', /* glsl */`
         vec3 c = at.xyz; float flows = step(.01, look.z), ends = 1.;
         c.x += sin(airTime * .009 + at.z) * 12.;
         if (flows > 0.) {
@@ -102,27 +135,7 @@ export function buildCocoraSky(reduced: boolean): THREE.Group {
           ends = smoothstep(0., 90., run) * smoothstep(1100., 1010., run);
           c.z = run - 550.;
           c.y += max(landAt(c.xz), landAt(c.xz + vec2(0., 45.)));
-        } else c.z += sin(airTime * .012 + at.x) * 30.;
-        vec2 span = position.xy * at.w * mix(vec2(1., .9), vec2(1.35, .62), flows);
-        vec4 v = viewMatrix * vec4(c, 1.); float d = -v.z;
-        v.xy += span;
-        vUv = vec2(position.x * .5 * look.y + .5, position.y + .5);
-        vWay = v.xyz * mat3(viewMatrix); vLit = cloudLight(c);
-        vA = vec4(look.x * ends * smoothstep(18., 90., d - at.w * .3), at.w * .20, flows, 0.);
-        gl_Position = projectionMatrix * v;
-      }`,
-    fragmentShader: /* glsl */`varying vec2 vUv; varying vec4 vA; varying vec3 vWay; varying float vLit; uniform sampler2D map, land; ${AIR_GLSL}
-      void main() {
-        vec4 c = texture2D(map, vUv); vec3 dir = normalize(vWay), at = cameraPosition + vWay;
-        float a = c.a * vA.x;
-        if (vA.z > 0.) a *= smoothstep(0., vA.y, at.y - texture2D(land, at.xz / vec2(${LAND_X}., ${LAND_Z}.) + .5).r);
-        // Sun catches the upper side of a bank and glows through it when it stands ahead.
-        float ahead = max(dot(dir, airSun), 0.);
-        vec3 k = mix(c.rgb * vec3(.86, .89, .92), hazeColor(dir), .5) + vec3(.13, .105, .06) * vLit * (vUv.y * .7 + ahead * ahead * .8);
-        gl_FragColor = vec4(k, a);
-        #include <colorspace_fragment>
-      }`,
-  }));
+        } else c.z += sin(airTime * .012 + at.x) * 30.;`));
   banks.name = 'cocora-cloud-banks';
   banks.frustumCulled = false;
   banks.renderOrder = 5;

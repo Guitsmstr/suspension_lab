@@ -1,46 +1,39 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addAir } from './air';
+import { rng } from './random';
 import { lattice } from './route';
 import { cocoraTexture } from './textures';
-
-/** Deterministic mulberry32 so placement is identical across visits. */
-export function rng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * Light through and between leaves, for Lambert foliage: flat sky light
  * instead of the environment map, and sun that shines through a leaf seen
  * against it. `directLight` still holds the shadowed sun after the loop.
+ * `through` is the share that does, or the shader's name for it.
  */
-export function leafLight(s: Parameters<THREE.Material['onBeforeCompile']>[0], through: number): void {
+export function leafLight(s: Parameters<THREE.Material['onBeforeCompile']>[0], through: number | string): void {
   s.fragmentShader = s.fragmentShader
     .replace('#include <common>', '#include <common>\nuniform vec3 airSky, airBounce;')
     .replace('#include <lights_fragment_maps>', /* glsl */`
       irradiance += mix(airBounce, airSky, .5 + .5 * dot(geometryNormal, viewMatrix[1].xyz));
       float facing = max(dot(-geometryViewDir, directLight.direction), 0.);
-      reflectedLight.directDiffuse += diffuseColor.rgb * directLight.color * vCloud * ${through.toFixed(2)}
+      reflectedLight.directDiffuse += diffuseColor.rgb * directLight.color * vCloud * ${typeof through === 'string' ? through : through.toFixed(2)}
         * (.085 + vec3(1.15, 1.1, .5) * (.10 * max(0., -dot(geometryNormal, directLight.direction)) + .42 * facing * facing * facing * facing));`);
 }
 
+/** What is left of the colour `c` of a leaf where petals take its place: its light and shade. */
+export const PETALS = 'vec3(.07 + 3.1 * dot(c, vec3(.30, .55, .15)))';
+
 /** Alpha-tested foliage that sways and lets some light through. */
-export function foliage(map: 'frond' | 'leaves', sway: number): THREE.MeshLambertMaterial {
-  const m = new THREE.MeshLambertMaterial({ map: cocoraTexture(map, true, false), side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true, vertexColors: true });
-  const relief = map === 'leaves' ? cocoraTexture('leaves_n', false, false) : null;
+export function foliage(map: 'frond' | 'leaves' | 'petals', sway: number): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ map: cocoraTexture(map === 'petals' ? 'leaves' : map, true, false), side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true, vertexColors: true });
+  const relief = map !== 'frond' ? cocoraTexture('leaves_n', false, false) : null;
   m.onBeforeCompile = (s) => {
     addAir(s);
     leafLight(s, 1);
     s.uniforms.leafRelief = { value: relief };
     s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', /* glsl */`#include <begin_vertex>
-        vec2 root = instanceMatrix[3].xz;
+        vec2 root = instanceMatrix[3].xz + modelMatrix[3].xz;
         float ph = root.x * .3 + root.y * .2, blow = .35 + 1.1 * gustAt(root), limb = min(1., length(position.xz) * .4);
         transformed += (vec3(sin(airTime * 1.3 + ph + position.y), .5 * sin(airTime * 2.1 + ph + position.x * 2.), cos(airTime * 1.1 + ph))
           + .45 * sin(airTime * 6. + ph + position.zxy * 5.)) * ${sway.toFixed(3)} * limb * blow;`);
@@ -48,11 +41,12 @@ export function foliage(map: 'frond' | 'leaves', sway: number): THREE.MeshLamber
       .replace('#include <common>', '#include <common>\nuniform sampler2D leafRelief;')
       // Keep the coverage of thin leaves when mips average their alpha.
       .replace('#include <map_fragment>', `#include <map_fragment>
+        ${map === 'petals' ? `vec3 c = diffuseColor.rgb; diffuseColor.rgb = ${PETALS};` : ''}
         vec2 tx = fwidth(vMapUv) * vec2(textureSize(map, 0)); diffuseColor.a *= 1. + .28 * max(0., log2(max(tx.x, tx.y)));
         // A card turned edge-on would show as a blade: let it dissolve.
         diffuseColor.a *= smoothstep(.06, .34, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))));`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        diffuseColor.rgb *= ${map === 'leaves' ? 'vec3(2.05, 1.82, 1.62)' : 'vec3(.86, .92, .86)'};`)
+        diffuseColor.rgb *= ${{ leaves: 'vec3(2.05, 1.82, 1.62)', frond: 'vec3(.86, .92, .86)', petals: '1.' }[map]};`)
       .replace('#include <normal_fragment_begin>', /* glsl */`
         vec3 normal = normalize(vNormal), nonPerturbedNormal = normal;
         ${relief ? `vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition); vec2 ux = dFdx(vMapUv), uy = dFdy(vMapUv);
@@ -171,28 +165,56 @@ export function treeGeometry(seed: number, sprigs: number, shape: Shape): { leaf
 export const FAR_WOOD_GLSL = /* glsl */`
 vec3 farWood(float d) { return mix(vec3(1.), vec3(.50, .57, .58), smoothstep(180., 900., d)); }`;
 
+/** A standing card, one unit wide and high. */
+export function cardGeometry(): THREE.InstancedBufferGeometry {
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([-.5, 0, 0, .5, 0, 0, .5, 1, 0, -.5, 1, 0], 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  return geo;
+}
+
+/** How a card finds its place: declarations, and statements that set `at` and `look`. */
+export interface CardSource {
+  readonly key: string;
+  readonly head: string;
+  readonly fetch: string;
+  /** Vertex stage: statements that may change `vTint`. */
+  readonly tone?: string;
+  readonly uniforms: Record<string, THREE.IUniform>;
+}
+const PLAIN_CARDS: CardSource = { key: '', head: 'attribute vec4 at; attribute vec3 look;', fetch: '', uniforms: {} };
+
 /**
  * Trees beyond the 3D ones: photographic billboards that turn with the eye
  * around their own trunk, lit through their baked normals.
  * `at` is x, y, z, width; `look` is atlas cell, tint, mirror.
  */
 export function buildBillboards(at: Float32Array, look: Float32Array): THREE.Mesh {
-  const geo = new THREE.InstancedBufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute([-.5, 0, 0, .5, 0, 0, .5, 1, 0, -.5, 1, 0], 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
-  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  const geo = cardGeometry();
   geo.setAttribute('at', new THREE.InstancedBufferAttribute(at, 4));
   geo.setAttribute('look', new THREE.InstancedBufferAttribute(look, 3));
   geo.instanceCount = at.length / 4;
+  const mesh = new THREE.Mesh(geo, billboardMaterial());
+  mesh.name = 'cocora-forest';
+  // After the hills that hide most of it.
+  mesh.renderOrder = 1;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+export function billboardMaterial(source: CardSource = PLAIN_CARDS): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial();
   material.onBeforeCompile = (s) => {
     addAir(s);
     leafLight(s, 0.45);
+    Object.assign(s.uniforms, source.uniforms);
     s.uniforms.treesC = { value: cocoraTexture('trees_c', true, false) };
     s.uniforms.treesN = { value: cocoraTexture('trees_n', false, false) };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 at; attribute vec3 look; varying vec2 vCard; varying vec3 vTint, vRight, vFace;' + FAR_WOOD_GLSL)
+      .replace('#include <common>', `#include <common>\n${source.head} varying vec2 vCard; varying vec3 vTint, vRight, vFace;${FAR_WOOD_GLSL}`)
       .replace('#include <begin_vertex>', /* glsl */`
+        ${source.fetch}
         vec2 eye = normalize(cameraPosition.xz - at.xz);
         bool grove = look.x < 2.;
         vRight = vec3(eye.y, 0., -eye.x) * look.z; vFace = vec3(eye.x, 0., eye.y);
@@ -200,7 +222,8 @@ export function buildBillboards(at: Float32Array, look: Float32Array): THREE.Mes
         transformed.xz += vec2(${'-.78, .62'}) * position.y * at.w * .012 * (gustAt(at.xz) + .4 * sin(airTime * 1.7 + at.x));
         vec2 cell = vec2(position.x * look.z + .5, position.y);
         vCard = grove ? vec2((look.x + cell.x) * .5, .5 + cell.y * .5) : vec2((look.x - 2. + cell.x) * .25, cell.y * .5);
-        vTint = mix(vec3(.88, 1.04, 1.04), vec3(1.92, 2.02, 1.44), look.y) * farWood(distance(cameraPosition, at.xyz));`);
+        vTint = mix(vec3(.88, 1.04, 1.04), vec3(1.92, 2.02, 1.44), look.y) * farWood(distance(cameraPosition, at.xyz));
+        ${source.tone ?? ''}`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vCard; varying vec3 vTint, vRight, vFace; uniform sampler2D treesC, treesN;')
       .replace('#include <map_fragment>', /* glsl */`
@@ -212,11 +235,6 @@ export function buildBillboards(at: Float32Array, look: Float32Array): THREE.Mes
         vec3 b = texture2D(treesN, vCard).xyz * 2. - 1.;
         vec3 normal = normalize((viewMatrix * vec4(vRight * b.x + vec3(0., b.y + .15, 0.) + vFace * b.z, 0.)).xyz), nonPerturbedNormal = normal;`);
   };
-  material.customProgramCacheKey = () => 'cocora-billboards';
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.name = 'cocora-forest';
-  // After the hills that hide most of it.
-  mesh.renderOrder = 1;
-  mesh.frustumCulled = false;
-  return mesh;
+  material.customProgramCacheKey = () => `cocora-billboards${source.key}`;
+  return material;
 }

@@ -23,6 +23,9 @@ const KWID_WHEELS_URL = '/assets/cars/kwid_wheels.glb';
  * (origin on the axle centre, hub line). */
 const JIMNY_BODY_URL = '/assets/cars/jimny_body.glb';
 const JIMNY_WHEELS_URL = '/assets/cars/jimny_wheels.glb';
+/** Prado fitted shell (E2-S19, `scripts/prado_export.py`). */
+const PRADO_BODY_URL = '/assets/cars/prado_body.glb';
+const PRADO_WHEELS_URL = '/assets/cars/prado_wheels.glb';
 
 async function loadBodyFrom(url: string): Promise<THREE.Group | null> {
   let root: THREE.Group;
@@ -293,15 +296,22 @@ export interface FittedAxlePart {
   obj: THREE.Group;
 }
 
-/** A fitted shell: body, wheels hung on the hubs and optional rigid axles. */
+/** Brake caliper of a fitted shell (`Caliper_*`), game frame, origin on the hub. */
+export interface FittedCaliperPart {
+  name: string;
+  obj: THREE.Group;
+}
+
+/** A fitted shell: body, wheels hung on the hubs, optional rigid axles and calipers. */
 export interface FittedShell {
   body: THREE.Group;
   wheels: KwidWheelPart[];
   axles: FittedAxlePart[];
+  calipers: FittedCaliperPart[];
 }
 
 /**
- * Axle part: clones its meshes and rotates them into the game frame about the
+ * Part with its origin on the axle or hub: clones its meshes and rotates them into the game frame about the
  * node origin (the axle centre). Unscaled: the axle is modelled in metres on
  * the physical hub line, so it keeps its housing drop and lateral offset.
  */
@@ -367,6 +377,7 @@ export async function loadFittedShell(
   body.position.set(-(bb.min.x + bb.max.x) / 2, 0, 0);
 
   const wheels: KwidWheelPart[] = [];
+  const calipers: FittedCaliperPart[] = [];
   const rot = new THREE.Matrix4().makeRotationY(-Math.PI / 2);
   /** Flanco al 50 %: cuánto se comprime el perfil hacia la banda. */
   const PROFILE_KEEP = 1.0; // modeled at the true 70 % profile (R30/R31)
@@ -398,6 +409,9 @@ export async function loadFittedShell(
       : null;
     if (!tire) return null;
     wheels.push({ name: `Wheel_${suffix}`, tire, rim });
+    const caliperNode = wheelsRoot.getObjectByName(`Caliper_${suffix}`);
+    const caliper = caliperNode ? dressAxlePart(caliperNode, rot) : null;
+    if (caliper) calipers.push({ name: `Caliper_${suffix}`, obj: caliper });
   }
   // Rigid axles (Jimny): rotated into the game frame around their own origin
   // (the axle centre on the hub line), never re-centred on their box.
@@ -415,7 +429,7 @@ export async function loadFittedShell(
       mesh.receiveShadow = true;
     }
   });
-  return { body, wheels, axles };
+  return { body, wheels, axles, calipers };
 }
 
 /**
@@ -430,6 +444,11 @@ export function loadKwidShell(wheelRadius: number): Promise<FittedShell | null> 
 /** Jimny fitted shell (E2-S8 T10, design §9.4): body, wheels and rigid axles. */
 export function loadJimnyShell(wheelRadius: number): Promise<FittedShell | null> {
   return loadFittedShell(JIMNY_BODY_URL, JIMNY_WHEELS_URL, wheelRadius);
+}
+
+/** Prado fitted shell (E2-S19): body, wheels, calipers and the rear axle. */
+export function loadPradoShell(wheelRadius: number): Promise<FittedShell | null> {
+  return loadFittedShell(PRADO_BODY_URL, PRADO_WHEELS_URL, wheelRadius);
 }
 
 /** Cáscara procedural de respaldo (misma geometría lowpoly hecha a mano). */

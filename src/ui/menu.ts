@@ -6,6 +6,8 @@
 import { CARS, CAR_ORDER, type CarId } from '../vehicle/cars';
 import { TRACKS, TRACK_ORDER, RING_TRACK_ID, trackLength, type TrackId } from '../world/track';
 import type { CameraMode } from '../render/cameraRig';
+import { PASEO_TRACK_ID } from '../world/drive/card';
+import { onboardLabel } from './onboardView';
 
 export interface MenuActions {
   onSelectCar: (id: CarId) => void;
@@ -54,7 +56,8 @@ export class Menu {
       if (!host) continue;
       for (const id of TRACK_ORDER) {
         const def = TRACKS[id];
-        if (def.surface !== surface) continue;
+        // The Paseo is a PC drive: phones do not offer it.
+        if (def.surface !== surface || id === PASEO_TRACK_ID) continue;
         const card = document.createElement('button');
         card.className = 'menu-card';
         card.dataset.track = id;
@@ -145,5 +148,7 @@ export class Menu {
     for (const [id, el] of this.carCards) el.classList.toggle('selected', id === car);
     for (const [id, el] of this.trackCards) el.classList.toggle('selected', id === track);
     for (const [mode, el] of this.camBtns) el.classList.toggle('selected', mode === camera);
+    const onboard = this.camBtns.get('hood')?.querySelector('.menu-card-title');
+    if (onboard) onboard.textContent = onboardLabel(car);
   }
 }

@@ -11,8 +11,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { RenderCornerState, Vehicle } from '../vehicle/vehicle';
 import { CARS, type BoxyFallbackDimensions, type CarId, type CarSpec, type WheelStyle } from '../vehicle/cars';
-import { loadJimnyShell, loadKwidProceduralBody, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
-import type { FittedAxlePart, KwidWheelNode, KwidWheelPart } from './sportBody';
+import { loadJimnyShell, loadPradoShell, loadKwidProceduralBody, loadKwidShell, loadSportBody, loadTeslaBody } from './sportBody';
+import type { FittedAxlePart, FittedCaliperPart, KwidWheelNode, KwidWheelPart } from './sportBody';
 
 const DARK_TRIM = 0x12161c;
 const RUBBER = 0x14171b;
@@ -38,11 +38,12 @@ export const REGISTRY = {
   loadKwidShell,
   loadKwidProceduralBody,
   loadJimnyShell,
+  loadPradoShell,
 } as const;
 export type ShellLoaderName = keyof typeof REGISTRY;
 type RawShellLoader = 'loadTeslaBody';
 type BodyShellLoader = 'loadSportBody' | 'loadKwidProceduralBody';
-type FittedShellLoader = 'loadKwidShell' | 'loadJimnyShell';
+type FittedShellLoader = 'loadKwidShell' | 'loadJimnyShell' | 'loadPradoShell';
 
 /** Colour of the `Roof` material when `visual.blackRoof` (the shell's `Black`, #1C1D1E). */
 const BLACK_ROOF = 0x1c1d1e;
@@ -55,7 +56,7 @@ const BLACK_ROOF = 0x1c1d1e;
  */
 function attachFitted(
   visual: CarVisual,
-  loaded: { body: THREE.Group; wheels: KwidWheelPart[]; axles?: FittedAxlePart[] },
+  loaded: { body: THREE.Group; wheels: KwidWheelPart[]; axles?: FittedAxlePart[]; calipers?: FittedCaliperPart[] },
   spec: CarSpec,
 ): void {
   loaded.body.position.z += spec.visual.bodyShiftZ;
@@ -69,7 +70,7 @@ function attachFitted(
       }
     });
   }
-  visual.attachFittedShell(loaded.body, loaded.wheels, loaded.axles ?? []);
+  visual.attachFittedShell(loaded.body, loaded.wheels, loaded.axles ?? [], loaded.calipers ?? []);
 }
 
 /**
@@ -313,7 +314,7 @@ ${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_
 
     this.group.add(this.bodyGroup);
     if (spec.visual.bodyBuilder === 'offroad') this.buildOffroadBody();
-    else if (spec.visual.bodyBuilder === 'jimny') this.buildJimnyBody(spec, spec.visual.fallback);
+    else if (spec.visual.bodyBuilder === 'boxy') this.buildBoxyBody(spec, spec.visual.fallback);
     else this.buildBody();
     for (let i = 0; i < 4; i++) this.wheels.push(this.buildCorner(i));
     this.axleVisuals[0] = spec.suspension.rigid.front ? this.buildAxleVisual(spec.suspension.rigid.front, true) : null;
@@ -481,9 +482,14 @@ ${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_
    * hub) hangs from its corner's `spin`, so it steers and spins with the real
    * physics. The procedural dressing and caliper are hidden; the procedural
    * suspension is already hidden (`SHOW_SUSPENSION`). `Axle_F` / `Axle_R`
-   * (Jimny) replace the procedural axle tubes, posed per frame in `update`.
+   * (Jimny, Prado) replace the procedural axle tubes, posed per frame in `update`.
    */
-  attachFittedShell(body: THREE.Group, wheels: KwidWheelPart[], axles: FittedAxlePart[] = []): void {
+  attachFittedShell(
+    body: THREE.Group,
+    wheels: KwidWheelPart[],
+    axles: FittedAxlePart[] = [],
+    calipers: FittedCaliperPart[] = [],
+  ): void {
     this.attachSportBody(body);
     this.attachBrakeHardware(body);
     for (const w of wheels) {
@@ -508,6 +514,13 @@ ${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_
         w.rim.position.set(0, 0, 0);
         w.rim.quaternion.identity();
         corner.spin.add(w.rim);
+      }
+      // A shell with calipers models its own brakes: they steer but do not spin.
+      const caliper = calipers.find((c) => c.name === `Caliper_${suffix}`);
+      if (caliper) {
+        this.addContour(caliper.obj);
+        corner.pivot.add(caliper.obj);
+        continue;
       }
       // Disco de freno oscuro tras los radios: da contraste (si no, por
       // los huecos se ve el paso pálido y el rin parece macizo). Va al
@@ -1026,7 +1039,7 @@ ${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_
    * flares and bumpers, and the side-hinged rear door carrying the spare with
    * a half cover. Cold path only.
    */
-  private buildJimnyBody(spec: CarSpec, dims: BoxyFallbackDimensions): void {
+  private buildBoxyBody(spec: CarSpec, dims: BoxyFallbackDimensions): void {
     const paint = this.paintMat;
     const black = new THREE.MeshStandardMaterial({ color: 0x1c1d1e, metalness: 0.05, roughness: 0.62 });
     const slotMat = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.9 });

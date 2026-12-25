@@ -5,10 +5,11 @@
 import * as THREE from 'three';
 import { Input } from './input';
 import { ParamStore } from './vehicle/params';
-import { CARS, CAR_ORDER, type CarId } from './vehicle/cars';
+import { CARS, CAR_ORDER, type CarId, type CarSpec } from './vehicle/cars';
+import { CruiseControl } from './vehicle/cruise';
 import { Vehicle, type TransferMode } from './vehicle/vehicle';
 import { Terrain } from './world/terrain';
-import { applyMood, buildEnvironment, followSun, type Mood } from './world/environment';
+import { applyMood, buildEnvironment, followSun } from './world/environment';
 import { buildScenery, type SceneryHandle } from './world/scenery';
 import {
   TRACKS,
@@ -22,18 +23,25 @@ import {
   makeTrackCarve,
   routeKeepOut,
   trackSpawn,
+  type TrackDef,
   type TrackHandle,
   type TrackId,
   type TrackMode,
   type TrackSurface,
 } from './world/track';
 import { RING_BOUND, RingWorld, SwitchableObstacles, SwitchableTerrain } from './world/ring/ringWorld';
-import { CocoraWorld } from './world/cocora/cocoraWorld';
-import { valleyMood } from './world/cocora/light';
 import { COCORA_TRACK_ID, COCORA_VIEW } from './world/cocora/route';
-import { TrialDirector } from './world/cocora/trial';
+import { PASEO_TRACK_ID } from './world/drive/card';
+import type { DriveRun } from './world/drive/driveRun';
+import { CocoraRun, FALL_DEPTH, type TrailHost, type TrailRun } from './world/trailRun';
+import { DriveHud } from './ui/driveHud';
+import { ChapterMenu } from './ui/chapterMenu';
+import { TrackLoading } from './ui/trackLoading';
 import { ringSpawn } from './world/ring/ringDef';
 import { CarVisual } from './render/carMesh';
+import { CarCabin } from './render/carCabin';
+import type { Reflect } from './render/cabinMirrors';
+import { DIRECT } from './render/layers';
 import { CameraRig, type CameraMode } from './render/cameraRig';
 import { Minimap } from './render/minimap';
 import { RaceDirector } from './world/race';
@@ -45,10 +53,13 @@ import { DesktopHud } from './ui/desktopHud';
 import { DRAWER_PX, TuneDrawer } from './ui/tuneDrawer';
 import { StartScreen } from './ui/startScreen';
 import { PauseMenu, SettingsScreen, type SettingsTab } from './ui/pauseScreens';
+import { hasCabin } from './ui/onboardView';
 import { ScreenFlow, type ScreenId } from './ui/screens';
 import { SettingsStore, browserStorage } from './ui/settings';
 import { Loader, installErrorReporter } from './ui/loader';
 import { GameAudio, buildSynthChain, synthFrameInto, type SynthFrame } from './audio/gameAudio';
+
+const KM = new Intl.NumberFormat('es', { maximumFractionDigits: 1 });
 
 /** Paso de física fijo (s): suficientemente pequeño para la rigidez de los neumáticos. */
 const PHYSICS_DT = 1 / 300;
@@ -65,7 +76,7 @@ const LOW_DPR = 1;
 const SETTLE_STEPS = 300;
 const PARKED_DRIVE = { throttle: 0, brake: 0, steer: 0, handbrake: true } as const;
 const COUNTDOWN_DRIVE = { throttle: 0, brake: 0, steer: 0, handbrake: false } as const;
-type WorldId = 'small' | 'ring' | 'cocora';
+type WorldId = 'small' | 'ring' | 'cocora' | 'paseo';
 
 /** Estado expuesto para pruebas automáticas y depuración (ver scripts/launch-check.mjs). */
 export interface SimDebug {
@@ -73,9 +84,12 @@ export interface SimDebug {
   carVisual: CarVisual;
   camera: THREE.PerspectiveCamera;
   input: Input;
+  cruise: CruiseControl;
   params: ParamStore;
   settings: SettingsStore;
   cameraRig: CameraRig;
+  /** Cabin of the selected car once loaded, or null. */
+  cabin: () => CarCabin | null;
   minimap: Minimap;
   scenery: SceneryHandle;
   ring: RingWorld;
@@ -90,12 +104,16 @@ export interface SimDebug {
   world: () => {
     mode: WorldId; visible: WorldId[]; bound: number; dpr: number; shadows: boolean; fog: number; fogColor: number;
     drawCalls: number; contours: boolean;
-    trailEffects: ReturnType<CocoraWorld['effectsSnapshot']> | null;
+    trailEffects: ReturnType<CocoraRun['world']['effectsSnapshot']> | null;
     mudMaterial: ReturnType<CarVisual['trailMudSnapshot']>;
     trailScenery: { reduced: boolean; instances: number; blades: number } | null;
     smallMesh: number; trailGroup: number | null; trailMeshes: number; trailMarkers: number; trailSampler: boolean; trailQueries: number;
     trial: { cleared: number; clean: number; stuck: number; resets: number; points: number } | null;
   };
+  /** Cold snapshot of the Paseo, null while it is not the open world. */
+  drive: () => { s: number; driven: number; left: number; busy: boolean; chapter: string; solids: number; geometries: number; textures: number } | null;
+  /** Trail of the Paseo at metre `s`, for checks that carry the car along it. */
+  drivePoint: (s: number) => { x: number; y: number; z: number; yaw: number } | null;
   /**
    * Cold touch-controls snapshot for E2E only (`page.evaluate`), same shape
    * as `tracks()`: registered `els` keys plus sensor/tilt gating state.
@@ -216,6 +234,7 @@ async function boot(): Promise<void> {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 1200);
     camera.position.set(0, 3, -8);
+    camera.layers.enable(DIRECT);
 
     // ---------------- Mundo ----------------
     loader.setProgress(0.2, 'Generando terreno');
@@ -274,8 +293,13 @@ async function boot(): Promise<void> {
     // a cada tick del slider.
     let activeWorld: WorldId = 'small';
     let activeBound = TRACK_BOUND;
-    let cocora: CocoraWorld | null = null;
-    let cocoraMood: Mood | null = null;
+    /** The Cocora trial is kept once built; the Paseo is built on each visit and freed on leaving. */
+    let cocoraRun: CocoraRun | null = null;
+    let driveRun: DriveRun | null = null;
+    /** The run of the open world, or null on the road circuits. */
+    let trail: TrailRun | null = null;
+    /** Track whose world is still on the way; the simulation waits for it. */
+    let loading: TrackId | null = null;
     let trackGen = 0;
     let touchDrive = false;
     let roadTimer = 0;
@@ -317,9 +341,9 @@ async function boot(): Promise<void> {
      * their automatic reduced level in Cocora.
      */
     const reducedGraphics = (): boolean =>
-      touchDrive ? activeWorld === 'cocora' : settings.get('graphics') === 'low';
+      touchDrive ? trail !== null : settings.get('graphics') === 'low';
     const setPixelRatio = (): void => {
-      const cap = !reducedGraphics() ? (activeWorld === 'cocora' ? COCORA_VIEW.desktopDpr : 2) : touchDrive ? COCORA_VIEW.mobileDpr : LOW_DPR;
+      const cap = !reducedGraphics() ? (trail ? COCORA_VIEW.desktopDpr : 2) : touchDrive ? COCORA_VIEW.mobileDpr : LOW_DPR;
       const ratio = Math.min(window.devicePixelRatio, cap);
       if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     };
@@ -348,13 +372,17 @@ async function boot(): Promise<void> {
 
     let car = await CarVisual.create(carId);
     let carMounted = true;
+    /** Only while a car that has one is selected (E2-S18). */
+    let cabin: CarCabin | null = null;
     scene.add(car.group);
 
     // Crono y reglas: vive del eje del circuito activo.
     const race = new RaceDirector();
     if (desktop) race.lapText = (closed) => `Vuelta ${closed + 1}`;
-    const trial = new TrialDirector();
     const trialHud = new TrialHud();
+    const driveHud = new DriveHud();
+    const trackLoading = new TrackLoading();
+    const lapHud = document.getElementById('lap-hud')!;
 
     // ---------------- Entrada y UI ----------------
     loader.setProgress(0.82, 'Preparando panel de control');
@@ -372,7 +400,13 @@ async function boot(): Promise<void> {
     /** Phone pause button; on PC `flow` decides. */
     let touchPaused = false;
     let held = false;
-    const isPaused = (): boolean => held || (desktop ? flow.stopped : touchPaused);
+    const isPaused = (): boolean =>
+      held || loading !== null || trail?.busy === true || (desktop ? flow.stopped : touchPaused);
+    /** Pedals that choose a speed (E2-S22); the `E` key switches them. */
+    const cruise = new CruiseControl();
+    const ahead = new THREE.Vector3();
+    const forwardSpeed = (): number => vehicle.velocity.dot(ahead.set(0, 0, 1).applyQuaternion(vehicle.quaternion));
+
     const togglePause = (): void => {
       if (desktop) {
         if (flow.current === 'pause') flow.drive();
@@ -402,12 +436,15 @@ async function boot(): Promise<void> {
       if (countdownEl) countdownEl.hidden = true;
     };
     const manualReset = (): void => {
-      vehicle.reset();
-      if (activeWorld === 'cocora') {
-        cocora!.effects.clear(false);
-        trial.respawn(vehicle.position.x, vehicle.position.z, true);
-        cameraRig.snapAtNextFrame();
-      } else race.reset();
+      cruise.off();
+      cameraRig.head.centre(true);
+      if (trail) {
+        trail.restart();
+        if (!trail.countdown) return clearCountdown();
+      } else {
+        vehicle.reset();
+        race.reset();
+      }
       countdown.active = true;
       countdown.t = 0;
       audio.countdownBeep(0);
@@ -427,21 +464,25 @@ async function boot(): Promise<void> {
       onCar: () => cycleCar(),
       onMenu: () => {
         menu.show();
-        menu.refresh(carId, trackId, cameraRig.mode);
+        refreshMenu();
       },
       onCollapse: () => panel.toggleCollapsed(),
       onSound: () => {
         panel.setSoundLabel(!audio.toggleMuted());
       },
     });
-    panel.setCameraLabel(cameraRig.modeLabel);
+    const showCameraLabel = (): void => {
+      const seat = hasCabin(carId);
+      panel.setCameraLabel(cameraRig.modeLabel(seat));
+      desktop?.setSeated(seat && cameraRig.mode === 'hood');
+    };
+    showCameraLabel();
     panel.syncFromStore();
     if (desktop) panel.telemetryVisible = false;
 
     // ---------------- Transfer case (E2-S8 R15–R19, design §8.2) ----------------
     // Cold paths only (key, touch chip, panel selector). The physics never reads
     // `P.transferMode`: every change goes through `Vehicle.requestTransfer`.
-    const TRANSFER_LABELS = ['2H', '4H', '4L'] as const;
     const NOTICE_TRANSFER_4WD = 'Reduce a menos de 100 km/h para cambiar la tracción';
     const NOTICE_TRANSFER_LOW = 'Detén el vehículo para engranar o soltar la reductora (4L)';
     /** Touch controls, assigned once they are built (after the first `applyCar`). */
@@ -455,7 +496,7 @@ async function boot(): Promise<void> {
       params.set('transferMode', mode);
       transferEcho = false;
       panel.syncFromStore();
-      touchControls?.setTransferLabel(TRANSFER_LABELS[mode]);
+      touchControls?.setTransferLabel(vehicle.transfer?.labels[mode] ?? '');
     };
     /** Requests a mode; a refusal shows the R15/R16 notice and leaves the mode. */
     const requestTransferMode = (mode: TransferMode): void => {
@@ -464,7 +505,7 @@ async function boot(): Promise<void> {
       else if (res === 'refused-speed-low') panel.showNotice(NOTICE_TRANSFER_LOW);
       syncTransfer();
     };
-    /** `L` key and touch chip: 2H → 4H → 4L → 2H; no effect without a transfer case (R17). */
+    /** `L` key and touch chip: next transfer mode (2H → 4H → 4L, Prado 4H → locked → 4L); no effect without a transfer case (R17). */
     const cycleTransfer = (): void => {
       if (vehicle.transfer === null) return;
       requestTransferMode(((vehicle.transferMode + 1) % 3) as TransferMode);
@@ -483,30 +524,49 @@ async function boot(): Promise<void> {
     const trackBadge = document.getElementById('track-badge');
     const carBadge = document.getElementById('car-badge');
 
+    /** Behind the start screen time stands still: let the car sit on its springs. */
+    const settle = (): void => {
+      if (desktop && flow.stopped) for (let i = 0; i < SETTLE_STEPS; i++) vehicle.step(PHYSICS_DT, PARKED_DRIVE);
+    };
+    const trailHost: TrailHost = {
+      vehicle,
+      camera,
+      park: (x, z, yaw) => {
+        vehicle.setSpawn(x, z, yaw);
+        settle();
+      },
+      snapCamera: () => cameraRig.snapAtNextFrame(),
+    };
+
     /** Reaparece el coche en la salida del circuito activo (cada mundo, la suya). */
-    const spawnOnTrack = (): void => {
-      if (trackId === COCORA_TRACK_ID) {
-        const s = cocora!.spawn;
-        vehicle.setSpawn(s.x, s.z, s.yaw);
-        trial.start(s.x, s.z);
-      } else if (trackId === RING_TRACK_ID) {
+    const spawnOnTrack = (chapter = 0): void => {
+      cruise.off();
+      if (loading !== null) return;
+      if (trail) {
+        trail.start(chapter);
+        return;
+      }
+      if (trackId === RING_TRACK_ID) {
         const s = ringSpawn();
         vehicle.setSpawn(s.x, s.z, s.yaw);
         ring.ensureAround(s.x, s.z);
       } else {
-        const s = trackSpawn(TRACKS[trackId]);
+        const s = trackSpawn(TRACKS[trackId as TrackDef['id'] & TrackId]);
         vehicle.setSpawn(s.x, s.z, s.yaw);
       }
-      // Behind the start screen time stands still: let the car sit on its springs.
-      if (desktop && flow.stopped) for (let i = 0; i < SETTLE_STEPS; i++) vehicle.step(PHYSICS_DT, PARKED_DRIVE);
+      settle();
     };
 
     /** Cold: applies the visual level to the live scene without touching the run. */
     const applyGraphics = (): void => {
       const reduced = reducedGraphics();
-      if (!touchDrive) cocora?.setReduced(reduced);
+      if (!touchDrive) {
+        cocoraRun?.world.setReduced(reduced);
+        driveRun?.world.setReduced(reduced);
+      }
       renderer.shadowMap.enabled = env.sun.castShadow = !reduced;
       car.setContoursVisible(!reduced);
+      if (cabin) cabin.mirrors.live = !reduced;
       setPixelRatio();
     };
     settings.onChange((key) => {
@@ -531,41 +591,56 @@ async function boot(): Promise<void> {
       syncTransfer();
     };
 
-    const applyTrack = (id: TrackId, teleport = true): void => {
-      const wasTrail = activeWorld === 'cocora';
+    const refreshMenu = (): void => {
+      if (menu instanceof StartScreen) menu.refresh(carId, trackId, settings.get('chapter'), loading !== null);
+      else menu.refresh(carId, trackId, cameraRig.mode);
+    };
+
+    /** Publishes the world of `id`, which must be built already. */
+    const showTrack = (id: TrackId, teleport: boolean): void => {
+      const before = trail;
       const isRing = id === RING_TRACK_ID;
-      const isTrail = id === COCORA_TRACK_ID;
-      if (isTrail && !cocora) {
-        activeWorld = 'cocora';
-        cocora = new CocoraWorld(reducedGraphics());
-        cocoraMood = valleyMood(renderer);
-        scene.add(cocora.group);
+      if (id === COCORA_TRACK_ID && !cocoraRun) {
+        // Phones always take the reduced level in the valley.
+        cocoraRun = new CocoraRun(trailHost, renderer, touchDrive || reducedGraphics(), trialHud);
+        scene.add(cocoraRun.world.group);
       }
-      const trail = isTrail ? cocora : null;
-      const small = !isRing && !isTrail;
+      const next = id === COCORA_TRACK_ID ? cocoraRun : id === PASEO_TRACK_ID ? driveRun : null;
+      const small = !isRing && !next;
+      trail = next;
+      loading = null;
+      trackLoading.hide();
       trackGen++;
       trackId = id;
       settings.set('track', id);
-      activeWorld = small ? 'small' : isRing ? 'ring' : 'cocora';
-      activeBound = trail?.bounds ?? (isRing ? RING_BOUND : TRACK_BOUND);
+      activeWorld = small ? 'small' : isRing ? 'ring' : next === driveRun ? 'paseo' : 'cocora';
+      activeBound = next?.world.bounds ?? (isRing ? RING_BOUND : TRACK_BOUND);
       // Publish both delegates, visibility, and quality before the spawn reads ground.
       worldTerrain.useRing = worldObstacles.useRing = isRing;
-      worldTerrain.selectCocora(trail?.terrain ?? null);
-      worldObstacles.cocora = trail?.obstacles;
-      if (cocora && (wasTrail || isTrail)) {
-        cocora.clearVisit();
-        cocora.group.visible = isTrail;
-        if (carMounted) car.bindTrailMud(trail?.effects.dirt ?? null);
+      worldTerrain.selectCocora(next?.world.terrain ?? null);
+      worldObstacles.cocora = next?.world.obstacles;
+      if (before || next) {
+        before?.world.clearVisit();
+        next?.world.clearVisit();
+        if (before) before.world.group.visible = false;
+        if (next) next.world.group.visible = true;
+        if (carMounted) car.bindTrailMud(next?.world.effects.dirt ?? null);
+      }
+      if (before && before === driveRun && next !== driveRun) {
+        scene.remove(driveRun.world.group);
+        driveRun.dispose();
+        driveRun = null;
       }
       ring.group.visible = isRing;
       terrainMesh.visible = scenery.group.visible = boundary.group.visible = small;
       for (const [mode, handle] of tracks) handle.group.visible = small && mode === id;
-      camera.far = isTrail ? COCORA_VIEW.far : isRing ? 6000 : 1200;
+      // The Paseo is seen out to the skyline of its own mountains.
+      camera.far = next && next === driveRun ? 12000 : next ? COCORA_VIEW.far : isRing ? 6000 : 1200;
       camera.updateProjectionMatrix();
-      fog.density = isTrail ? COCORA_VIEW.fogDensity : isRing ? 0.0006 : 0.0015;
-      if (isTrail) fog.color.setHex(COCORA_VIEW.fogColor);
+      fog.density = next ? COCORA_VIEW.fogDensity : isRing ? 0.0006 : 0.0015;
+      if (next) fog.color.setHex(COCORA_VIEW.fogColor);
       else fog.color.copy(retainedFogColor);
-      applyMood(env, scene, renderer, (isTrail && cocoraMood) || env.base);
+      applyMood(env, scene, renderer, next?.mood ?? env.base);
       applyGraphics();
       const def = TRACKS[id];
       // La Barranquilla va casi lisa por defecto; el usuario puede retocarla
@@ -574,34 +649,101 @@ async function boot(): Promise<void> {
       ring.terrain.setRoughness(params.get('roughness'));
       if (trackBadge) trackBadge.textContent = def.badge;
       panel.setTrackLabel(def.name);
-      trialHud.select(isTrail);
-      audio.setWater(isTrail);
-      if (id === COCORA_TRACK_ID) minimap.setRoute(cocora!.route, TRACKS.cocora.width);
+      trialHud.select(id === COCORA_TRACK_ID);
+      lapHud.hidden = next !== null;
+      if (next) document.getElementById('race-warn')!.hidden = true;
+      driveHud.select(id === PASEO_TRACK_ID);
+      audio.setWater(next?.ears ?? null);
+      audio.setExposure(0);
+      if (next) next.setMinimap(minimap);
       else {
-        race.setTrack(TRACKS[id]);
-        minimap.setTrack(TRACKS[id]);
+        const road = def as TrackDef;
+        race.setTrack(road);
+        minimap.setTrack(road);
       }
       if (teleport) spawnOnTrack();
-      if (isTrail || wasTrail) {
+      if (next || before) {
         clearCountdown();
         cameraRig.snapAtNextFrame();
       }
-      if (isTrail) trialHud.update(trial);
-      menu.refresh(carId, trackId, cameraRig.mode);
+      refreshMenu();
+    };
+
+    /** The Paseo could not be loaded or prepared: says so and stays on a track that works. */
+    const paseoFailed = (error: unknown, fallback: TrackId): void => {
+      console.warn('Paseo del Cocora:', errorMessage(error).message);
+      loading = null;
+      trackId = fallback;
+      showTrack(fallback, true);
+      trackLoading.fail('No se ha podido cargar el Paseo del Cocora. Recarga la página para volver a intentarlo.');
+    };
+
+    /** Fetches and builds the Paseo, then opens it unless another track was chosen meanwhile. */
+    const loadPaseo = async (): Promise<void> => {
+      const previous = trackId === PASEO_TRACK_ID ? 'monaco' : trackId;
+      const gen = ++trackGen;
+      loading = trackId = PASEO_TRACK_ID;
+      settings.set('track', trackId);
+      if (trackBadge) trackBadge.textContent = TRACKS[PASEO_TRACK_ID].badge;
+      trackLoading.wait('Cargando el Paseo del Cocora…');
+      refreshMenu();
+      let run: DriveRun | null = null;
+      try {
+        const { DriveRun } = await import('./world/drive/driveRun');
+        if (gen !== trackGen) return;
+        run = new DriveRun(trailHost, renderer, reducedGraphics(), {
+          hud: driveHud, loading: trackLoading, settings,
+          notice: (text) => panel.showNotice(text),
+          failed: (error) => paseoFailed(error, previous),
+        });
+        await run.prepare();
+      } catch (error) {
+        run?.dispose();
+        if (gen === trackGen) paseoFailed(error, previous);
+        return;
+      }
+      if (gen !== trackGen) return run.dispose();
+      driveRun = run;
+      scene.add(run.world.group);
+      showTrack(PASEO_TRACK_ID, true);
+    };
+
+    const applyTrack = (id: TrackId, teleport = true): Promise<void> => {
+      if (id === PASEO_TRACK_ID && !driveRun) return loading === id ? Promise.resolve() : loadPaseo();
+      // Choosing anything else gives up a world still on the way.
+      trackLoading.hide();
+      showTrack(id, teleport);
+      return Promise.resolve();
     };
     const cycleTrack = (): void => {
-      applyTrack(TRACK_ORDER[(TRACK_ORDER.indexOf(trackId) + 1) % TRACK_ORDER.length]);
+      let next = TRACK_ORDER[(TRACK_ORDER.indexOf(trackId) + 1) % TRACK_ORDER.length];
+      // The Paseo is a PC drive.
+      if (next === PASEO_TRACK_ID && !desktop) next = TRACK_ORDER[0];
+      void applyTrack(next);
     };
 
     // Generación: si se cambia de coche dos veces seguidas antes de que
     // termine la primera carga, la primera promesa queda obsoleta y NO debe
     // montar su visual (si no, el visual fantasma queda en la escena).
     let carGen = 0;
+    const clearCabin = (): void => {
+      cabin?.dispose();
+      cabin = null;
+      cameraRig.seat = null;
+    };
+    const fitCabin = async (visual: CarVisual, spec: CarSpec, gen: number): Promise<void> => {
+      const loaded = await CarCabin.load(visual, spec);
+      await loaded?.warm(renderer, camera, scene);
+      if (gen !== carGen) return loaded?.dispose();
+      cabin = loaded;
+      if (loaded) loaded.mirrors.live = !reducedGraphics();
+      if (loaded) cameraRig.seat = spec.driverEye;
+    };
     const applyCar = (id: CarId): void => {
       void (async (): Promise<void> => {
         const gen = ++carGen;
         const selectedWorld = trackGen;
-        const selectedTrail = activeWorld === 'cocora';
+        const selectedTrail = trail;
         carId = id;
         settings.set('car', id);
         const spec = CARS[carId];
@@ -610,7 +752,7 @@ async function boot(): Promise<void> {
         params.applyPreset(spec.preset);
         panel.syncFromStore();
         panel.setCar(spec);
-        // A car selection starts in 2H (R19): store, selector and chip follow.
+        // A car selection starts in mode 0 (R19): store, selector and chip follow.
         touchControls?.setCapabilities({ transfer: spec.transfer !== null });
         syncTransfer();
         panel.setRideModel(
@@ -621,23 +763,23 @@ async function boot(): Promise<void> {
         );
         panel.setCarLabel(spec.name);
         desktop?.setTransfer(spec.transfer !== null);
-        if (selectedTrail) {
-          cocora!.clearVisit();
-          spawnOnTrack();
+        if (selectedTrail && loading === null) {
+          selectedTrail.carChanged();
           clearCountdown();
-          cameraRig.snapAtNextFrame();
-          trialHud.update(trial);
         }
+        showCameraLabel();
+        clearCabin();
         car.bindTrailMud(null);
         scene.remove(car.group);
         carMounted = false;
         const next = await CarVisual.create(carId);
         if (gen !== carGen) return; // obsoleto: otro cambio lo superó
         car = next;
-        if (activeWorld === 'cocora') car.bindTrailMud(cocora!.effects.dirt);
+        if (trail) car.bindTrailMud(trail.world.effects.dirt);
         car.setContoursVisible(!reducedGraphics());
         scene.add(car.group);
         carMounted = true;
+        if (spec.driverEye) void fitCabin(car, spec, gen);
         // A world switch already spawned the new car; the async visual mount
         // must never reset a run that started while it was loading.
         if (selectedWorld === trackGen && !selectedTrail) {
@@ -645,7 +787,7 @@ async function boot(): Promise<void> {
           spawnOnTrack();
         }
         if (carBadge) carBadge.textContent = spec.badge;
-        menu.refresh(carId, trackId, cameraRig.mode);
+        refreshMenu();
         if (window.__sim) window.__sim.carVisual = car;
       })();
     };
@@ -654,24 +796,26 @@ async function boot(): Promise<void> {
     };
 
     const nextCamera = (): void => {
-      panel.setCameraLabel(cameraRig.nextMode());
+      cameraRig.nextMode();
+      showCameraLabel();
       settings.set('camera', cameraRig.mode);
-      menu.refresh(carId, trackId, cameraRig.mode);
+      refreshMenu();
     };
 
     const applyCamera = (mode: CameraMode): void => {
       while (cameraRig.mode !== mode) cameraRig.nextMode();
       settings.set('camera', mode);
-      panel.setCameraLabel(cameraRig.modeLabel);
-      menu.refresh(carId, trackId, cameraRig.mode);
+      showCameraLabel();
+      refreshMenu();
     };
 
-    /** Starts a clean run from the start line of the selected track (R4). */
-    const startDriving = (): void => {
+    /** Starts a clean run from the start of the selected track (R4), or from a chapter of the Paseo. */
+    const startDriving = (chapter = 0): void => {
+      if (loading !== null) return;
       flow.drive();
       clearCountdown();
-      if (activeWorld === 'cocora') cocora!.clearVisit();
-      spawnOnTrack();
+      trail?.world.clearVisit();
+      spawnOnTrack(chapter);
       race.reset();
       cameraRig.snapAtNextFrame();
       if (settings.get('keyHelp')) desktop?.startKeyHelp();
@@ -687,7 +831,7 @@ async function boot(): Promise<void> {
     if (desktop) {
       menu = new StartScreen({
         onSelectCar: (id) => applyCar(id),
-        onSelectTrack: (id) => applyTrack(id),
+        onSelectTrack: (id) => void applyTrack(id),
         onDrive: startDriving,
         onSettings: () => openSettings('graphics'),
         onControls: () => openSettings('keys'),
@@ -695,7 +839,7 @@ async function boot(): Promise<void> {
     } else {
       const phoneMenu = new Menu({
         onSelectCar: (id) => applyCar(id),
-        onSelectTrack: (id) => applyTrack(id),
+        onSelectTrack: (id) => void applyTrack(id),
         onSelectCamera: (mode) => applyCamera(mode),
         onClose: () => phoneMenu.hide(),
         onVolume: (v) => audio.setVolume(v),
@@ -705,9 +849,11 @@ async function boot(): Promise<void> {
     }
     document.getElementById('menu-fab')?.addEventListener('click', () => {
       menu.show();
-      menu.refresh(carId, trackId, cameraRig.mode);
+      refreshMenu();
     });
-    applyTrack(desktop ? settings.get('track') : trackId, false);
+    // A remembered Paseo loads behind the loading screen.
+    if (desktop && settings.get('track') === PASEO_TRACK_ID) loader.setProgress(0.9, 'Cargando el Paseo del Cocora');
+    await applyTrack(desktop ? settings.get('track') : trackId, false);
     applyCar(carId);
     {
       // applyCar reaparece el coche; se deja sobre la salida del circuito inicial
@@ -721,9 +867,11 @@ async function boot(): Promise<void> {
       carVisual: car,
       camera,
       input,
+      cruise,
       params,
       settings,
       cameraRig,
+      cabin: () => cabin,
       minimap,
       scenery,
       ring,
@@ -738,7 +886,10 @@ async function boot(): Promise<void> {
         if (terrainMesh.visible || scenery.group.visible || boundary.group.visible
           || Array.from(tracks.values()).some((handle) => handle.group.visible)) visible.push('small');
         if (ring.group.visible) visible.push('ring');
+        const cocora = cocoraRun?.world;
         if (cocora?.group.visible) visible.push('cocora');
+        if (driveRun?.world.group.visible) visible.push('paseo');
+        const trial = cocoraRun?.trial;
         let trailNodes = 0;
         cocora?.group.traverse(() => { trailNodes++; });
         return {
@@ -756,11 +907,17 @@ async function boot(): Promise<void> {
           trailMarkers: cocora?.group.getObjectByName('cocora-section-markers')?.children.filter((o) => o.name.startsWith('cocora-board-')).length ?? 0,
           trailSampler: !!worldTerrain.trailSurfaceInfoAt && worldObstacles.cocora === cocora?.obstacles,
           trailQueries: cocora?.terrain.queries ?? 0,
-          trial: activeWorld === 'cocora' ? {
+          trial: activeWorld === 'cocora' && trial ? {
             cleared: trial.cleared, clean: trial.clean, stuck: trial.stuck, resets: trial.resets, points: trial.points,
           } : null,
         };
       },
+      drive: () => (driveRun && trail === driveRun ? {
+        s: driveRun.progress.s, driven: driveRun.progress.driven, left: driveRun.progress.left, busy: driveRun.busy,
+        chapter: driveRun.where().chapter, solids: driveRun.world.obstacles.size,
+        geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
+      } : null),
+      drivePoint: (s) => driveRun ? { ...driveRun.pointAt(s) } : null,
       // Cold audio-boot oracle (E2E only, allocates per call — never per frame).
       audio: () => ({
         engineReady: audio.isEngineReady(carId),
@@ -778,24 +935,26 @@ async function boot(): Promise<void> {
       audioProbe: probeSynthPeak,
     };
 
-    // Ratón: arrastrar orbita, rueda hace zoom. En táctil el arrastre NO saca
+    // Ratón: arrastrar orbita, rueda hace zoom; at the driver's seat both belong to the
+    // head, and a double click looks ahead again (E2-S20). En táctil el arrastre NO saca
     // de la persecución (si no, sería imposible conducir): la órbita se elige
     // con 📷 o desde el menú.
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
     renderer.domElement.addEventListener('pointerdown', (e) => {
-      dragging = true;
+      dragging = cameraRig.head.held = true;
       lastX = e.clientX;
       lastY = e.clientY;
     });
     window.addEventListener('pointerup', () => {
-      dragging = false;
+      dragging = cameraRig.head.held = false;
     });
+    renderer.domElement.addEventListener('dblclick', () => cameraRig.head.centre());
     window.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       cameraRig.drag(e.clientX - lastX, e.clientY - lastY, !touchDrive);
-      panel.setCameraLabel(cameraRig.modeLabel);
+      showCameraLabel();
       lastX = e.clientX;
       lastY = e.clientY;
     });
@@ -826,44 +985,11 @@ async function boot(): Promise<void> {
     loader.setProgress(0.94, 'Calibrando física');
     await nextPaint();
 
-    const respawnTrial = (): void => {
-      cocora!.effects.clear(false);
-      trial.respawn(vehicle.position.x, vehicle.position.z, false);
-      cameraRig.snapAtNextFrame();
-    };
-    const recoverTrialFall = (): boolean => {
-      const p = vehicle.position;
-      if (!(p.y < worldTerrain.heightAt(p.x, p.z) - 30)) return false;
-      vehicle.reset();
-      respawnTrial();
-      return true;
-    };
-    const stepTrial = (priorResets: number, throttle: number, brake: number): void => {
-      const p = vehicle.position;
-      if (vehicle.resetCount !== priorResets) {
-        respawnTrial();
-      } else if (Math.abs(p.x) > activeBound || Math.abs(p.z) > activeBound) {
-        enforceTrackBounds(vehicle, activeBound);
-        trial.invalidate(p.x, p.z);
-      } else {
-        trial.step(p.x, p.z, Math.hypot(vehicle.velocity.x, vehicle.velocity.z), throttle, brake, countdown.active);
-        if (!countdown.active) stepTrailEffects();
-      }
-    };
-
-    const stepTrailEffects = (): void => {
-      const q = vehicle.quaternion;
-      cocora!.effects.step(PHYSICS_DT, vehicle.trailWheels, 2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y), vehicle.cornerStates);
-    };
     const updateWaterSound = (dt: number, paused: boolean): void => {
       const q = camera.quaternion;
       audio.updateWater(dt, vehicle.trailWheels, camera.position, 1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.z - q.w * q.y), paused);
     };
-    const renderTrailEffects = (dt: number): void => {
-      cocora!.animate(dt, vehicle.position.x, vehicle.position.z, vehicle.trailWheels);
-      cocora!.effects.render();
-    };
-
+    const reflectRun: Reflect = (behind) => trail?.reflect?.(behind);
     const clock = new THREE.Clock();
     let accumulator = 0;
     let firstFrame = true;
@@ -878,7 +1004,7 @@ async function boot(): Promise<void> {
       onPause: togglePause,
       onMenu: () => {
         menu.show();
-        menu.refresh(carId, trackId, cameraRig.mode);
+        refreshMenu();
       },
       onCamera: () => nextCamera(),
       onTransfer: () => cycleTransfer(),
@@ -889,7 +1015,7 @@ async function boot(): Promise<void> {
     touchDrive = touch.isTouch;
     if (touch.isTouch) {
       while (cameraRig.mode !== 'chase') cameraRig.nextMode();
-      panel.setCameraLabel(cameraRig.modeLabel);
+      showCameraLabel();
       if (window.innerWidth < 860) panel.toggleCollapsed();
     }
     // Cold oracle for E2E (`page.evaluate` only): registered control keys plus
@@ -905,7 +1031,9 @@ async function boot(): Promise<void> {
 
     if (desktop) {
       const hud = desktop;
+      const chapterMenu = new ChapterMenu((chapter) => startDriving(chapter), () => flow.back());
       const pauseMenu = new PauseMenu({
+        onChapters: () => flow.chapters(),
         onResume: () => flow.back(),
         onRestart: () => {
           flow.drive();
@@ -931,8 +1059,14 @@ async function boot(): Promise<void> {
         }
         if (now === 'home') menu.show();
         else menu.hide();
-        if (now === 'pause') pauseMenu.show(`${CARS[carId].name} en ${TRACKS[trackId].name}`);
-        else pauseMenu.hide();
+        const paseo = trail !== null && trail === driveRun ? driveRun : null;
+        if (now === 'pause') {
+          const here = paseo?.where();
+          const place = here ? `. ${here.chapter}, km ${KM.format(here.km)}` : '';
+          pauseMenu.show(`${CARS[carId].name} en ${TRACKS[trackId].name}${place}`, paseo !== null);
+        } else pauseMenu.hide();
+        if (now === 'chapters' && paseo) chapterMenu.show(paseo.chapters(), paseo.where().chapter);
+        else chapterMenu.hide();
         if (now === 'settings') settingsScreen.show(settingsTab);
         else settingsScreen.hide();
         const tuning = now === 'tune';
@@ -940,7 +1074,7 @@ async function boot(): Promise<void> {
         panel.telemetryVisible = tuning;
         placeView();
         if (!flow.stopped && document.activeElement instanceof HTMLElement) document.activeElement.blur();
-        menu.refresh(carId, trackId, cameraRig.mode);
+        refreshMenu();
       };
       flow.onChange(showScreen);
       showScreen();
@@ -1001,12 +1135,13 @@ async function boot(): Promise<void> {
         if (input.consumePress('KeyT')) cycleTrack();
         if (input.consumePress('KeyV')) cycleCar();
         if (input.consumePress('KeyL')) cycleTransfer();
+        if (input.consumePress('KeyE') && !isPaused() && !countdown.active) cruise.toggle(forwardSpeed());
         if (input.consumePress('KeyO')) panel.toggleCollapsed();
         if (input.consumePress('KeyN')) panel.setSoundLabel(!audio.toggleMuted());
         if (input.consumePress('KeyM')) {
           if (menu.open) menu.hide();
           else menu.show();
-          menu.refresh(carId, trackId, cameraRig.mode);
+          refreshMenu();
         }
         if (input.consumePress('Escape') && menu.open) menu.hide();
 
@@ -1016,19 +1151,20 @@ async function boot(): Promise<void> {
         // interpolar.
         let renderAlpha = 1;
         const paused = isPaused();
-        const inTrial = activeWorld === 'cocora';
+        const run = trail;
         if (!paused) {
           accumulator += dt;
           let steps = 0;
           // En cuenta atrás la entrada se ignora (el coche espera clavado).
-          const drive = countdown.active ? COUNTDOWN_DRIVE : input.state;
           while (accumulator >= PHYSICS_DT && steps < MAX_SUBSTEPS) {
             // Contact projection can lift a fallen car above the safety threshold
-            // within one step. Recover first so the trial sees the respawn, not the projection.
-            if (!inTrial || !recoverTrialFall()) {
+            // within one step. Recover first so the run sees the respawn, not the projection.
+            if (run?.recoverFall()) cruise.off();
+            else {
               const priorResets = vehicle.resetCount;
+              const drive = countdown.active ? COUNTDOWN_DRIVE : cruise.active ? cruise.step(PHYSICS_DT, input.state, forwardSpeed()) : input.state;
               vehicle.step(PHYSICS_DT, drive);
-              if (inTrial) stepTrial(priorResets, drive.throttle, drive.handbrake ? 1 : drive.brake);
+              run?.step(PHYSICS_DT, priorResets, drive.throttle, drive.handbrake ? 1 : drive.brake, countdown.active);
             }
             accumulator -= PHYSICS_DT;
             steps++;
@@ -1036,10 +1172,10 @@ async function boot(): Promise<void> {
           if (steps === MAX_SUBSTEPS) accumulator = 0;
           renderAlpha = Math.min(1, Math.max(0, accumulator / PHYSICS_DT));
           // Muro invisible: el mapa está cerrado (cada mundo, su límite).
-          if (!inTrial) enforceTrackBounds(vehicle, activeBound);
+          if (!run) enforceTrackBounds(vehicle, activeBound);
 
           // Crono y reglas (con el juego en marcha; congelado en cuenta atrás)
-          if (!inTrial && !countdown.active) {
+          if (!run && !countdown.active) {
             race.update(dt, vehicle.position.x, vehicle.position.z, vehicle.telemetry.speedKph);
           }
 
@@ -1056,28 +1192,36 @@ async function boot(): Promise<void> {
 
           // Red de seguridad: si cae del mundo, reaparece (cota relativa al
           // terreno activo: el anillo vive a ~300-600 m absolutos).
-          if (!inTrial && vehicle.position.y < worldTerrain.heightAt(vehicle.position.x, vehicle.position.z) - 30) {
+          if (!run && vehicle.position.y < worldTerrain.heightAt(vehicle.position.x, vehicle.position.z) - FALL_DEPTH) {
             vehicle.reset();
           }
-        } else if (inTrial) trial.anchor(vehicle.position.x, vehicle.position.z);
+        }
 
         if (carMounted) car.update(vehicle, dt, renderAlpha);
         cameraRig.apply(camera, vehicle, dt, renderAlpha);
+        if (cabin) {
+          cabin.visible = cameraRig.seated;
+          if (cabin.visible) cabin.update(vehicle, dt);
+        }
         ring.update(vehicle.position.x, vehicle.position.z);
         fwdMini.set(0, 0, 1).applyQuaternion(vehicle.quaternion);
-        minimap.update(vehicle.position.x, vehicle.position.z, fwdMini.x, fwdMini.z, inTrial ? trial.nextGate : null);
-        if (inTrial) trialHud.update(trial);
+        minimap.update(vehicle.position.x, vehicle.position.z, fwdMini.x, fwdMini.z, run?.gate ?? null);
         followSun(env, carMounted ? car.group.position : vehicle.position);
         panel.update(vehicle.telemetry);
+        desktop?.setCruise(cruise.active ? Math.round(cruise.target) : -1);
         desktop?.update(dt, !paused, vehicle.telemetry.speedKph);
         audio.update(dt, vehicle, { paused });
 
-        if (inTrial) {
+        // Before the world lists what the main view shows: both use the same places and lights.
+        if (cabin?.visible && !run?.busy) cabin.mirrors.draw(renderer, scene, camera, run?.reflect ? reflectRun : null);
+        if (run) {
+          run.frame(dt, paused);
+          audio.setExposure(run.exposure);
           updateWaterSound(dt, paused);
-          renderTrailEffects(dt);
+          if (run === driveRun) driveRun.world.relight(env, scene, renderer);
         }
         renderer.render(scene, camera);
-        if (inTrial) cocora!.countFrame(renderer.info.render.calls);
+        if (run && run === cocoraRun) cocoraRun.world.countFrame(renderer.info.render.calls);
 
         if (firstFrame) {
           firstFrame = false;

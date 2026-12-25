@@ -917,6 +917,14 @@ def build_body():
         # Rounded mirror on a door-corner foot, silvered on its rear face.
         objs.append(rounded_box("MirrorFoot", sx*0.715, sx*0.815, -0.345, -0.285, 1.092, 1.130, "Black", 0.012))
         objs.append(rounded_box("Mirror", sx*0.762, sx*0.925, -0.365, -0.265, 1.115, 1.285, "Black", 0.028, 0.0, 4))
+        # Its shell swells towards the door, a little ahead of the glass.
+        swell = round_poly([(0.805, 1.283), (0.766, 1.279), (0.743, 1.236), (0.733, 1.180), (0.733, 1.117), (0.805, 1.117)], 0.016)
+        n = len(swell)
+        ob = Part("MirrorSwell").add(([(sx*x, y, Z(h)) for y in (-0.358, -0.284) for x, h in swell],
+            [tuple(range(n)), tuple(range(2*n - 1, n - 1, -1))] + [(i, n + i, n + (i + 1) % n, (i + 1) % n) for i in range(n)]), "Black").build()
+        bevel(ob, 0.010, 3, 30)
+        weighted_normals(ob, 40)
+        objs.append(ob)
         trim.add(([(sx*x, -0.2635, Z(h)) for x, h in round_poly(
             [(0.784, 1.137), (0.903, 1.137), (0.903, 1.263), (0.784, 1.263)], 0.02)], [tuple(range(24))]), "Lamp")
         # Pull handle over a dished black escutcheon.

@@ -253,3 +253,94 @@ E2-S15, the long drive, will replace the scored seven-section trial in the menu 
 The stakeholder drove towards one more step in graphics and sound for Cocora (E2-S16) and asked to send the prototype to `main`. Cocora now sets its own sun, reflections and haze on entry and restores the shared ones on exit, because the race-track sky did not match its overcast. The synthesised splash of D51 gives way to public-domain recordings that load only in Cocora. Dust and spray follow pure rules of speed, slip, load and soil, because the trail and the grass both report `gravel` and dust appeared as soon as a wheel moved.
 
 The Cocora asset limit rises from 5 to 7 MB. The far mountains change shape; hills within 112 m and the corridor do not. No free recording of a car in water was good enough, so the wash is built from a person wading and the splashes from a bathtub.
+
+## D56 — Solid scenery: the car's outline against cylinders, one placement list · 2026-12-23 · accepted
+
+The stakeholder found it unreal to drive through boulders and whole forests and asked for simple collisions (E2-S17). Cocora gets a new contact: a box of the car's real dimensions against vertical cylinders, as a capped penalty force with damping, friction and a correction of deep penetration. The small tracks keep their point contacts, so their recordings stay bit-exact. Solids live in a spatial hash filled and emptied by area, ready for the long drive (E2-S15). Where things stand comes from one list that does not depend on the graphics level; the low level draws every prop the car can reach and thins only the rest.
+
+Trunks and boulders stop the car, shrubs only drag, fence posts break and stand again on reset. Because any hit on a stiff trunk is a sharp change of speed, the impact sound follows the closing speed instead of the measured acceleration. The high level looks as before; the low level draws more trees, palms and rocks than it did.
+
+## D58 — Driver's seat replaces the bonnet view in the Jimny · 2026-12-23 · accepted
+
+The stakeholder ordered a driver's view from inside the Jimny in place of the bonnet view (E2-S18), directly and without the usual approval of spec, design and tasks; the result awaits their review. The saved camera value stays `hood`, so stored settings keep working; only the car's `driverEye` decides whether that slot is the seat or the bonnet. The cabin is a separate model that replaces the plain boxes and tinted front glass only while seated, so the outside look and its cost do not change.
+
+The mirrors are painted, not live: the Paseo draws only what the main camera sees, so a live mirror would show missing land and need a second pass over the world. The steering wheel turns 9 times the road wheels' angle, about 290° at full lock; the real car needs far more, which a keyboard would spin through in an instant. The head trails the body's pitch and roll by 0.16 s and at most 3°, and never trails the heading.
+
+## D59 — Prado 250: panels computed from measured curves, normals in 16 bits · 2026-12-23 · accepted
+
+The stakeholder ordered a white Land Cruiser Prado 2026 that looks the same as the photographs (E2-S19). The body is not sculpted: `scripts/prado_build.py` holds curves measured on Toyota Panama's turntable pictures through a calibrated camera, and trims each panel out of those surfaces, so a correction is a number in the script and the model can be rebuilt from nothing. The visual target is the Panama TX-H with rectangular lamps, in white; European white pictures serve for paint and light only.
+
+The body has more curvature than the other cars, so its normals are stored as 16-bit integers (`KHR_mesh_quantization`, read natively by three.js) to stay inside 1.3 MB. Brake calipers are separate nodes that the current wheel loader ignores. The car is not in the garage yet; driving it is a later story. D57 and D58 belong to branches in progress.
+
+## D60 — The Prado drives as the Panama TX-H 2.8 diesel · 2026-12-23 · accepted
+
+The finished model became the fifth car (`prado`) on a direct order; no spec, design or task document for this step was approved by the stakeholder.
+
+- **Trim.** 2.8 turbo diesel with 8-speed automatic and permanent 4WD, the trim the model depicts. Data and sources in `docs/specs/e2-s19-prado/research.md`. Roll stiffness, tyre grip and driveline efficiency are calibrated to published figures or plausible ranges.
+- **Transfer.** Keys and selector give `4H`, `4H BLOQ`, `4L`. `TransferSpec` now carries the labels and the mode-0 front torque share; locking the centre switches VSC off, as on the car. The downhill control works from mode 0.
+- **Other data fields.** Governed top speed (`speedLimit`), per-car camera framing, and the GLB calipers follow the hub without spinning.
+- **Proof driver.** The full-lap driver takes the Prado through bends at 1.4 m/s² (2.4 for the Jimny): faster, it runs wide in the 7 m downhill hairpin near 22.2 km, leaves the trail and cannot get back by itself.
+
+## D61 — The mouse turns the driver's head; cabins are finished all round · 2026-12-23 · accepted
+
+The stakeholder asked to look around inside the cabin to enjoy the landscape (E2-S20), by direct order and with the result awaiting their review. In a car with a cabin, dragging no longer jumps to the free camera: it turns the head, up to 150° to each side. The pointer stays free, because the HUD and the menus use it. The view returns to the road by itself only when the car drives and the mouse was let go for 2 s; standing still it stays, so one can contemplate.
+
+Three choices follow from that. The damping of pitch and roll belongs to the car's frame, so it feels the same whatever way one looks. The look into the bend fades out while looking aside. Privacy glass is drawn lighter from the seat (30 % instead of 80 %) than from outside: the outside value hides the simple parts, but from inside it would hide the landscape. The Jimny's cabin gets a rear bench, side walls, tailgate and floor; its limit rises from 700 to 900 KB.
+
+Inside both cabins the light from the surroundings keeps only a fifth of its colour. The meadow of Cocora turned the grey lining olive over half the picture once one could look up; in a real cabin that light bounces between grey surfaces first. Polished parts and mirrors keep the full colour, and the windows are untouched, so the cabin still belongs to its place.
+
+For the Prado's own cabin:
+
+- **One cabin class.** `CarCabin` loads, hides the plain shell, turns the wheel and frees the files; each car adds only its instruments (`JimnyControls`, `PradoControls`). A third cabin is a model and one small class.
+- **Trim.** Panama TX-H, with the Australian GXL where the catalogue shows a higher trim. Details and doubts are in the [spec](specs/e2-s20-prado-cabin/spec.md#trim-shown).
+- **Brown seats.** The stakeholder chose the brown leather of the press photograph over the black of the first version: seats, console lid and door armrests, with tonal stitching. The wheel and selector stay black. The plain seats seen from outside through the tinted glass remain dark.
+- **Eye** at 0.395 m to the left and 1.52 m above the road (body frame 0.395, 0.812, −0.196): 11 cm further back and 4 cm lower than first proposed, where the seat and wheel of the photographs put the driver's head.
+- **Gear shown as D plus the number engaged**, or R. The game has no P nor N, so they never light up.
+- **Printed signs** travel as a list inside the model; the game paints them once on a sheet. No picture ships and the words stay sharp.
+- **Positions in 16 bits.** Each mesh is stored as fractions of its reach, less than 0.1 mm away from the original. It saves 14 %: 1.14 MB for the Prado and 767 KB for the Jimny.
+- **The simple interior of the body has its own material** (`InteriorTrim`), so it can hide from the seat. The outside look is unchanged.
+
+## D62 — Paseo del Cocora: land and trail baked once, one height for all · 2026-12-23 · pending
+
+The drive (E2-S15) needs 28 km of land that does not repeat, that erodes like a real valley, and that is the same on every machine. Noise alone gives hills without rivers, and eroding the land at start costs seconds. So valleys, crests, rivers, cover and waypoints are authored in `scripts/drive/`, `node scripts/bake-drive.mjs` erodes the land and lays the trail, and the result is checked in as text: 386 KB of land and 22 KB of trail. The land covers ±8 km, on a 16 m grid near the trail and a 64 m grid beyond.
+
+Fine ground, wheel tracks and obstacles are added from world position by one function that physics, meshes and plants share. The drawn trail lies within 2 cm of the ground the wheels feel (unit test over every obstacle and the lap). A change of the authored files needs a new bake, and moves everything placed by distance: features, rests, views and landmarks.
+
+## D63 — Paseo del Cocora: pieces built by workers and lent buffers · 2026-12-23 · pending
+
+The world is far larger than what fits in memory at the needed detail, and the stakeholder felt hitches when pieces were built on the main thread. Every piece (ground tile, trail piece, shade and grass block, far trees, water) is now a job that depends on its number alone: any thread gives the same bytes. Up to three workers run the jobs, and the main thread uploads a bounded amount per frame. Buffers are lent out and come back, so a long drive does not fill the heap. Without workers the same code runs in the main thread, which is how the tests use it.
+
+Shaders and shapes are all met while the loading screen is up. The price is a longer entry (1.3 s on the development PC, against a limit of 4 s), and maps that travel with the car instead of one map of the valley.
+
+## D64 — Paseo del Cocora: plants, solids and landmarks from their place alone · 2026-12-23 · pending
+
+Each plant and stone follows from its place on a lattice, in cells of 36 m. Drawing, shade and collisions read the same cells, so nothing is solid without being seen, and both graphics levels have the same solids. A cell puts its solids into the store of D56 before the car arrives and takes them out behind it. The cost of a query does not grow with the length of the drive.
+
+What makes a kilometre recognisable is placed by hand instead: farmhouses, cabins, a refuge, shrines, a cross, footbridges, cattle, chapter boards, trees in flower and large boulders (`landmarks.ts`). Every rest stretch has at least one. Sight lines to them and to the listed views keep the lattice plants out. The landmarks are shapes made in code with one material, so they add no files. Cattle graze 17 m or more from the trail and stand still, because animals up close are out of scope.
+
+## D65 — Paseo del Cocora: a plant keeps one shape at every distance · 2026-12-23 · pending
+
+The stakeholder accepted some loss of frame rate so that things stop changing as one drives past. Swapping models by distance was the cause. Each plant now has one shape: with distance its leaves narrow away one by one while the others widen, and the wood stays. Far trees are pictures baked from the same shapes at start, so they have the same form and colour. Grass follows one rule from the wheels to the hills and lies along the slope.
+
+Plants are drawn in bands of distance with one instanced mesh each. That costs draw calls, not frame time, so the limit of R8 goes from 180 to 220. When the camera is inside the car nothing outside fades to give a clear view; that fade serves the chase camera only.
+
+## D66 — Mirrors draw the world behind the car, one small picture per frame · 2026-12-24 · pending
+
+The stakeholder asked for reflections in the mirrors of the Jimny and the Prado (E2-S21), allowed photographs as a model for their shapes and accepted lower quality to save cost. By direct order; the result awaits their review.
+
+- **Optics.** The camera stands where the driver's eye appears behind the glass and looks through a window of the size of the glass. So the picture shifts with the head like a real one, and the horizon needs no special care. Each glass is taken as adjusted by its driver: the inside one shows the rear window, the door mirrors the land behind with a strip of the flank. Convex door mirrors (radius 1.4 m) bring that eye closer to the glass, which widens the view.
+- **One picture per frame, in turns.** Only mirrors in view count, and the one that has waited longest goes next. With two in view each is renewed every other frame. Drawing all of them every few frames would cost the same on average, but unevenly, and that is felt as judder.
+- **Own lists for the Paseo.** That world lists what the player's view shows, so behind the car there is almost nothing to draw. Ground, trail, plants, cards and water got a second and coarser list for the mirrors, on a layer of its own (`src/render/layers.ts`). Filling the one list twice per frame was rejected: the same buffers would go to the GPU twice, and a mistake would show in the main picture.
+- **Same shaders as the screen.** The pictures are drawn as three.js draws for a headset: already tone-mapped, in the format of the canvas. No shader is compiled for them, and the glass only shows the values. This leans on `isXRRenderTarget`, an internal flag of three.js, which must be checked when the library is updated.
+- **Left out:** grass, ferns, small and distant plants, spray and distant streams, and shadows of its own (those of the last frame are used).
+- **Baja keeps the painted reflections**, in the vertex colours of the glass. They also serve until the first picture is there. The pictures leave the graphics memory with the driver.
+- **Shapes from photographs.** The Prado's inside mirror hangs 2 cm higher and is narrower below, and its door glass lies deep in the frame. The Jimny's inside mirror also narrows below; its door glass is a sixth wider and higher, and the shell swells towards the door. That last change is in the body, so it shows outside too.
+- **Entering the seat** compiled the cabin's shaders in the first frame. They are now compiled when the cabin loads (`compileAhead`, shared with the Paseo).
+
+## D67 — Cruise mode: the pedals choose a speed · 2026-12-24 · pending
+
+Ordered directly by the stakeholder as an experiment (E2-S22): keyboard pedals are all or nothing, which is tiring and unnatural on a 28 km trail. Keeping a *throttle* share was the alternative; on a trail that climbs and falls all the time it would need constant correction, so the mode keeps a *speed*.
+
+- **Key E**, next to W, switches it. The same W and S then move the chosen speed: a tap by one step, holding steadily. No new keys to learn while driving, and Shift stays with the steering test.
+- **Emergency.** Holding S brakes harder with time, and the handbrake ends the mode.
+- **Controller.** A proportional and integral foot in `src/vehicle/cruise.ts`, stepped with the physics ahead of `Vehicle.step`, which does not know about it. Near rest the brake stays below the share that selects reverse, and the handbrake holds the car.

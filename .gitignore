@@ -35,3 +35,6 @@ scripts/probe_tmp.ts
 
 # Variables de entorno locales
 .env*
+
+# Bundles of the drive bake
+.bake/

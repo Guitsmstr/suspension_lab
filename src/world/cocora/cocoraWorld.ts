@@ -1,22 +1,26 @@
 import * as THREE from 'three';
-import { ObstacleField } from '../obstacles';
+import { SolidStore } from '../solids';
+import type { Solid } from '../../vehicle/solidContacts';
+import type { FenceView } from './fence';
+import { cocoraPlacement, cocoraSolids, fenceSolids } from './placement';
 import { buildCocoraGround, buildCocoraGroundChunks } from './groundMesh';
 import { buildCocoraScenery } from './scenery';
 import { AIR } from './air';
 import { COCORA_BOUND, COCORA_SECTIONS, COCORA_SPAWN, ROUTE_LENGTH, routePoint } from './route';
-import { ShadeMap, type Occluder } from './shade';
+import { paintTrialShade, trialShade, type Occluder } from './shade';
 import { buildSpray, buildStream } from './stream';
 import { CocoraTerrain } from './terrain';
 import { WheelEffects } from './wheelEffects';
 import { FordWater } from './fordWater';
-import { GrassField } from './grass';
+import { GrassField, trialPlants } from './grass';
 import { buildCocoraSky } from './sky';
 import { buildValley } from './valley';
 
 export class CocoraWorld {
   readonly group = new THREE.Group();
   readonly terrain = new CocoraTerrain();
-  readonly obstacles = new ObstacleField();
+  /** Trunks, boulders, shrubs and fence posts: the same at every graphics level. */
+  readonly obstacles = new SolidStore();
   readonly bounds = COCORA_BOUND;
   readonly spawn = COCORA_SPAWN;
   readonly route = Array.from({ length: Math.ceil(ROUTE_LENGTH / 0.5) + 1 }, (_, i) =>
@@ -27,8 +31,12 @@ export class CocoraWorld {
   water!: FordWater;
   grass!: GrassField;
   /** Still shade of the current scenery, read by the ground and the grass. */
-  private readonly shade: { value: THREE.Texture | null } = { value: null };
+  private readonly shade = trialShade();
   private readonly detail = new THREE.Group();
+  private readonly placement = cocoraPlacement(this.terrain);
+  private readonly plants = trialPlants(this.terrain);
+  private readonly posts: readonly Solid[];
+  private fence!: FenceView;
   private readonly dirt = { value: 0 };
   private framePeak = 0;
   private saturatedPeak = 0;
@@ -37,6 +45,8 @@ export class CocoraWorld {
 
   constructor(private isReduced: boolean) {
     this.group.name = 'cocora-world';
+    this.obstacles.add('cocora', cocoraSolids(this.terrain, this.placement));
+    this.posts = this.obstacles.add('cocora-fences', fenceSolids(this.placement));
     this.group.visible = false;
     const ground = buildCocoraGroundChunks(buildCocoraGround(this.terrain, this.shade));
     this.group.add(ground, buildValley((ground.children[0] as THREE.Mesh).material as THREE.Material));
@@ -51,7 +61,7 @@ export class CocoraWorld {
   }
 
   /**
-   * Switches the visual level in place. Terrain, obstacles and the trial are
+   * Switches the visual level in place. Terrain, solids and the trial are
    * untouched, so the run goes on; mud on the car stays, tyre marks and
    * spray start over.
    */
@@ -67,13 +77,15 @@ export class CocoraWorld {
     const reduced = this.isReduced;
     this.effects = new WheelEffects(reduced, this.terrain, this.dirt, this.shade);
     this.water = new FordWater(reduced);
-    this.grass = new GrassField(this.terrain, reduced, this.shade);
+    this.grass = new GrassField(this.plants, reduced, this.shade);
     const occluders: Occluder[] = [];
-    this.detail.add(buildCocoraScenery(this.terrain, reduced, undefined, occluders), this.grass.group, buildStream(this.water.mesh.material, reduced, occluders, (x, z) => this.terrain.heightAt(x, z)),
+    const scenery = buildCocoraScenery(this.terrain, reduced, undefined, occluders, this.placement);
+    this.fence = scenery.userData.fence as FenceView;
+    this.detail.add(scenery, this.grass.group, buildStream(this.water.mesh.material, reduced, occluders, (x, z) => this.terrain.heightAt(x, z)),
       buildSpray(reduced), buildCocoraSky(reduced));
     this.detail.add(this.water.mesh, this.effects.group);
-    this.shade.value?.dispose();
-    this.shade.value = new ShadeMap(occluders).texture;
+    this.shade.shadeMap.value?.dispose();
+    this.shade.shadeMap.value = paintTrialShade(occluders);
   }
 
   /** Per frame: only uniforms change; the blades follow the car. */
@@ -81,6 +93,7 @@ export class CocoraWorld {
     this.water.animate(dt, wheels);
     AIR.airTime.value += dt;
     this.grass.follow(x, z, wheels ?? []);
+    this.fence.update(dt, this.posts, this.obstacles.version);
   }
 
   clearVisit(): void {

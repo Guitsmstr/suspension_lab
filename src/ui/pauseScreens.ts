@@ -4,12 +4,14 @@
  */
 import type { Settings, SettingsStore } from './settings';
 import { element } from './desktopHud';
+import { hasCabin, onboardLabel } from './onboardView';
 
 export type SettingsTab = 'graphics' | 'sound' | 'view' | 'keys';
 
 export interface PauseActions {
   onResume: () => void;
   onRestart: () => void;
+  onChapters: () => void;
   onHome: () => void;
   onTune: () => void;
   onSettings: (tab: SettingsTab) => void;
@@ -27,11 +29,12 @@ const KEYS: ReadonlyArray<[action: string, keys: string[]]> = [
   ['Frenar y marcha atrás', ['S', '↓']],
   ['Girar', ['A', 'D', '←', '→']],
   ['Freno de mano', ['Espacio']],
+  ['Modo crucero', ['E']],
   ['Girar más (prueba)', ['Shift']],
   ['Reiniciar', ['R']],
   ['Pausa y volver', ['Esc', 'P']],
   ['Cambiar cámara', ['C']],
-  ['Tracción 2H, 4H, 4L', ['L']],
+  ['Cambiar tracción 4x4', ['L']],
   ['Menú de coche y pista', ['M']],
   ['Siguiente coche', ['V']],
   ['Siguiente pista', ['T']],
@@ -52,7 +55,8 @@ export class PauseMenu {
       className: 'hidden',
       html: `<div class="side"><h1>Pausa</h1><p></p>
         <button class="go" data-do="resume">Continuar <kbd>Esc</kbd></button>
-        <button class="plain" data-do="restart">Reiniciar <kbd>R</kbd></button>
+        <button class="plain" data-do="restart"><span></span> <kbd>R</kbd></button>
+        <button class="plain" data-do="chapters">Empezar desde…</button>
         <button class="plain" data-do="home">Cambiar coche o pista <kbd>M</kbd></button>
         <button class="plain" data-do="tune">Puesta a punto <kbd>O</kbd></button>
         <button class="plain" data-do="settings">Ajustes</button>
@@ -64,6 +68,7 @@ export class PauseMenu {
     const run: Record<string, () => void> = {
       resume: actions.onResume,
       restart: actions.onRestart,
+      chapters: actions.onChapters,
       home: actions.onHome,
       tune: actions.onTune,
       settings: () => actions.onSettings('graphics'),
@@ -76,8 +81,11 @@ export class PauseMenu {
     document.body.append(this.root);
   }
 
-  show(place: string): void {
+  /** A trip has chapters to start from, and its reset returns to the trail. */
+  show(place: string, trip: boolean): void {
     this.place.textContent = place;
+    this.root.querySelector('[data-do="restart"] span')!.textContent = trip ? 'Volver al camino' : 'Reiniciar';
+    this.root.querySelector('[data-do="chapters"]')!.classList.toggle('hidden', !trip);
     this.root.classList.remove('hidden');
     this.root.querySelector<HTMLElement>('.go')?.focus();
   }
@@ -131,10 +139,12 @@ export class SettingsScreen {
         <div class="page" role="tabpanel" id="page-view" aria-labelledby="tab-view"><h2>Cámara</h2>
           <div class="choices three">${choice('camera', 'chase', 'Detrás')}${choice('camera', 'hood', 'Capó')}${choice('camera', 'orbit', 'Libre')}</div>
           <p>La cámara libre se mueve arrastrando con el ratón. La rueda acerca y aleja.</p>
+          <p data-seat>Como conductor, arrastra con el ratón para mirar alrededor. Doble clic para volver a mirar al frente.</p>
           ${toggle('set-map', 'Mostrar el mapa', 'Abajo a la izquierda, mientras conduces')}
           ${toggle('set-keyHelp', 'Ayuda de teclas al empezar', 'Desaparece sola cuando arrancas')}</div>
         <div class="page" role="tabpanel" id="page-keys" aria-labelledby="tab-keys"><h2>Controles</h2>
-          <dl>${KEYS.map(([action, keys]) => `<div><dt>${action}</dt><dd>${kbd(keys)}</dd></div>`).join('')}</dl></div></div>`,
+          <dl>${KEYS.map(([action, keys]) => `<div><dt>${action}</dt><dd>${kbd(keys)}</dd></div>`).join('')}<div data-seat><dt>Mirar alrededor</dt><dd><kbd>Ratón</kbd></dd></div></dl>
+          <p>En modo crucero el coche mantiene su velocidad. Cada toque de W o S la sube o la baja un poco; si mantienes la tecla, cambia poco a poco. El freno de mano lo apaga.</p></div></div>`,
     });
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-label', 'Ajustes');
@@ -194,6 +204,9 @@ export class SettingsScreen {
   }
 
   private refresh(): void {
+    const car = this.store.get('car');
+    this.root.querySelector('[data-value="hood"] b')!.textContent = onboardLabel(car);
+    for (const help of this.root.querySelectorAll<HTMLElement>('[data-seat]')) help.hidden = !hasCabin(car);
     for (const button of this.root.querySelectorAll<HTMLElement>('[data-set]')) {
       button.setAttribute('aria-pressed', String(this.store.get(button.dataset.set as keyof Settings) === button.dataset.value));
     }

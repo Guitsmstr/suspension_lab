@@ -6,6 +6,7 @@
 import { CAR_ORDER, type CarId } from '../vehicle/cars';
 import { RING_TRACK_ID, TRACK_ORDER, type TrackId } from '../world/track';
 import type { CameraMode } from '../render/cameraRig';
+import { PASEO_CHAPTERS } from '../world/drive/card';
 
 export type GraphicsLevel = 'high' | 'low';
 
@@ -17,6 +18,8 @@ export interface Settings {
   fps: boolean;
   car: CarId;
   track: TrackId;
+  /** Last chapter of the Paseo del Cocora reached, from 0. */
+  chapter: number;
 }
 
 export const SETTINGS_KEY = 'suspension-lab:settings:v1';
@@ -29,6 +32,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   fps: false,
   car: 'sport',
   track: 'monaco',
+  chapter: 0,
 };
 
 const ALLOWED: { readonly [K in keyof Settings]: readonly Settings[K][] } = {
@@ -39,6 +43,7 @@ const ALLOWED: { readonly [K in keyof Settings]: readonly Settings[K][] } = {
   fps: [true, false],
   car: CAR_ORDER,
   track: [...TRACK_ORDER, RING_TRACK_ID],
+  chapter: PASEO_CHAPTERS.map((_, i) => i),
 };
 
 /** Parses a stored record field by field; anything unknown takes its default. */

@@ -107,14 +107,15 @@ await page.screenshot({ path: `${OUT}/02-loaded.png` });
 
 // E3-S5 R9/R10: fixture coche → URLs de modelo — mapa loader→URL en
 // `src/render/sportBody.ts:14-20`, cadenas por coche en `src/vehicle/cars.ts`
-// (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster de 4 (E2-S8 R68);
+// (sport 187-190, offroad 247 `[]`, kwid 309-314). Roster of 5 (E2-S19);
 // la comprobación de cobertura falla en cerrado si aparece un id nuevo.
 // Jimny: fitted shell (E2-S8 T10); its procedural body is only the R55 fallback.
 const CAR_MODEL_URLS = {
   sport: ['/assets/cars/tesla.glb', '/assets/cars/sport.glb'],
   offroad: [],
   kwid: ['/assets/cars/kwid_body.glb', '/assets/cars/kwid_wheels.glb', '/assets/cars/kwid.glb'],
-  jimny: ['/assets/cars/jimny_body.glb', '/assets/cars/jimny_wheels.glb'],
+  jimny: ['/assets/cars/jimny_body.glb', '/assets/cars/jimny_wheels.glb', '/assets/cars/jimny_cabin.glb'],
+  prado: ['/assets/cars/prado_body.glb', '/assets/cars/prado_wheels.glb', '/assets/cars/prado_cabin.glb'],
 };
 
 // --- 1b. E3-S5 R11: el cargador por etapas termina en la etiqueta de diferido ---
@@ -447,6 +448,8 @@ for (let i = 0; i < trackOracle.length; i++) {
     // se deja que el check falle con el estado real
   }
   await page.waitForTimeout(300);
+  // The Paseo keeps the previous world and badge until its own has loaded.
+  await page.waitForFunction(() => document.getElementById('track-loading').hidden, null, { timeout: 60000 });
   seenTracks.push(await page.evaluate(() => ({
     mode: window.__sim.trackId(),
     badge: document.getElementById('track-badge')?.textContent ?? '?',
@@ -464,7 +467,7 @@ check('cada circuito trae su insignia del oráculo',
   seenTracks.every((t) => t.badge === oracleBadges.get(t.mode)),
   seenTracks.map((t) => t.badge).join(' | '));
 // Ninguna salida en un vacío: el trazado más ralo por diseño marca el mínimo.
-const smallSpawns = seenTracks.filter((t) => t.mode !== trailEntry?.id);
+const smallSpawns = seenTracks.filter((t) => t.mode !== trailEntry?.id && t.mode !== 'paseo');
 const minNear = Math.min(...smallSpawns.map((t) => t.near));
 check('puntos de referencia en cada salida del mapa pequeño', minNear > 8,
   smallSpawns.map((t) => `${t.mode}=${t.near}`).join(' '));
@@ -483,8 +486,8 @@ const waitCarId = async (id) => {
   }
 };
 const roster = await page.evaluate(() => window.__sim.roster());
-check('el garaje ofrece 4 coches con el Jimny al final (E2-S8 R61/R68)',
-  roster.length === 4 && roster.join(',') === 'sport,offroad,kwid,jimny', roster.join(','));
+check('el garaje ofrece 5 coches con el Prado al final (E2-S19)',
+  roster.join(',') === 'sport,offroad,kwid,jimny,prado', roster.join(','));
 const startId = await page.evaluate(() => window.__sim.carId());
 const startIdx = roster.indexOf(startId);
 const comHeights = [await page.evaluate(() => window.__sim.vehicle.comHeight)];
@@ -618,10 +621,11 @@ check('M cierra el menú', menuClosed);
 // Se deja el coche siguiente en el circuito inicial para el resto de comprobaciones
 await page.keyboard.press('v');
 await page.waitForTimeout(300);
-await page.keyboard.press('t');
-await page.waitForTimeout(300);
-await page.keyboard.press('t');
-await page.waitForTimeout(300);
+// Baja, Trocha, Paseo (still loading is fine) and back to Barranquilla.
+for (let i = 0; i < 3; i++) {
+  await page.keyboard.press('t');
+  await page.waitForTimeout(300);
+}
 
 // --- 5f. E4-S1 R20: tuning drawer with O, closed at start, car still running ---
 const drawer = () => page.evaluate(() => ({
@@ -666,7 +670,7 @@ check('O cierra la puesta a punto', await screenIs('driving') && !(await drawer(
   const p0 = await live();
   await page.waitForTimeout(600);
   const p1 = await live();
-  const items = await page.locator('#pause button').allInnerTexts();
+  const items = await page.locator('#pause button:visible').allInnerTexts();
   check('PC: Esc pauses; car and clock stand still; the menu has its six entries (R11)',
     paused && p0.x === p1.x && p0.z === p1.z && p0.clock === p1.clock
     && ['Continuar', 'Reiniciar', 'Cambiar coche o pista', 'Puesta a punto', 'Ajustes', 'Controles'].every((t, i) => items[i]?.startsWith(t)),
@@ -731,7 +735,7 @@ await page.waitForTimeout(1800);
 await page.screenshot({ path: `${OUT}/07-front.png` });
 
 // --- 5e. E2-S2 T10 (R27/R28/R29/R38/R39): aids HUD, tachometer and gear per car ---
-// Cycles cars with V (sport → offroad → kwid → jimny) and reads the real DOM.
+// Cycles cars with V (sport → offroad → kwid → jimny → prado) and reads the real DOM.
 const hudAids = () => page.evaluate(() => {
   const vis = (id) => {
     const el = document.getElementById(id);
@@ -961,9 +965,140 @@ await switchCar('jimny');
     before === 1 && back.mode === 0 && back.badge === '2H' && back.selectorValue === '0',
     `antes=${before} ahora=${back.badge}`);
 }
+// E2-S19: the Prado has its own files, transfer names and HUD.
+{
+  await switchCar('prado');
+  await page.waitForFunction(() => window.__sim.carVisual.externalAttached && window.__sim.cabin(), undefined, { timeout: transferTimeout });
+  const u = await transferUi();
+  const options = await page.evaluate(() => [...document.querySelectorAll('#params .param[data-key="transferMode"] option')]
+    .map((o) => o.textContent).join(','));
+  check('prado: full-time 4x4 reads «4H», with «4H BLOQ» and «4L» in the selector (E2-S19)',
+    u.car === 'prado' && u.badge === '4H' && u.mode === 0 && options === '4H,4H BLOQ,4L' && u.hdc && !u.driveBias,
+    `${u.badge} [${options}]`);
+  const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name));
+  check('prado: its three models load when chosen (E2-S19/S20)',
+    CAR_MODEL_URLS.prado.every((url) => loaded.some((name) => name.endsWith(url))));
+  await page.screenshot({ path: `${OUT}/09f-prado-hud.png` });
+  await switchCar('jimny');
+}
 
 await page.keyboard.press('o');
 await screenIs('driving');
+// --- 5e2. E2-S18/S20: driver's view of the Jimny and of the Prado ---
+{
+  const seat = () => page.evaluate(() => {
+    const { cabin, camera, cameraRig, vehicle, carVisual } = window.__sim;
+    const c = cabin();
+    const { gauges, cluster } = c?.controls ?? {};
+    const shell = [];
+    carVisual.bodyGroup.traverse((o) => { if (['Interior', 'InteriorTrim', 'Seat', 'Glass'].includes(o.material?.name)) shell.push(o.visible); });
+    return { mode: cameraRig.mode, shown: c?.visible ?? null, near: camera.near, far: camera.far, fov: camera.fov, shell,
+      wheel: c?.steeringWheel.rotation.z, // engine and road speed as the car shows them, both growing
+      dials: gauges ? [-gauges.tach.rotation.z, -gauges.speedo.rotation.z] : cluster && [-cluster.pointer.rotation.z, cluster.shown.speed],
+      gear: !cluster || (cluster.shown.gear === vehicle.telemetry.gear && cluster.shown.mode === vehicle.transferMode),
+      steer: vehicle.cornerStates[0].steer, option: document.querySelector('#settings [data-value="hood"] b').textContent };
+  });
+  const reach = (test, arg) => page.waitForFunction(test, arg, { timeout: 20000 }).then(() => true, () => false);
+  /** Presses C until the chase camera is back, one mode at a time. */
+  const chase = async () => {
+    for (;;) {
+      const mode = await page.evaluate(() => window.__sim.cameraRig.mode);
+      if (mode === 'chase') return;
+      await page.keyboard.press('c');
+      await reach((was) => window.__sim.cameraRig.mode !== was, mode);
+    }
+  };
+  /** E2-S20: the mouse turns the driver's head, zooms, and a double click looks ahead again. */
+  const lookAround = async (car) => {
+    const view = () => page.evaluate(() => {
+      const { cameraRig: { mode, head }, camera } = window.__sim;
+      return { mode, yaw: +head.yaw.toFixed(3), pitch: +head.pitch.toFixed(3), fov: +camera.fov.toFixed(1),
+        hint: !document.getElementById('key-help-look').hidden };
+    });
+    const { width, height } = page.viewportSize();
+    await page.mouse.move(width * 0.6, height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(width * 0.6 - 300, height * 0.3 + 60, { steps: 6 });
+    const turned = await reach(() => window.__sim.cameraRig.head.yaw > 0.9);
+    // The neck trails the body for a moment after a bend; then the horizon lies level with the car.
+    await page.evaluate(() => { window.__levelFrames = 0; });
+    const level = await reach(() => {
+      const { camera, carVisual } = window.__sim;
+      const across = camera.position.clone().set(1, 0, 0).applyQuaternion(camera.quaternion);
+      const up = camera.position.clone().set(0, 1, 0).applyQuaternion(carVisual.group.quaternion);
+      window.__levelFrames = Math.abs(across.dot(up)) < 0.003 ? window.__levelFrames + 1 : 0;
+      return window.__levelFrames > 20;
+    });
+    await page.mouse.up();
+    await page.mouse.wheel(0, -400);
+    await reach(() => window.__sim.camera.fov < 50);
+    const aside = await view();
+    await page.screenshot({ path: `${OUT}/09g-${car}-look.png` });
+    await page.mouse.dblclick(width * 0.6, height * 0.3);
+    const back = await reach(() => Math.abs(window.__sim.cameraRig.head.yaw) < 0.01 && window.__sim.camera.fov > 59.9);
+    const ahead = await view();
+    check(`${car}: dragging turns the driver's head, level with the car and without leaving the seat; double click looks ahead (E2-S20)`,
+      turned && back && aside.mode === 'hood' && ahead.mode === 'hood' && aside.pitch < -0.1 && aside.fov < 50 && aside.hint && level,
+      JSON.stringify({ level, aside, ahead }));
+  };
+  /** E2-S21: what the mirrors have done over `frames` frames, and the picture of the one on the driver's door in 16 by 16 greys. */
+  const mirrors = (frames = 30) => page.evaluate(async (frames) => {
+    const { mirrors } = window.__sim.cabin(), own = Object.getPrototypeOf(mirrors).draw, from = mirrors.pictures;
+    mirrors.draw = function (renderer, ...rest) { window.__renderer = renderer; own.call(this, renderer, ...rest); };
+    await new Promise((done) => { const next = () => (frames-- > 0 ? requestAnimationFrame(next) : done()); next(); });
+    const renderer = window.__renderer, { target, drawn } = mirrors.mirrors.find((m) => m.glass.name === 'MirrorLeft'), { width, height } = target;
+    const data = new Uint8Array(width * height * 4), greys = new Array(256).fill(0);
+    if (drawn) renderer.readRenderTargetPixels(target, 0, 0, width, height, data);
+    for (let i = 0; i < width * height; i++) greys[Math.floor((i % width) * 16 / width) + 16 * Math.floor(Math.floor(i / width) * 16 / height)] += data[i * 4 + 1] * 256 / (width * height);
+    return { pictures: mirrors.pictures - from, draws: mirrors.draws, live: mirrors.mirrors.filter((m) => m.glass.material === m.live).length, textures: renderer?.info.memory.textures, greys };
+  }, frames);
+  const apart = (a, b) => a.greys.reduce((sum, v, i) => sum + Math.abs(v - b.greys[i]), 0) / 256;
+  for (const car of ['jimny', 'prado']) {
+    if (car !== 'jimny') await switchCar(car);
+    await reach(() => window.__sim.cabin() !== null);
+    await chase();
+    await renderedFrame(page);
+    const outside = await seat();
+    await page.keyboard.press('c');
+    const entered = await reach(() => window.__sim.cabin()?.visible);
+    const inside = await seat();
+    check(`${car}: C enters the driver's view, with the cabin in place of the plain boxes (E2-S18 R1/R2, E2-S20)`,
+      entered && inside.mode === 'hood' && inside.option === 'Conductor' && inside.near < outside.near && inside.far === outside.far
+      && outside.shown === false && outside.shell.length >= 3 && outside.shell.every(Boolean) && !inside.shell.some(Boolean), JSON.stringify(inside));
+    const parked = await mirrors();
+    await page.keyboard.down('d');
+    await page.keyboard.down('w');
+    const moving = await reach(() => window.__sim.cabin().steeringWheel.rotation.z > 0.5 && window.__sim.vehicle.telemetry.speedKph > 12);
+    await renderedFrame(page);
+    const driven = await seat();
+    await page.screenshot({ path: `${OUT}/09e-${car}-driver.png` });
+    await page.keyboard.up('w');
+    await page.keyboard.up('d');
+    check(`${car}: steering wheel and instruments follow the car (E2-S18 R4, E2-S20 R9)`,
+      moving && driven.steer < 0 && driven.gear && driven.dials.every((v, i) => v > inside.dials[i] + 0.05), JSON.stringify(driven));
+    const turned = await mirrors();
+    await page.evaluate(() => window.__sim.settings.set('graphics', 'low'));
+    const low = await mirrors();
+    await page.evaluate(() => window.__sim.settings.set('graphics', 'high'));
+    const again = await mirrors();
+    await lookAround(car);
+    await page.keyboard.press('c');
+    await reach(() => !window.__sim.cabin().visible);
+    const left = await seat(), away = await mirrors();
+    const tell = ({ greys, ...rest }) => ({ ...rest, grey: Math.round(greys.reduce((a, b) => a + b) / 256) });
+    check(`${car}: the mirrors show what is behind, one picture a frame; none at the low level or outside the seat (E2-S21)`,
+      [parked, turned, again].every((m) => m.pictures > 20 && m.pictures <= 31 && m.draws > 5 && m.live >= 2) && apart(parked, turned) > 4
+      && [low, away].every((m) => m.pictures === 0 && m.live === 0) && away.textures < again.textures,
+      JSON.stringify({ apart: +apart(parked, turned).toFixed(1), parked: tell(parked), turned: tell(turned), low: tell(low), again: tell(again), away: tell(away) }));
+    check(`${car}: leaving the seat restores the camera planes and the shell (E2-S18 R6)`,
+      left.near === outside.near && left.far === outside.far && left.fov === outside.fov && left.shell.every(Boolean), JSON.stringify(left));
+  }
+  await switchCar('sport');
+  const other = await seat();
+  check('sport: no cabin, and the view on board is still «Capó» (E2-S18 R1/R6)', other.shown === null && other.option === 'Capó', JSON.stringify(other));
+  await switchCar('jimny');
+  await chase();
+}
 // E2-S12 T4: exercise the menu, closed/open map, delegates, reset and re-entry.
 {
   const menuForWorld = async () => {

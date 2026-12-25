@@ -24,6 +24,7 @@ import {
   LEGACY_TIRE,
   chassisVectors,
   type CarId,
+  type CameraFraming,
   type CarSpec,
   type RigidAxleSpec,
   type TransferSpec,
@@ -42,6 +43,7 @@ import {
 import type { SurfaceInfo, SurfaceKind, TrailKind, TrailSurfaceInfo, TrailSurfaceQuery } from '../world/surface';
 import { MAX_IMMERSION } from '../world/cocora/materials';
 import { TrailResistance } from './trailResistance';
+import { SolidContacts, type SolidField } from './solidContacts';
 
 export interface TerrainSampler {
   heightAt(x: number, z: number): number;
@@ -77,6 +79,8 @@ export interface Obstacle {
 export interface ObstacleSampler {
   /** Copia en `out` los obstáculos que pueden tocar un punto en (x, z). */
   near(x: number, z: number, out: Obstacle[]): number;
+  /** Solids met by the car's whole outline (E2-S17); absent on the small tracks. */
+  readonly solids?: SolidField;
 }
 
 // ---------- Constantes del vehículo ----------
@@ -494,6 +498,8 @@ export class Vehicle {
   liftArea = DEFAULT_LIFT_AREA;
   /** Altura del ojo del conductor para la cámara del capó. */
   hoodY = 1.18;
+  /** Camera framing of the active car; undefined = the rig's own. */
+  framing: CameraFraming | undefined;
   /** Brake data of the active car (`CarSpec.brakes`), cached on the cold path. */
   private brakeMaxTorque = LEGACY_BRAKES.maxTorque;
   private brakeShareFront = LEGACY_BRAKES.shareFront;
@@ -620,6 +626,7 @@ export class Vehicle {
   private surfaceStepId = 0;
   /** Búfer sin asignaciones para las consultas al campo de obstáculos. */
   private readonly nearObstacles: Obstacle[] = new Array(24);
+  private readonly solidContacts = new SolidContacts();
 
   constructor(
     private readonly params: ParamStore,
@@ -710,7 +717,9 @@ export class Vehicle {
     this.dragArea = spec.dragArea;
     this.liftArea = spec.liftArea;
     this.chassisContacts = chassisVectors(spec);
+    this.solidContacts.setCar(spec.outline);
     this.hoodY = spec.hoodY;
+    this.framing = spec.framing;
     this.brakeMaxTorque = spec.brakes.maxTorque;
     this.brakeShareFront = spec.brakes.shareFront;
     this.brakeShareRear = spec.brakes.shareRear;
@@ -743,6 +752,7 @@ export class Vehicle {
     if (this.aids !== null && spec.transfer !== null) {
       // Transfer-aware aids (E2-S8 §6.1–6.2): cold flags; the mode follows requestTransfer.
       this.aids.espOffInLow = spec.transfer.espOffInLow;
+      this.aids.espOffLocked = spec.transfer.espOffLocked === true;
       this.aids.tcsTorqueCutInLow = spec.transfer.tcsTorqueCutInLow;
     }
 
@@ -766,7 +776,22 @@ export class Vehicle {
     this.reset();
   }
 
+  /** How much foliage the car is pushing through, 0..1. */
+  get brush(): number {
+    return this.solidContacts.brush;
+  }
+
+  /** Closing speed of a new hit against a solid [m/s], reported once; 0 = none. */
+  takeImpact(): number {
+    const speed = this.solidContacts.impact;
+    this.solidContacts.impact = 0;
+    return speed;
+  }
+
   reset(): void {
+    this.solidContacts.reset();
+    // Every run starts with the fence posts standing.
+    this.obstacles?.solids?.restore();
     const x = this.spawn.x;
     const z = this.spawn.z;
 
@@ -981,10 +1006,10 @@ export class Vehicle {
     const steerInput = Math.sign(lockRad) * steerMax;
 
     // ---------------- Tren motriz ----------------
-    // Transfer case (E2-S8 design §4.3): 2H rear only, 4H/4L a 0.5 seed split
+    // Transfer case (E2-S8 design §4.3): the car's split in mode 0, locked modes a 0.5 seed split
     // with the centre-lock projection below. Legacy cars read `driveBias`.
     const transfer = this.transferSpec;
-    const frontShare = transfer === null ? P.driveBias : this.transferMode === 0 ? 0 : 0.5;
+    const frontShare = transfer === null ? P.driveBias : this.transferMode === 0 ? transfer.frontShare : 0.5;
     let drivenOmega = 0;
     let drivenCount = 0;
     for (let i = 0; i < 4; i++) {
@@ -1472,6 +1497,13 @@ export class Vehicle {
       }
     }
 
+    // Trunks, boulders and shrubs against the whole outline (E2-S17).
+    const solids = this.obstacles?.solids;
+    if (solids !== undefined) {
+      this.solidContacts.apply(dt, solids, this.position, q, this.velocity, this.omegaWorld,
+        this.forceAccum, this.forceApp, this.torqueAccum);
+    }
+
     // ---------------- Aerodinámica (por coche: ver `CarSpec`) ----------------
     const speed = this.velocity.length();
     if (speed > 0.05) {
@@ -1567,6 +1599,8 @@ export class Vehicle {
       }
     }
 
+    if (solids !== undefined) this.solidContacts.correct(this.position, this.quaternion, this.velocity);
+
     if (!this.isFiniteState()) {
       // Red de seguridad: un choque numérico deja el coche colgado en NaN.
       this.resetCount++;
@@ -1607,7 +1641,6 @@ export class Vehicle {
     t.transferMode = this.transferMode;
   }
 
-  /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */
   /**
    * Kinematic open differential (E2-S8 T13b, ADR D29), after the spin
    * integration and before the centre lock. An open diff with massless spider
@@ -1891,6 +1924,7 @@ export class Vehicle {
     return fUp;
   }
 
+  /** Empuja un punto del vehículo fuera de los obstáculos cilíndricos cercanos. */
   private applyObstacleContacts(p: THREE.Vector3, v: THREE.Vector3): void {
     const field = this.obstacles;
     if (!field) return;
