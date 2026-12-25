@@ -80,25 +80,25 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
   - Flowing stream and cascade, distant forest and ridges, own light, recorded water sound, dust and spray that follow logic (D54). Artifacts: `docs/specs/e2-s16-cocora-living-valley/`.
   - Open: water sound and mix not yet judged by ear in review; phone fps; straight gravel bands at the ford rim; sparse trees in Baja.
 
-- [ ] **E2-S17 · Solid scenery in Cocora** · `in progress` (implemented 2026-12-23, pending stakeholder review)
+- [x] **E2-S17 · Solid scenery in Cocora** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - Trunks, palms, boulders, shrubs and fence posts collide (D56). Artifacts: `docs/specs/e2-s17-solid-scenery/`.
 
-- [ ] **E2-S18 · Jimny driver's view** · `in progress` (implemented 2026-12-23 by direct order, pending stakeholder review)
+- [x] **E2-S18 · Jimny driver's view** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - Cabin model with live wheel, dials and levers in place of «Capó» for the Jimny. Spec: `docs/specs/e2-s18-jimny-cabin/spec.md`. ADR D58.
-- [ ] **E2-S19 · White Land Cruiser Prado 250 visual asset** · `in progress` (ordered directly 2026-12-23, result pending stakeholder review)
+- [x] **E2-S19 · White Land Cruiser Prado 250 visual asset** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - Model and comparison pictures (D59). [Spec](specs/e2-s19-prado/spec.md) and [reference survey](specs/e2-s19-prado/research.md) on `feat/e2-s19-prado`.
   - Drivable as the fifth car, «Prado», with the data of the 2.8 diesel TX-H (ordered directly; D60). Behaviour checks in `scripts/prado-physics.ts`; full lap with `node scripts/drive-lap.mjs prado`.
 
-- [ ] **E2-S20 · Prado driver's view and looking around** · `in progress` (ordered directly 2026-12-23, result pending stakeholder review)
+- [x] **E2-S20 · Prado driver's view and looking around** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - Mouse look in the driver's seat of the cars with a cabin, the Jimny's interior finished all round (D61), and the Prado's own cabin. Spec: `docs/specs/e2-s20-prado-cabin/spec.md`.
 
-- [ ] **E2-S21 · Mirrors that show what is behind** · `in progress` (ordered directly 2026-12-24, result pending stakeholder review)
+- [x] **E2-S21 · Mirrors that show what is behind** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - Live pictures in the three mirrors of the Jimny and the Prado, mirrors shaped after photographs, painted ones at the low level (D66). Spec: `docs/specs/e2-s21-mirrors/spec.md`.
 
-- [ ] **E2-S22 · Cruise mode** · `in progress` (ordered directly 2026-12-24 as something to try, result pending stakeholder review)
+- [x] **E2-S22 · Cruise mode** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - E keeps the present speed; W and S raise or lower it a little (D67). Spec: `docs/specs/e2-s22-cruise/spec.md`.
 
-- [ ] **E2-S15 · Long scenic off-road drive through Cocora** · `in progress` (implemented 2026-12-23, awaiting stakeholder review)
+- [x] **E2-S15 · Long scenic off-road drive through Cocora** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - Stakeholder idea (2026-12-22): a drive almost as long as the 28 km Nordschleife, without scored tests. The land itself leads the car through obstacles (crossed ruts several times, a stony climb, fords, mud), and the ride is also a visual experience that never looks repeated. Decided 2026-12-22: it replaces the scored seven-section trial in the menu. Depends on E2-S14.
   - «Paseo del Cocora»: 28 km in eight chapters, streamed, with solid plants and landmarks (D62–D65). Artifacts: `docs/specs/e2-s15-paseo-cocora/`. Proof: `node scripts/drive-lap.mjs [car]`, `node scripts/drive-check.mjs`.
   - The trial stays in the menu until the stakeholder accepts the drive. Open: review on the player's own screen, and phones (suspended).
