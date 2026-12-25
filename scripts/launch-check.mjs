@@ -461,6 +461,7 @@ for (let i = 0; i < trackOracle.length; i++) {
 const seenIds = seenTracks.map((t) => t.mode).join(',');
 const rotationStartIdx = oracleIds.indexOf(rotationStart);
 const expectedRotation = oracleIds.map((_, i) => oracleIds[(rotationStartIdx + 1 + i) % oracleIds.length]).join(',');
+check('solo quedan Barranquilla y las dos de Cocora, más el Nordschleife (E4-S2)', oracleIds.join() === 'monaco,cocora,paseo', oracleIds.join());
 check('T rota por los circuitos del oráculo', seenIds === expectedRotation,
   `${seenIds} (esperado ${expectedRotation})`);
 check('cada circuito trae su insignia del oráculo',
@@ -621,8 +622,8 @@ check('M cierra el menú', menuClosed);
 // Se deja el coche siguiente en el circuito inicial para el resto de comprobaciones
 await page.keyboard.press('v');
 await page.waitForTimeout(300);
-// Baja, Trocha, Paseo (still loading is fine) and back to Barranquilla.
-for (let i = 0; i < 3; i++) {
+// From the menu's pick, past the Paseo (still loading is fine), back to the first track.
+for (let i = oracleIds.indexOf(menuTargetTrack); i < oracleIds.length; i++) {
   await page.keyboard.press('t');
   await page.waitForTimeout(300);
 }

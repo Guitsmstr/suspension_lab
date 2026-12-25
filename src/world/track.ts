@@ -1,8 +1,8 @@
 /**
  * Circuitos conmutables y barrera perimetral que cierra el mapa pequeño.
  *
- * Cuatro trazados en dos superficies que usan casi todo el mapa (±140 m):
- * (ver listado abajo). El Nürburgring Nordschleife 1:1 vive en su propio
+ * Barranquilla es el único circuito del mapa pequeño (±140 m); los trazados
+ * retirados (`LEGACY_ROADS`) solo conservan su huella en el terreno. El Nürburgring Nordschleife 1:1 vive en su propio
  * mundo grande (`src/world/ring/`, ~6×5 km con streaming) y solo comparte
  * con este módulo la ficha `TRACKS.nurburgring` (menú, minimapa, crono):
  * no entra en TRACK_ORDER y el esculpido/superficies de aquí no lo tocan.
@@ -11,13 +11,6 @@
  *   · `monaco` — "Barranquilla" (~2000 m): anillo en B dibujado por el
  *     usuario por todo el mapa, con perimetral rápida e interior técnico
  *     (id interno histórico `monaco`; 9 m de ancho, salida en la recta oeste).
- *   · `interlagos` — "Interlagos Mini" (~410 m): mixto centro-este con S
- *     inicial, curva ciega, horquilla y subida.
- * - Tierra:
- *   · `baja` — "Baja Whoops" (~450 m): rápida oeste con la recta de badenes
- *     como tramo de saltos y una cerrada al fondo.
- *   · `stadium` — "Estadio Rallycross" (~290 m): técnico centro-oeste
- *     alrededor de la meseta: horquilla y esses.
  *
  * - La calzada es una malla densa (estaciones cada 0,5 m, carriles cada ≤1 m)
  *   ceñida al terreno analítico (la misma función de altura que usa la física),
@@ -39,15 +32,16 @@ import { COCORA_TRACK, COCORA_TRACK_ID } from './cocora/route';
 import { NURBURGRING_DEF } from './ring/ringDef';
 import { PASEO_TRACK, PASEO_TRACK_ID } from './drive/card';
 
-export const SMALL_ROAD_IDS = ['monaco', 'interlagos', 'baja'] as const;
+export const SMALL_ROAD_IDS = ['monaco'] as const;
 type ClosedTrackId = typeof SMALL_ROAD_IDS[number] | 'nurburgring';
+type LegacyRoadId = 'interlagos' | 'baja' | 'stadium';
 export type TrackId = ClosedTrackId | typeof COCORA_TRACK_ID | typeof PASEO_TRACK_ID;
 /** Alias histórico: antes solo había dos modos (asfalto/tierra). */
 export type TrackMode = TrackId;
 export type TrackSurface = 'asfalto' | 'tierra';
 
 export interface TrackDef {
-  id: ClosedTrackId | 'stadium';
+  id: ClosedTrackId | LegacyRoadId;
   /** Nombre del trazado (se muestra en el HUD y el menú). */
   name: string;
   surface: TrackSurface;
@@ -291,6 +285,14 @@ export const TRACKS: Record<ClosedTrackId, TrackDef> & { cocora: typeof COCORA_T
     // En esta pista el terreno va casi liso por defecto (ver applyTrack).
     defaultRoughness: 0.1,
   },
+};
+
+/**
+ * Roads that are no longer tracks: absent from selection, spawn, minimap and
+ * visible road meshes. They stay as data because they shaped the ground,
+ * surfaces and scenery that Barranquilla still uses, in this authoring order.
+ */
+export const LEGACY_ROADS: Readonly<Record<LegacyRoadId, Readonly<TrackDef>>> = {
   interlagos: {
     id: 'interlagos',
     name: 'Interlagos Mini',
@@ -341,25 +343,22 @@ export const TRACKS: Record<ClosedTrackId, TrackDef> & { cocora: typeof COCORA_T
     width: 6,
     edgeLines: false,
   },
+  stadium: {
+    id: 'stadium',
+    name: 'Estadio Rallycross',
+    surface: 'tierra',
+    inspiration: 'Rallycross / Stadium Super Trucks',
+    description: 'Técnico centro-oeste: horquilla y esses sin respiro.',
+    badge: '🏜 Estadio Rallycross · tierra',
+    points: [
+      [-15, 22], [15, 26], [31, 46], [21, 70], [-9, 76],
+      [-39, 66], [-59, 46], [-65, 16], [-49, -4], [-25, -8],
+    ],
+    width: 5.5,
+    edgeLines: false,
+  },
 };
-
-// Preserve the final shared-world footprint, including authoring order. This
-// road is intentionally absent from selection, spawn and visible road meshes.
-const LEGACY_STADIUM: Readonly<TrackDef> = Object.freeze({
-  id: 'stadium',
-  name: 'Estadio Rallycross',
-  surface: 'tierra',
-  inspiration: 'Rallycross / Stadium Super Trucks',
-  description: 'Técnico centro-oeste: horquilla y esses sin respiro.',
-  badge: '🏜 Estadio Rallycross · tierra',
-  points: Object.freeze(([
-    [-15, 22], [15, 26], [31, 46], [21, 70], [-9, 76],
-    [-39, 66], [-59, 46], [-65, 16], [-49, -4], [-25, -8],
-  ] as const).map((p) => Object.freeze(p))),
-  width: 5.5,
-  edgeLines: false,
-});
-const LEGACY_SHARED_ROADS = Object.freeze([...SMALL_ROAD_IDS.map((id) => TRACKS[id]), LEGACY_STADIUM]);
+const LEGACY_SHARED_ROADS = Object.freeze([TRACKS.monaco, LEGACY_ROADS.interlagos, LEGACY_ROADS.baja, LEGACY_ROADS.stadium]);
 
 /** Compatibility oracle for overlapping shared-world roads, not selectable tracks. */
 export function legacySharedRoads(): readonly Readonly<TrackDef>[] { return LEGACY_SHARED_ROADS; }
@@ -368,7 +367,7 @@ export const TRACK_ORDER: readonly TrackId[] = [...SMALL_ROAD_IDS, COCORA_TRACK_
 /**
  * El Nürburgring 1:1 vive fuera del mundo pequeño (ver `src/world/ring/`):
  * no entra en TRACK_ORDER (esculpido, superficies y decoración del mapa de
- * 320 m no lo tocan) y la tecla T solo rota los cuatro trazados clásicos.
+ * 320 m no lo tocan) y la tecla T no pasa por él.
  * Se entra desde su sección del menú.
  */
 export const RING_TRACK_ID = 'nurburgring';

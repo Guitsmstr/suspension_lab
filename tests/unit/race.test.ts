@@ -11,7 +11,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { RaceDirector, fmtTime, tenthKey } from '../../src/world/race';
-import { TRACKS, trackCenterline } from '../../src/world/track';
+import { LEGACY_ROADS, TRACKS, trackCenterline } from '../../src/world/track';
 
 // ---------------------------------------------------------------- stub seam
 
@@ -65,7 +65,7 @@ function releaseHud(hud: HudStub): void {
 // ------------------------------------------------------------ driving model
 
 const CENTER = trackCenterline(TRACKS.monaco, 400);
-const BAJA_PTS = trackCenterline(TRACKS.baja, 400);
+const BAJA_PTS = trackCenterline(LEGACY_ROADS.baja, 400);
 const N = CENTER.length; // 400 = SAMPLES; teleport threshold is N/4 = 100
 
 /** Ten jumps of +40 samples: full forward lap, all 8 sectors, no teleport
@@ -234,7 +234,7 @@ describe('race rules (R1–R10)', () => {
       driveOn(dir, CENTER, FULL_LAP, 2);
       assert.equal(dir.laps, 1);
       assert.equal(dir.lastLap, 20);
-      dir.setTrack(TRACKS.baja);
+      dir.setTrack(LEGACY_ROADS.baja);
       assert.equal(dir.lastLap, null);
       assert.equal(dir.bestLap, null);
       assert.equal(dir.laps, 0);

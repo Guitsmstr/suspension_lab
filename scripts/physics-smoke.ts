@@ -23,6 +23,7 @@ import {
   TRACK_BOUND,
   buildTrack,
   enforceTrackBounds,
+  LEGACY_ROADS,
   legacySharedRoads,
   makeTrackCarve,
   trackCenterline,
@@ -1181,7 +1182,7 @@ scenario('El agarre depende de la superficie', (_p, terrain, _v) => {
   const muAt = (x: number, z: number): number =>
     terrain.surfaceMuAt ? terrain.surfaceMuAt(x, z) : 1;
   const meta = trackSpawn(TRACKS.monaco);
-  const baja = trackSpawn(TRACKS.baja);
+  const baja = trackSpawn(LEGACY_ROADS.baja);
 
   check('la meta de Barranquilla es asfalto', muAt(meta.x, meta.z) > 0.95,
     `μ=${muAt(meta.x, meta.z).toFixed(2)}`);
@@ -1926,8 +1927,8 @@ console.log('\n▶ Surface budget: bounded evaluations per substep (T6)');
     return { spawn: { x, z, yaw }, steps: n, evals: index.evals - startEvals, queries: index.queries - startQueries, peak };
   };
   const monaco = trackSpawn(TRACKS.monaco);
-  const baja = trackSpawn(TRACKS.baja);
-  const interlagos = trackSpawn(TRACKS.interlagos);
+  const baja = trackSpawn(LEGACY_ROADS.baja);
+  const interlagos = trackSpawn(LEGACY_ROADS.interlagos);
   const want = RETAINED_WORLD.d9;
   const stadium = want.spawn;
   drive(monaco.x, monaco.z, monaco.yaw, 3, { ...NO_INPUT, throttle: 0.6 });
@@ -3665,7 +3666,7 @@ console.log('\n▶ E2-S8 T8: rigid axles (J11–J14, J18, visual sync)');
 
   // J18 also runs the actual Baja centerline and height geometry continuously.
   {
-    const def = TRACKS.baja;
+    const def = LEGACY_ROADS.baja;
     const line = trackCenterline(def);
     const terrain = new Terrain(new ParamStore());
     const v = jimnyOn({

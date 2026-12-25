@@ -344,3 +344,9 @@ Ordered directly by the stakeholder as an experiment (E2-S22): keyboard pedals a
 - **Key E**, next to W, switches it. The same W and S then move the chosen speed: a tap by one step, holding steadily. No new keys to learn while driving, and Shift stays with the steering test.
 - **Emergency.** Holding S brakes harder with time, and the handbrake ends the mode.
 - **Controller.** A proportional and integral foot in `src/vehicle/cruise.ts`, stepped with the physics ahead of `Vehicle.step`, which does not know about it. Near rest the brake stays below the share that selects reverse, and the handbrake holds the car.
+
+## D68 — Four tracks: Interlagos Mini and Baja Whoops retired · 2026-12-25 · accepted
+
+The stakeholder keeps four tracks: Barranquilla, the Nordschleife and both versions of Cocora, the short Trocha and the long Paseo. This replaces the plan of 2026-12-22 to drop the Trocha once the Paseo was accepted.
+
+The retired roads leave the menu, the `T` key, saved settings (which fall back to Barranquilla) and the scene. Like the Stadium before them, they stay as data in `LEGACY_ROADS`, because they shaped the ground, surfaces and scenery of the map that Barranquilla shares. Removing that footprint would change how Barranquilla drives and break its parity baselines.
