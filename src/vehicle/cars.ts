@@ -247,6 +247,12 @@ export interface TireSpec {
   surfaceGrip: { dirt: number; grass: number } | null;
   /** Relative mud grip in Cocora only; defaults to 1. */
   trailMudGrip?: number;
+  /**
+   * Rolling resistance [N per N of load] that really slows the car on the road
+   * circuits (E2-S23). Absent = the shared term, which costs a rolling wheel
+   * nothing; the trails of Cocora have their own.
+   */
+  rollingDrag?: number;
 }
 /** Hill descent control data (E2-S8 design §6.3). */
 export interface HdcSpec {
@@ -857,7 +863,7 @@ const PRADO_GEARBOX: GearboxSpec = {
   ratios: [4.413, 2.808, 1.95, 1.511, 1.274, 1.0, 0.793, 0.651],
   reverseRatio: 3.645,
   finalDrive: 3.583,
-  efficiency: 0.77, // converter and permanent four-wheel drive losses
+  efficiency: 0.83, // converter and permanent four-wheel drive losses
   shiftUpRpm: [1700, 3700],
   shiftDownRpm: [1050, 1900],
   hysteresisRpm: 200,
@@ -866,7 +872,7 @@ const PRADO_GEARBOX: GearboxSpec = {
   cutResidual: 0.4,
   cutRamp: 0.12,
   reverseCut: true,
-  speedLimit: 170 / 3.6,
+  speedLimit: 173 / 3.6, // at the wheels: the car settles at 169 km/h
   cruiseUpshiftAccel: 0.25,
   loadAwareUpshift: true,
 };
@@ -1351,7 +1357,7 @@ export const CARS: Record<CarId, CarSpec> = {
     gearbox: PRADO_GEARBOX,
     // 340 / 335 mm ventilated discs, 64 % front.
     brakes: { maxTorque: 11000, shareFront: 0.32, shareRear: 0.18, handbrakeTorque: 2800 },
-    tire: { muLongScale: 1.14, surfaceGrip: { dirt: 1.1, grass: 1.1 }, trailMudGrip: 1.45 },
+    tire: { muLongScale: 1.14, surfaceGrip: { dirt: 1.1, grass: 1.1 }, trailMudGrip: 1.45, rollingDrag: 0.012 },
     aids: {
       abs: { ...KWID_AIDS.abs },
       // Active traction control: the brakes hold a spinning wheel to its peer.

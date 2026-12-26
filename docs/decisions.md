@@ -350,3 +350,15 @@ Ordered directly by the stakeholder as an experiment (E2-S22): keyboard pedals a
 The stakeholder keeps four tracks: Barranquilla, the Nordschleife and both versions of Cocora, the short Trocha and the long Paseo. This replaces the plan of 2026-12-22 to drop the Trocha once the Paseo was accepted.
 
 The retired roads leave the menu, the `T` key, saved settings (which fall back to Barranquilla) and the scene. Like the Stadium before them, they stay as data in `LEGACY_ROADS`, because they shaped the ground, surfaces and scenery of the map that Barranquilla shares. Removing that footprint would change how Barranquilla drives and break its parity baselines.
+
+## D69 — The Prado loses speed to its tyres; checked against road tests · 2026-12-25 · accepted
+
+The stakeholder asked whether 167 km/h was too slow for the Prado and ordered its behaviour checked against real data and corrected where needed. It was right: Toyota gives 169 km/h and tests report 165 to 170. Acceleration, braking and lateral grip also matched the measured figures.
+
+Coasting did not. The shared rolling-resistance term enters both the chassis and the wheel spin equation, so on a rolling wheel it cancels out, and the Prado took 20 s to fall from 100 to 80 km/h. `TireSpec.rollingDrag` now applies the loss as a torque on the wheel. Only the Prado has it (1.2 %, an estimate): correcting the shared term would change the other four cars, whose drag and parity baselines were calibrated without it. The trails of Cocora keep their own resistance.
+
+Driveline efficiency had been hiding the missing loss, so it rises from 0.77 to 0.83, and the governor moves so that the car settles at 169 km/h.
+
+## D70 — The first motorcycle will be a Yamaha Ténéré 700 · 2026-12-26 · accepted
+
+When the garage expands to motorcycles, the first is the Ténéré 700, not the Africa Twin. It has less bodywork, a tubular frame and a distinctive front, so a model built by script should come closer to the original, and it suits Cocora. Nothing is built now (backlog E2-S24).

@@ -98,6 +98,15 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 - [x] **E2-S22 · Cruise mode** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - E keeps the present speed; W and S raise or lower it a little (D67). Spec: `docs/specs/e2-s22-cruise/spec.md`.
 
+- [x] **E2-S23 · Prado behaviour against measured data** · `done` (merged 2026-12-26 at the stakeholder's request; independent validation not run)
+  - Compared with road tests; rolling losses and driveline corrected (D69). Data: `docs/specs/e2-s19-prado/research.md`. Branch stacked on E4-S2.
+  - Open: the other four cars still coast without rolling losses on the road circuits.
+
+- [ ] **E2-S24 · Yamaha Ténéré 700 (first motorcycle)** · `draft` (not scheduled; for the next expansion)
+  - Stakeholder choice 2026-12-26 over the Africa Twin (D70). Do not start without their order.
+  - First step proposed: model only the front end, tank and engine and compare them with photographs from matched angles; go on only if it reads as a Ténéré.
+  - To settle at the spec: rideable or display only, panniers, rider figure, official figures. Riding needs its own story: the physics assumes four wheels, with no lean, balance or falls.
+
 - [x] **E2-S15 · Long scenic off-road drive through Cocora** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - Stakeholder idea (2026-12-22): a drive almost as long as the 28 km Nordschleife, without scored tests. The land itself leads the car through obstacles (crossed ruts several times, a stony climb, fords, mud), and the ride is also a visual experience that never looks repeated. Decided 2026-12-22: it replaces the scored seven-section trial in the menu. Depends on E2-S14.
   - «Paseo del Cocora»: 28 km in eight chapters, streamed, with solid plants and landmarks (D62–D65). Artifacts: `docs/specs/e2-s15-paseo-cocora/`. Proof: `node scripts/drive-lap.mjs [car]`, `node scripts/drive-check.mjs`.
@@ -108,7 +117,7 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 - [x] **E4-S1 · PC interface** · `done` (merged 2026-12-23 at the stakeholder's request; independent validation not run)
   - Start screen, clean driving HUD, pause and settings, manual Alta/Baja graphics, tuning drawer. PC only. Spec, design and tasks approved 2026-12-22 (D50). Artifacts: `docs/specs/e4-s1-pc-interface/`. Branch stacked on E2-S12, which must merge first.
 
-- [ ] **E4-S2 · Four tracks** · `in progress` (ordered directly 2026-12-25, result pending stakeholder review)
+- [x] **E4-S2 · Four tracks** · `done` (merged 2026-12-26 at the stakeholder's request; independent validation not run)
   - Only Barranquilla, Nordschleife, Trocha and Paseo del Cocora remain; Interlagos Mini and Baja Whoops are retired (D68).
 
 ## E3 — Technical debt (from the 2026-10-14 technical diagnosis · prioritized)

@@ -49,10 +49,15 @@ The trim above is the 2.8 turbo diesel, not the 2.4 turbo petrol hybrid sold in 
 
 | Behaviour | Published | Simulated (flat asphalt) |
 | --- | --- | --- |
-| 0–100 km/h | 12.3 s (Toyota); 11.0 s ([Auto Bild test](https://www.autobild.de/artikel/toyota-land-cruiser-2.8-l-d-4d-test-28772153.html)) | 10.8 s |
-| Top speed | 169 km/h (Toyota UK, 105 mph); 175 km/h (auto-data) | 167 km/h |
-| 100–0 km/h | about 39.7 m (Auto Bild, taken from a search summary) | 41.7 m |
+| 0–100 km/h | 12.3 s (Toyota); measured 11.0 s ([Auto Bild](https://www.autobild.de/artikel/toyota-land-cruiser-2.8-l-d-4d-test-28772153.html)), 11.27 and 11.47 s ([CarExpert](https://www.carexpert.com.au/car-videos/watch/L7v81vHA)), 10.69 s (South African VX-L test) | 10.6 s |
+| 80–120 km/h | measured 8.68 s (CarExpert, Altitude) | 8.7 s |
+| Top speed | 169 km/h (Toyota UK, 105 mph); 170 km/h ([cars-data](https://cars-data.com/en/toyota/land-cruiser/2024/250-2-8-d-4d-navigator--110365/specs)); 165 km/h (Auto Bild); 175 km/h (auto-data) | 169 km/h |
+| 100–0 km/h | measured 39.7 m (Auto Bild), 42.16 and 42.45 m (CarExpert) | 41.7 m |
+| Coasting, 100 to 80 km/h | not published; follows from drag, 1.2 % rolling resistance (estimate) and engine braking | 13.5 s (20 s before E2-S23) |
+| Lateral limit | 0.70 g ([Edmunds](https://www.edmunds.com/car-news/2026-toyota-land-cruiser-tested.html), the hybrid of the same platform) | 0.68 g |
 | Turning circle | 12.0 m | 11.95 m at the outer front tyre |
-| Roll in a bend | not published | 7.0°/g, 0.69 g limit |
+| Roll in a bend | not published | 7.0°/g |
 
 Not expressed by the simulation: torque converter multiplication (the slipping launch clutch stands in), Torsen torque biasing (the open centre keeps 40:60), an unlocked low range (4L is always centre-locked), a rear differential lock, adaptive dampers, stabiliser disconnect and terrain modes.
+
+The E2-S23 figures were read from search summaries of the cited tests, not from the full articles.
