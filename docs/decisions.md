@@ -358,3 +358,7 @@ The stakeholder asked whether 167 km/h was too slow for the Prado and ordered it
 Coasting did not. The shared rolling-resistance term enters both the chassis and the wheel spin equation, so on a rolling wheel it cancels out, and the Prado took 20 s to fall from 100 to 80 km/h. `TireSpec.rollingDrag` now applies the loss as a torque on the wheel. Only the Prado has it (1.2 %, an estimate): correcting the shared term would change the other four cars, whose drag and parity baselines were calibrated without it. The trails of Cocora keep their own resistance.
 
 Driveline efficiency had been hiding the missing loss, so it rises from 0.77 to 0.83, and the governor moves so that the car settles at 169 km/h.
+
+## D70 — The first motorcycle will be a Yamaha Ténéré 700 · 2026-12-26 · accepted
+
+When the garage expands to motorcycles, the first is the Ténéré 700, not the Africa Twin. It has less bodywork, a tubular frame and a distinctive front, so a model built by script should come closer to the original, and it suits Cocora. Nothing is built now (backlog E2-S24).
