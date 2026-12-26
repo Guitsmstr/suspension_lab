@@ -75,15 +75,29 @@ function atRest(check: Report): void {
 
 function straightLine(check: Report): void {
   const v = prado();
-  let t100 = -1, top = 0;
+  let t80 = -1, t100 = -1, t120 = -1, top = 0;
   for (let i = 0; i < 60 / DT; i++) {
     v.step(DT, GO);
+    if (t80 < 0 && v.telemetry.speedKph >= 80) t80 = (i + 1) * DT;
     if (t100 < 0 && v.telemetry.speedKph >= 100) t100 = (i + 1) * DT;
+    if (t120 < 0 && v.telemetry.speedKph >= 120) t120 = (i + 1) * DT;
     top = Math.max(top, v.telemetry.speedKph);
   }
-  check('E2-S19 0–100 km/h in 10.5–12.5 s (Toyota 12.3 s, Auto Bild measured 11.0 s)', t100 >= 10.5 && t100 <= 12.5, `${t100.toFixed(2)} s`);
-  check('E2-S19 top speed 165–175 km/h, governed (Toyota 169–175 km/h)', top >= 165 && top <= 175 && v.telemetry.gear >= 6,
+  check('E2-S19 0–100 km/h in 10.5–12.5 s (Toyota 12.3 s; measured 10.7–11.5 s)', t100 >= 10.5 && t100 <= 12.5, `${t100.toFixed(2)} s`);
+  check('E2-S23 80–120 km/h in 8.2–9.2 s (CarExpert measured 8.68 s)', t80 > 0 && t120 - t80 >= 8.2 && t120 - t80 <= 9.2, `${(t120 - t80).toFixed(2)} s`);
+  check('E2-S23 top speed 167–171 km/h, governed (Toyota UK 105 mph = 169 km/h)', top >= 167 && top <= 171 && v.telemetry.gear >= 6,
     `${top.toFixed(1)} km/h in gear ${v.telemetry.gear}`);
+
+  // Off the pedals: air, tyres and engine slow it down together.
+  const c = rolling(104 / 3.6);
+  let c100 = -1, c80 = -1;
+  for (let i = 0; i < 30 / DT && c80 < 0; i++) {
+    c.step(DT, REST);
+    if (c100 < 0 && c.telemetry.speedKph <= 100) c100 = i * DT;
+    if (c.telemetry.speedKph <= 80) c80 = i * DT;
+  }
+  check('E2-S23 coasts from 100 to 80 km/h in 11–16 s: drag, 1.2 % rolling resistance and engine', c80 > 0 && c80 - c100 >= 11 && c80 - c100 <= 16,
+    `${(c80 - c100).toFixed(1)} s, ${(20 / 3.6 / (c80 - c100)).toFixed(2)} m/s²`);
 
   const b = rolling(105 / 3.6);
   let from = -1, gap = 0;
@@ -92,7 +106,7 @@ function straightLine(check: Report): void {
     if (from < 0 && b.telemetry.speedKph <= 100) from = b.position.z;
     if (b.telemetry.speed < 0.3) { gap = b.position.z - from; break; }
   }
-  check('E2-S19 100–0 km/h in 36–44 m without spinning (Auto Bild 39.7 m)', gap >= 36 && gap <= 44 && Math.abs(yawOf(b)) * DEG < 2,
+  check('E2-S19 100–0 km/h in 36–44 m without spinning (measured 39.7–42.5 m)', gap >= 36 && gap <= 44 && Math.abs(yawOf(b)) * DEG < 2,
     `${gap.toFixed(1)} m, heading off ${(yawOf(b) * DEG).toFixed(2)}°`);
 }
 

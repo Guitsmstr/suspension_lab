@@ -495,6 +495,7 @@ export class Vehicle {
   sprungMassRear = SPRUNG_MASS_REAR;
   /** Aerodinámica del coche activo (ver `CarSpec.dragArea/liftArea`). */
   dragArea = DEFAULT_DRAG_AREA;
+  private rollingDrag = 0;
   liftArea = DEFAULT_LIFT_AREA;
   /** Altura del ojo del conductor para la cámara del capó. */
   hoodY = 1.18;
@@ -715,6 +716,7 @@ export class Vehicle {
     this.sprungMassRear = (this.sprungMass * (1 - spec.frontShare)) / 2;
     this.inertia.set(spec.inertia[0], spec.inertia[1], spec.inertia[2]);
     this.dragArea = spec.dragArea;
+    this.rollingDrag = spec.tire.rollingDrag ?? 0;
     this.liftArea = spec.liftArea;
     this.chassisContacts = chassisVectors(spec);
     this.solidContacts.setCar(spec.outline);
@@ -1374,6 +1376,12 @@ export class Vehicle {
       if (engBrake < 0 && Math.abs(st.wheelOmega) > 1e-3) {
         // Freno motor: se opone al giro sin invertirlo (como los frenos).
         const dOmega = (-engBrake * dt) / iw;
+        st.wheelOmega -= Math.sign(st.wheelOmega) * Math.min(dOmega, Math.abs(st.wheelOmega));
+      }
+      // Tyre losses as a torque on the wheel (E2-S23). The term in `fx` above
+      // cancels out on a rolling wheel, because the spin equation receives it too.
+      if (this.rollingDrag > 0 && trail === null) {
+        const dOmega = (this.rollingDrag * rrMul * fTz * this.wheelRadius * dt) / iw;
         st.wheelOmega -= Math.sign(st.wheelOmega) * Math.min(dOmega, Math.abs(st.wheelOmega));
       }
       let brakeTorque = i === 0 ? brakeFL : i === 1 ? brakeFR : i === 2 ? brakeRL : brakeRR;
