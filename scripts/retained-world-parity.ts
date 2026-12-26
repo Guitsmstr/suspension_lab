@@ -12,7 +12,7 @@ import { buildScenery } from '../src/world/scenery';
 import { surfaceInfoAt, type SurfaceInfo } from '../src/world/surface';
 import { Terrain } from '../src/world/terrain';
 import {
-  enforceTrackBounds, makeTrackCarve, routeKeepOut, TRACKS, trackSpawn, trackSurfaceSamples,
+  enforceTrackBounds, LEGACY_ROADS, makeTrackCarve, routeKeepOut, TRACKS, trackSpawn, trackSurfaceSamples,
 } from '../src/world/track';
 import { RETAINED_WORLD } from './fixtures/e2s12-retained-world';
 
@@ -135,7 +135,7 @@ export async function runRetainedWorldParity(
         if (visitTrail && beforeReplay?.(v, terrain, obstacles)) trailVisits++;
         const ring = track === 'nurburgring';
         terrain.useRing = obstacles.useRing = ring;
-        const { x, z, yaw } = ring ? ringSpawn() : trackSpawn(TRACKS[track]);
+        const { x, z, yaw } = track === 'nurburgring' ? ringSpawn() : trackSpawn(track === 'monaco' ? TRACKS.monaco : LEGACY_ROADS[track]);
         v.setSpawn(x, z, yaw);
         const initialResets = v.resetCount;
         const hashes: string[] = [];

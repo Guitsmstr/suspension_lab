@@ -18,6 +18,10 @@ describe('settings', () => {
     assert.deepEqual(got, { ...DEFAULT_SETTINGS, graphics: 'low', car: 'jimny' });
   });
 
+  it('sends a player who last drove a retired track to Barranquilla', () => {
+    for (const track of ['interlagos', 'baja']) assert.equal(parseSettings(JSON.stringify({ track })).track, 'monaco');
+  });
+
   it('persists a change, notifies once and survives blocked storage', () => {
     const saved = new Map<string, string>();
     const store = new SettingsStore({ getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) });

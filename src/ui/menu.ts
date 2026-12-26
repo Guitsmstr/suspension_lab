@@ -1,5 +1,5 @@
 /**
- * Menú principal: garaje (los dos coches), circuitos (los cuatro trazados
+ * Menú principal: garaje (los dos coches), circuitos (los trazados
  * agrupados por superficie) y cámara. Se abre con `M`, se cierra con `M`,
  * `Esc` o el botón "Conducir".
  */

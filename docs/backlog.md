@@ -101,12 +101,15 @@ Stories in `draft` need refinement: acceptance criteria, dependencies, and resol
 - [x] **E2-S15 · Long scenic off-road drive through Cocora** · `done` (merged 2026-12-25 at the stakeholder's request after driving the Prado; independent validation not run)
   - Stakeholder idea (2026-12-22): a drive almost as long as the 28 km Nordschleife, without scored tests. The land itself leads the car through obstacles (crossed ruts several times, a stony climb, fords, mud), and the ride is also a visual experience that never looks repeated. Decided 2026-12-22: it replaces the scored seven-section trial in the menu. Depends on E2-S14.
   - «Paseo del Cocora»: 28 km in eight chapters, streamed, with solid plants and landmarks (D62–D65). Artifacts: `docs/specs/e2-s15-paseo-cocora/`. Proof: `node scripts/drive-lap.mjs [car]`, `node scripts/drive-check.mjs`.
-  - The trial stays in the menu until the stakeholder accepts the drive. Open: review on the player's own screen, and phones (suspended).
+  - The stakeholder keeps both versions in the menu, the short trial and the long drive (2026-12-25, D68). Open: phones (suspended).
 
 ## E4 — Interface
 
 - [x] **E4-S1 · PC interface** · `done` (merged 2026-12-23 at the stakeholder's request; independent validation not run)
   - Start screen, clean driving HUD, pause and settings, manual Alta/Baja graphics, tuning drawer. PC only. Spec, design and tasks approved 2026-12-22 (D50). Artifacts: `docs/specs/e4-s1-pc-interface/`. Branch stacked on E2-S12, which must merge first.
+
+- [ ] **E4-S2 · Four tracks** · `in progress` (ordered directly 2026-12-25, result pending stakeholder review)
+  - Only Barranquilla, Nordschleife, Trocha and Paseo del Cocora remain; Interlagos Mini and Baja Whoops are retired (D68).
 
 ## E3 — Technical debt (from the 2026-10-14 technical diagnosis · prioritized)
 

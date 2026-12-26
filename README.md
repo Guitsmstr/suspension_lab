@@ -60,7 +60,7 @@ provoca un fallo controlado para comprobarlo). Las capturas quedan en `.launch/`
 | `C` | cambiar cámara (persecución / capó / órbita) |
 | `P` | pausa |
 | `H` | mostrar/ocultar ayuda |
-| `T` | circuito (rota por los 4 trazados) |
+| `T` | circuito (Barranquilla, Trocha y Paseo del Cocora) |
 | `V` | coche (deportivo / todoterreno) |
 | `M` | abrir/cerrar el menú |
 | `Esc` | cerrar el menú |
@@ -70,7 +70,7 @@ provoca un fallo controlado para comprobarlo). Las capturas quedan en `.launch/`
 ## Menú principal
 
 Con `M` (o el botón ☰) se abre el menú con todo: **garaje** (los tres coches),
-**circuitos** (los cuatro trazados agrupados por superficie, con inspiración,
+**circuitos** (los trazados agrupados por superficie, con inspiración,
 longitud y ancho) y **cámara**. Elegir coche o circuito lo aplica al momento y
 reaparece el coche en la salida del trazado. Al cambiar de coche se aplica su
 preset de puesta a punto y los sliders del panel se sincronizan solos (luego se
@@ -78,16 +78,14 @@ puede seguir ajustando a mano).
 
 ## Circuitos y mapa cerrado
 
-Cuatro trazados conmutables con `T` (insignia arriba + menú), dos por superficie,
-que usan casi todo el mapa (±140 m) con mezcla de curvas rápidas, medias y
-lentas:
+Cuatro pistas. `T` rota por Barranquilla y las dos de Cocora; al Nordschleife se
+entra desde el menú:
 
 | Circuito | Superficie | Trazado | Largo / ancho |
 | --- | --- | --- | --- |
 | **🏁 Barranquilla** | asfalto | anillo en B dibujado por el usuario por todo el mapa: perimetral rápida e interior técnico | ~2000 m · 10,8 m |
-| **🛣 Interlagos Mini** | asfalto | mixto centro-este: S inicial, curva ciega, exterior a fondo, horquilla alta y bajada | ~410 m · 7 m |
-| **🏜 Baja Whoops** | tierra | rápida oeste con la recta de badenes como tramo de saltos y cerrada al fondo | ~450 m · 6 m |
-| **🏜 Estadio Rallycross** | tierra | técnico centro-oeste: esses, horquilla alta y bajada sin respiro | ~290 m · 5,5 m |
+| **⛰ Trocha del Cocora** | tierra | prueba 4x4 corta de siete tramos | ver menú |
+| **⛰ Paseo del Cocora** | tierra | paseo largo en ocho capítulos (solo PC) | 28 km |
 | **🇩🇪 Nordschleife** | asfalto 1:1 | bucle Touristenfahrten real de 20,8 km y ~300 m de desnivel, en su propio mundo con streaming (ver «Mundo grande») | 20,76 km · 10 m |
 
 El asfalto lleva líneas de borde y **pianos rojo/blanco en las curvas** (3 losas de
@@ -339,7 +337,7 @@ src/
 ├── world/
 │   ├── terrain.ts         # terreno analítico = física + render coinciden
 │   ├── surface.ts         # superficies (asfalto/tierra/hierba) y su μ
-│   ├── track.ts           # 4 circuitos (asfalto/tierra) + barrera y muro del mapa
+│   ├── track.ts           # Barranquilla y trazados retirados + barrera y muro del mapa
 │   │                        # (+ ficha del Nordschleife para menú/minimapa/crono)
 │   ├── ring/              # Nürburgring 1:1 (mundo grande con streaming)
 │   │   ├── centerline-data.ts # geometría horneada (scripts/bake-ring.mjs, no editar)
